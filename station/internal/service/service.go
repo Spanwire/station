@@ -39,10 +39,46 @@ func (s Spec) Check(goos string) error {
 
 func (s Spec) config() *service.Config { return s.configFor(runtime.GOOS) }
 
+// systemdUnit is the unit the station installs on Linux (kardianos/service's template syntax).
+//   - TimeoutStopSec: on stop the station finishes the command it is carrying out (at most 2 min) and posts
+//     its result (at most 20 s), so systemd must not kill it before.
+//   - KillMode=process: stopping or restarting the station must not take the Claude Code sessions it started
+//     with it; they belong to Claude Code, not to the station.
+//   - RestartSec=5 instead of the template's 120: a station that crashed is back within seconds.
+//   - Output goes to the journal (journalctl -u spanwire-station).
+const systemdUnit = `[Unit]
+Description={{Description}}
+ConditionFileIsExecutable={{Path | cmdEscape}}
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+ExecStart={{Path | cmdEscape}}{{range Arguments}} {{. | cmd}}{{end}}
+Restart=always
+RestartSec=5
+TimeoutStopSec=150
+KillMode=process
+{{range EnvVars}}{{.}}
+{{end}}
+[Install]
+WantedBy=%s
+`
+
 func (s Spec) configFor(goos string) *service.Config {
-	opts := service.KeyValue{"Restart": "always", "KeepAlive": true, "RunAtLoad": true, "LogOutput": true}
-	if !s.Root || goos == "darwin" {
-		opts["UserService"] = true // macOS: a launchd agent in the user's session, where `claude` is logged in
+	opts := service.KeyValue{"Restart": "always", "KeepAlive": true, "RunAtLoad": true}
+	switch goos {
+	case "darwin":
+		opts["UserService"] = true // a launchd agent in the user's session, where `claude` is logged in
+		opts["LogOutput"] = true
+	case "linux":
+		target := "multi-user.target"
+		if !s.Root {
+			opts["UserService"] = true
+			target = "default.target" // a user unit has no multi-user.target
+		}
+		opts["SystemdScript"] = fmt.Sprintf(systemdUnit, target)
 	}
 	env := map[string]string{}
 	if s.Home != "" {
