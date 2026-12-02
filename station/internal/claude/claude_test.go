@@ -225,6 +225,32 @@ func TestTranscript_HalfWrittenLastLine(t *testing.T) {
 	}
 }
 
+func TestTranscript_NothingParsesIsAnError(t *testing.T) {
+	// Only bookkeeping lines, or a format the station doesn't know: never "nothing happened", which would look done.
+	for name, data := range map[string]string{
+		"bookkeeping only": `{"type":"last-prompt","sessionId":"x"}` + "\n" + `{"type":"mode","sessionId":"x"}` + "\n",
+		"unknown format":   `{"kind":"message","role":"assistant","text":"done?"}` + "\n",
+		"sidechain only":   sidechainEnd,
+	} {
+		if _, err := ReadTranscript(transcript(t, "", data)); !errors.Is(err, ErrNoConversation) {
+			t.Errorf("%s: got %v, want ErrNoConversation", name, err)
+		}
+	}
+}
+
+func TestTranscript_NothingParsesWithinTheTailLimit(t *testing.T) {
+	// The conversation is further back than the station reads: unknown, not idle.
+	noise := `{"type":"data-flow-records","payload":"` + strings.Repeat("x", 1<<20) + `"}` + "\n"
+	var b strings.Builder
+	b.WriteString(line(replyText, "old reply"))
+	for range tailLimit>>20 + 2 {
+		b.WriteString(noise)
+	}
+	if _, err := ReadTranscript(transcript(t, "", b.String())); !errors.Is(err, ErrNoConversation) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestTranscript_Missing(t *testing.T) {
 	if _, err := ReadTranscript(filepath.Join(t.TempDir(), "nope.jsonl")); err == nil {
 		t.Fatal("want an error")

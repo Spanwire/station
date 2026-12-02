@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -102,9 +103,12 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 			} else { // a running session keeps its session file; a stopped background session has none
 				miss(wire.SourceSessions, err)
 			}
+			if status != "busy" && status != "idle" { // a status this station doesn't know: never judge it idle
+				miss(wire.SourceSessions, fmt.Errorf("session %s has the status %q, which this station does not know", a.SessionID, status))
+			}
 		}
 		if status != "busy" || !a.Running() {
-			status = "idle"
+			status = "idle" // the wire knows busy and idle only; the state says unknown when the status was not one of them
 		}
 
 		path := claude.FindTranscript(b.Home, a.Cwd, a.SessionID)

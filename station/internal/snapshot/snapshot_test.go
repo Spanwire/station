@@ -128,3 +128,40 @@ func TestSame(t *testing.T) {
 		t.Fatal("the reason differs")
 	}
 }
+
+func TestBuild_UnknownStatusIsUnknown(t *testing.T) {
+	home := t.TempDir()
+	copyFixture(t, "reply.jsonl", claude.TranscriptPath(home, "/srv", idHalf))
+	// Idle for a day by the transcript, but the session file says something this station doesn't know.
+	write(t, filepath.Join(claude.SessionsDir(home), "777.json"), `{"pid":777,"status":"compacting","statusUpdatedAt":1796216975291}`)
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: `[{"pid":777,"id":"faa684c4","cwd":"/srv","kind":"background","startedAt":1796216975291,"sessionId":"` + idHalf + `","name":"x","status":"idle"}]`},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n777 1\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	b := &Builder{
+		Station: wire.Station{DoneAfterMinutes: 120}, Home: home, Claude: claude.CLI{Runner: fake, Home: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+		Now: func() time.Time { return time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC) },
+	}
+	x := b.Build(context.Background(), true).Sessions[0]
+	if x.State != wire.Unknown || x.Status != "idle" || x.StateReason != `could not read sessions: session `+idHalf+` has the status "compacting", which this station does not know` {
+		t.Fatalf("%s %s %q", x.State, x.Status, x.StateReason)
+	}
+}
+
+func TestBuild_TranscriptWithoutConversationIsUnknown(t *testing.T) {
+	home := t.TempDir()
+	write(t, claude.TranscriptPath(home, "/srv", idStopped), `{"type":"last-prompt","sessionId":"x"}`+"\n")
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: `[{"id":"d1228030","cwd":"/srv","kind":"background","startedAt":1796216975291,"sessionId":"` + idStopped + `","name":"x","state":"done"}]`},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	b := &Builder{
+		Station: wire.Station{DoneAfterMinutes: 120}, Home: home, Claude: claude.CLI{Runner: fake, Home: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+		Now: func() time.Time { return time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC) },
+	}
+	if x := b.Build(context.Background(), true).Sessions[0]; x.State != wire.Unknown {
+		t.Fatalf("idle for days with an unreadable transcript: %s %q", x.State, x.StateReason)
+	}
+}
