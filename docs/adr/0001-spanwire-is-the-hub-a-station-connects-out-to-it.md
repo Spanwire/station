@@ -29,7 +29,7 @@ Spanwire already is the central place that agents on different machines connect 
 
 Chosen option: "Spanwire is the hub". Spanwire holds the sign-in, the page, the MCP connector, the REST API and the list of stations; stations are one more concept in it, next to people, agents and organizations.
 
-A station runs on each server as the user whose sessions it manages. It works out each session's state from Claude Code's own files and keeps one outbound connection to Spanwire: a Server-Sent-Events stream of commands from Spanwire, and POSTs of snapshots and results to it. It carries out only `start`, `stop`, `cleanup`, `kill_tmux` and `refresh`, and never listens on the network.
+A station runs on each server as the user whose sessions it manages. It works out each session's state from Claude Code's own files and keeps one outbound connection to Spanwire: a Server-Sent-Events stream of commands from Spanwire, and POSTs of snapshots and results to it. It carries out only `start`, `stop`, `wake` (ADR 0006), `cleanup`, `kill_tmux` and `refresh`, and never listens on the network.
 
 The station's token, its records and who may see which station are Spanwire's, and are decided there.
 
