@@ -1,0 +1,22 @@
+[
+  {
+    "pid": 23141,
+    "cwd": "/root/coordinator",
+    "kind": "interactive",
+    "startedAt": 1796216975291,
+    "sessionId": "73fa1024-c63a-4eed-9340-35723ddac6c1",
+    "name": "coordinator-5e",
+    "status": "busy"
+  },
+  {
+    "pid": 146999,
+    "id": "d1228030",
+    "cwd": "/root/coordinator",
+    "kind": "background",
+    "startedAt": 1796244215427,
+    "sessionId": "d1228030-0bba-43b2-b263-4ed5e947cc88",
+    "name": "station-probe",
+    "status": "idle",
+    "state": "done"
+  }
+]
