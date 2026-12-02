@@ -186,7 +186,7 @@ func TestCleanup_StopsOnlyWhatIsDoneNow(t *testing.T) {
 		a.Snapshot = func(context.Context) wire.Snapshot { builds++; return snap }
 		args, _ := json.Marshal(wire.CleanupArgs{DryRun: dry})
 		r := a.Do(context.Background(), wire.Command{ID: "1", Action: "cleanup", Args: args})
-		want := `{"ok":true,"result":{"sessions":["a"],"leftovers":["2"]}}`
+		want := `{"ok":true,"result":{"sessions":["a"],"leftovers":["2"],"skipped":["g","h"]}}`
 		if dry {
 			want = `{"ok":true,"result":{"sessions":["a","g","h"],"leftovers":["2"]}}`
 		}
