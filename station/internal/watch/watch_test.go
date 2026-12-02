@@ -10,17 +10,28 @@ import (
 )
 
 func start(t *testing.T, w *Watcher) *atomic.Int32 {
+	n, _ := startFresh(t, w)
+	return n
+}
+
+// startFresh counts notifications, and those that asked for a fresh list of sessions.
+func startFresh(t *testing.T, w *Watcher) (n, fresh *atomic.Int32) {
 	t.Helper()
-	var n atomic.Int32
+	n, fresh = &atomic.Int32{}, &atomic.Int32{}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() {
-		if err := w.Run(ctx, func() { n.Add(1) }); err != nil {
+		if err := w.Run(ctx, func(f bool) {
+			n.Add(1)
+			if f {
+				fresh.Add(1)
+			}
+		}); err != nil {
 			t.Error(err)
 		}
 	}()
 	time.Sleep(50 * time.Millisecond) // let it add its watches
-	return &n
+	return n, fresh
 }
 
 func touch(t *testing.T, path string) {
@@ -46,7 +57,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 
 func TestBurstIsDebounced(t *testing.T) {
 	root := t.TempDir()
-	n := start(t, &Watcher{Roots: []string{root}, Poll: time.Hour, Debounce: 100 * time.Millisecond})
+	n := start(t, &Watcher{Roots: []Root{{Path: root}}, Poll: time.Hour, Debounce: 100 * time.Millisecond})
 	for range 20 {
 		touch(t, filepath.Join(root, "123.json"))
 	}
@@ -59,7 +70,7 @@ func TestBurstIsDebounced(t *testing.T) {
 
 func TestNewProjectFolderIsWatched(t *testing.T) {
 	root := t.TempDir()
-	n := start(t, &Watcher{Roots: []string{root}, Poll: time.Hour, Debounce: 20 * time.Millisecond})
+	n := start(t, &Watcher{Roots: []Root{{Path: root}}, Poll: time.Hour, Debounce: 20 * time.Millisecond})
 	dir := filepath.Join(root, "-srv-app")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -73,7 +84,7 @@ func TestNewProjectFolderIsWatched(t *testing.T) {
 
 func TestPollAndRootCreatedLater(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
-	n := start(t, &Watcher{Roots: []string{root}, Poll: 50 * time.Millisecond, Debounce: 10 * time.Millisecond})
+	n := start(t, &Watcher{Roots: []Root{{Path: root}}, Poll: 50 * time.Millisecond, Debounce: 10 * time.Millisecond})
 	eventually(t, "polls", func() bool { return n.Load() >= 3 })
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -86,7 +97,7 @@ func TestPollAndRootCreatedLater(t *testing.T) {
 
 func TestSteadyWritesStillNotify(t *testing.T) {
 	root := t.TempDir()
-	n := start(t, &Watcher{Roots: []string{root}, Poll: 200 * time.Millisecond, Debounce: 150 * time.Millisecond})
+	n := start(t, &Watcher{Roots: []Root{{Path: root}}, Poll: 200 * time.Millisecond, Debounce: 150 * time.Millisecond})
 	// The ticker notifies too, so count only that a steady writer is not starved: at least the polls.
 	end := time.Now().Add(700 * time.Millisecond)
 	for time.Now().Before(end) {
@@ -96,4 +107,26 @@ func TestSteadyWritesStillNotify(t *testing.T) {
 	if got := n.Load(); got < 3 {
 		t.Fatalf("%d notifies in 700 ms of writing", got)
 	}
+}
+
+func TestFreshOnlyWhenASessionComesOrGoes(t *testing.T) {
+	sessions, projects := t.TempDir(), t.TempDir()
+	n, fresh := startFresh(t, &Watcher{Roots: []Root{{Path: sessions, Fresh: true}, {Path: projects}}, Poll: time.Hour, Debounce: 20 * time.Millisecond})
+	touch(t, filepath.Join(projects, "t.jsonl"))
+	eventually(t, "a transcript change", func() bool { return n.Load() == 1 })
+	if fresh.Load() != 0 {
+		t.Fatal("a transcript change asked for a fresh list")
+	}
+	touch(t, filepath.Join(sessions, "4711.json"))
+	eventually(t, "a new session file", func() bool { return fresh.Load() == 1 })
+	time.Sleep(60 * time.Millisecond)
+	touch(t, filepath.Join(sessions, "4711.json")) // its status changes: read from the file, no fresh list
+	eventually(t, "a session file change", func() bool { return n.Load() == 3 })
+	if fresh.Load() != 1 {
+		t.Fatalf("%d fresh", fresh.Load())
+	}
+	if err := os.Remove(filepath.Join(sessions, "4711.json")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a session ending", func() bool { return fresh.Load() == 2 })
 }
