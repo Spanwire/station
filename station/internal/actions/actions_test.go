@@ -3,11 +3,13 @@ package actions
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/run"
@@ -130,32 +132,65 @@ func TestStop(t *testing.T) {
 	}
 }
 
+const since = "2026-12-02T20:00:00.000Z"
+
+// sessionFile writes ~/.claude/sessions/<pid>.json with a status and its time.
+func sessionFile(t *testing.T, home string, pid int, status string, at time.Time) {
+	t.Helper()
+	dir := claude.SessionsDir(home)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Sprintf(`{"pid":%d,"status":%q,"statusUpdatedAt":%d}`, pid, status, at.UnixMilli())
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprint(pid)+".json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCleanup_StopsOnlyWhatIsDoneNow(t *testing.T) {
 	short := func(s string) *string { return &s }
+	at, _ := time.Parse(time.RFC3339, since)
 	snap := wire.Snapshot{
 		Sessions: []wire.Session{
-			{SessionID: "a", Name: "done-bg", Kind: "background", Pid: 1, ShortID: short("aaaa1111"), State: wire.Done},
+			{SessionID: "a", Name: "done-bg", Kind: "background", Pid: 1, ShortID: short("aaaa1111"), State: wire.Done, StatusSince: since},
 			{SessionID: "b", Name: "done-stopped", Kind: "background", Pid: 0, ShortID: short("bbbb2222"), State: wire.Done},
 			{SessionID: "c", Name: "done-terminal", Kind: "interactive", Pid: 3, State: wire.Done},
 			{SessionID: "d", Name: "busy", Kind: "background", Pid: 4, ShortID: short("dddd4444"), State: wire.Working},
 			{SessionID: "e", Name: "unsaved", Kind: "background", Pid: 5, ShortID: short("eeee5555"), State: wire.Unsaved},
 			{SessionID: "f", Name: "unknown", Kind: "background", Pid: 6, ShortID: short("ffff6666"), State: wire.Unknown},
+			// Done in the snapshot, but busy by the time cleanup gets to it.
+			{SessionID: "g", Name: "busy-now", Kind: "background", Pid: 7, ShortID: short("gggg7777"), State: wire.Done, StatusSince: since},
+			// Done in the snapshot, but its status changed since (it answered a message and is idle again).
+			{SessionID: "h", Name: "changed", Kind: "background", Pid: 8, ShortID: short("hhhh8888"), State: wire.Done, StatusSince: since},
 		},
 		Leftovers: []wire.Leftover{{Name: "2", Panes: 1}},
 	}
+	home := t.TempDir()
+	sessionFile(t, home, 1, "idle", at)
+	sessionFile(t, home, 7, "idle", at)
+	sessionFile(t, home, 8, "idle", at.Add(time.Minute))
+	agents := `[{"pid":1,"id":"aaaa1111","kind":"background","sessionId":"a","status":"idle"},
+		{"pid":7,"id":"gggg7777","kind":"background","sessionId":"g","status":"busy"},
+		{"pid":8,"id":"hhhh8888","kind":"background","sessionId":"h","status":"idle"}]`
 	for _, dry := range []bool{true, false} {
 		fake := &runtest.Fake{Replies: map[string]runtest.Reply{
-			"claude stop aaaa1111":   {Out: "stopped aaaa1111"},
-			"ps -A -o pid= -o ppid=": {Out: "1 0\n500 1\n"},
+			"claude agents --json --all": {Out: agents},
+			"claude stop aaaa1111":       {Out: "stopped aaaa1111"},
+			"ps -A -o pid= -o ppid=":     {Out: "1 0\n500 1\n"},
 			"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: "2\t1796216975\t500\tbash\n"},
 			"tmux kill-session -t =2": {},
 		}}
 		a := newActions(fake)
+		a.Claude.Home = home
 		builds := 0
 		a.Snapshot = func(context.Context) wire.Snapshot { builds++; return snap }
 		args, _ := json.Marshal(wire.CleanupArgs{DryRun: dry})
 		r := a.Do(context.Background(), wire.Command{ID: "1", Action: "cleanup", Args: args})
-		if resultJSON(t, r) != `{"ok":true,"result":{"sessions":["a"],"leftovers":["2"]}}` {
+		want := `{"ok":true,"result":{"sessions":["a"],"leftovers":["2"]}}`
+		if dry {
+			want = `{"ok":true,"result":{"sessions":["a","g","h"],"leftovers":["2"]}}`
+		}
+		if resultJSON(t, r) != want {
 			t.Fatalf("dry %v: %s", dry, resultJSON(t, r))
 		}
 		if builds != 1 {

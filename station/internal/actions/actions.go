@@ -15,6 +15,7 @@ import (
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/proc"
 	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/snapshot"
 	"github.com/Spanwire/station/station/internal/tmux"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -159,8 +160,8 @@ func (a *Actions) stop(ctx context.Context, sessionID string) error {
 }
 
 // cleanup stops the running background sessions that are done at this moment, and closes the tmux leftovers.
-// The states are derived again here, not taken from what Spanwire last saw, so a session that became busy
-// or got new work since is left alone.
+// The states are derived again here, not taken from what Spanwire last saw, and each session is checked once
+// more right before it is stopped, so a session that became busy or got new work since is left alone.
 func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult, error) {
 	res := wire.CleanupResult{Sessions: []string{}, Leftovers: []string{}}
 	snap := a.Snapshot(ctx)
@@ -170,6 +171,9 @@ func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult,
 			continue
 		}
 		if !dryRun {
+			if !a.stillDone(ctx, s) {
+				continue
+			}
 			if err := a.Claude.Stop(ctx, *s.ShortID); err != nil {
 				failed = append(failed, fmt.Sprintf("stopping %s: %v", s.Name, err))
 				continue
@@ -198,6 +202,27 @@ func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult,
 		return res, fmt.Errorf("cleaned up %d sessions and %d tmux sessions, but: %s", len(res.Sessions), len(res.Leftovers), strings.Join(failed, "; "))
 	}
 	return res, nil
+}
+
+// stillDone checks a session once more right before cleanup stops it, since stopping one session takes
+// a moment and the next may have got a message meanwhile: it must still run with the same process,
+// be idle, and not have changed its status since the snapshot.
+func (a *Actions) stillDone(ctx context.Context, s wire.Session) bool {
+	agents, err := a.Claude.ListAgents(ctx)
+	if err != nil {
+		return false
+	}
+	for _, ag := range agents {
+		if ag.SessionID != s.SessionID {
+			continue
+		}
+		if ag.Pid != s.Pid || ag.Status == "busy" {
+			return false
+		}
+		sf, err := claude.ReadSessionFile(claude.SessionsDir(a.Claude.Home), ag.Pid)
+		return err == nil && sf.Status == "idle" && snapshot.Timestamp(sf.StatusSince()) == s.StatusSince
+	}
+	return false
 }
 
 func (a *Actions) killTmux(ctx context.Context, name string) error {
