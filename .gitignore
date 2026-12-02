@@ -2,14 +2,9 @@
 docs/superpowers/
 .superpowers/
 .open-design/
+Open Design/
 
 # Hub
-hub/node_modules/
-hub/.next/
-hub/.data/
-hub/next-env.d.ts
-hub/test-results/
-hub/playwright-report/
 
 # Station
 station/dist/
