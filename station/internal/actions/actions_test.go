@@ -92,12 +92,13 @@ func TestWake_FixtureCommand(t *testing.T) {
 	fixture(t, "command-wake.json", &cmd)
 	var args wire.WakeArgs
 	_ = json.Unmarshal(cmd.Args, &args)
-	agents := `[{"id":"faa684c4","cwd":"/root/coordinator","kind":"background","sessionId":"` + args.SessionID + `","name":"network","state":"done"}]`
+	pid := ""
 	fake := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {
 		if c.String() == "claude agents --json --all" {
-			return runtest.Reply{Out: agents}, true
+			return runtest.Reply{Out: `[{` + pid + `"id":"faa684c4","cwd":"/root/coordinator","kind":"background","sessionId":"` + args.SessionID + `","name":"network","state":"done"}]`}, true
 		}
 		if reflect.DeepEqual(c.Args, []string{"--bg", "--resume", args.SessionID, "--", args.Message}) {
+			pid = `"pid":4711,"status":"busy",`
 			return runtest.Reply{Out: "backgrounded · faa684c4 · network\n"}, true
 		}
 		return runtest.Reply{}, false
