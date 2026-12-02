@@ -66,12 +66,52 @@ KillMode=process
 WantedBy=%s
 `
 
+// launchdPlist is the agent the station installs on macOS (kardianos/service's template syntax, its own
+// template plus two keys):
+//   - AbandonProcessGroup: when the station stops or restarts, launchd must not kill the Claude Code sessions
+//     it started; they belong to Claude Code, not to the station (systemd: KillMode=process).
+//   - ExitTimeOut: on stop the station finishes the command it is carrying out (at most 2 min) and posts its
+//     result (at most 20 s); launchd's default of 20 s would kill it before (systemd: TimeoutStopSec).
+const launchdPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>Disabled</key>
+	<false/>
+	{{if EnvVars}}<key>EnvironmentVariables</key>
+	<dict>
+{{range EnvVars}}{{.}}
+{{end}}	</dict>
+	{{end}}<key>ExitTimeOut</key>
+	<integer>150</integer>
+	<key>KeepAlive</key>
+	<{{KeepAlive}}/>
+	<key>Label</key>
+	<string>{{Name | html}}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{Path | html}}</string>
+{{range Arguments}}		<string>{{. | html}}</string>
+{{end}}	</array>
+	<key>RunAtLoad</key>
+	<{{RunAtLoad}}/>
+	{{if StandardErrorPath}}<key>StandardErrorPath</key>
+	<string>{{StandardErrorPath | html}}</string>
+	{{end}}{{if StandardOutPath}}<key>StandardOutPath</key>
+	<string>{{StandardOutPath | html}}</string>
+	{{end}}</dict>
+</plist>
+`
+
 func (s Spec) configFor(goos string) *service.Config {
 	opts := service.KeyValue{"Restart": "always", "KeepAlive": true, "RunAtLoad": true}
 	switch goos {
 	case "darwin":
 		opts["UserService"] = true // a launchd agent in the user's session, where `claude` is logged in
 		opts["LogOutput"] = true
+		opts["LaunchdConfig"] = launchdPlist
 	case "linux":
 		target := "multi-user.target"
 		if !s.Root {
