@@ -1,0 +1,5 @@
+{
+  "id": "6f1c2b8e-4d0a-4c55-9a51-3f8f2f0d9b11",
+  "action": "start",
+  "args": { "prompt": "Fix the flaky test in freundebuch: it says \"$(date)\" fails\nsee CI", "name": "coordinator-7c2e" }
+}
