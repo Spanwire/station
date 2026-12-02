@@ -1,0 +1,60 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSaveLoad(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "spanwire-station", "config.json")
+	in := Config{Hub: "https://agents.example.org/", Token: "sta_abc", StartDir: "/root/coordinator"}
+	if err := Save(path, in); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v, want 0600", info.Mode().Perm())
+	}
+	if d, _ := os.Stat(filepath.Dir(path)); d.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", d.Mode().Perm())
+	}
+	got, err := Load(path, "/home/marcel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Hub != "https://agents.example.org" || got.DoneAfterMinutes != 120 || got.Home != "/home/marcel" || got.Claude != "claude" || got.StartDir != "/root/coordinator" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestDefaultPath(t *testing.T) {
+	if DefaultPath(true, "/root") != "/etc/spanwire-station/config.json" {
+		t.Fatal("root path")
+	}
+	if DefaultPath(false, "/Users/m") != "/Users/m/.config/spanwire-station/config.json" {
+		t.Fatal("user path")
+	}
+}
+
+func TestValidate(t *testing.T) {
+	ok := []string{"https://agents.example.org", "http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"}
+	for _, u := range ok {
+		if err := (Config{Hub: u, Token: "sta_x"}).Validate(); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	bad := []string{"http://agents.example.org", "ftp://x", "agents.example.org", ""}
+	for _, u := range bad {
+		if err := (Config{Hub: u, Token: "sta_x"}).Validate(); err == nil {
+			t.Errorf("%s: accepted", u)
+		}
+	}
+	if err := (Config{Hub: "https://x", Token: "stn_x"}).Validate(); err == nil {
+		t.Error("a non-station token was accepted")
+	}
+}

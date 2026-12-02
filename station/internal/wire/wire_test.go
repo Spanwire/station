@@ -6,10 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
-// fixture reads testdata/wire/<name> at the repository root, the fixtures the hub tests against too.
+// fixture reads testdata/wire/<name> at the repository root: Spanwire's fixtures, which it tests against too.
 func fixture(t *testing.T, name string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "wire", name))
@@ -64,6 +65,54 @@ func TestFixtures_Command(t *testing.T) {
 	}
 	if args.Name != "coordinator-7c2e" || args.Prompt == "" {
 		t.Fatalf("args %+v", args)
+	}
+}
+
+func TestFixtures_Wake(t *testing.T) {
+	var c Command
+	roundTrip(t, "command-wake.json", &c)
+	if c.Action != ActionWake {
+		t.Fatalf("action %q", c.Action)
+	}
+	dec := json.NewDecoder(bytes.NewReader(c.Args))
+	dec.DisallowUnknownFields()
+	var args WakeArgs
+	if err := dec.Decode(&args); err != nil {
+		t.Fatal(err)
+	}
+	if args.SessionID != "faa684c4-e71a-4533-a676-ef883400602c" || !strings.Contains(args.Message, `the \"backup\" job failed? $(date)"`+"\nReply") {
+		t.Fatalf("args %+v", args)
+	}
+	var r Result
+	roundTrip(t, "result-wake.json", &r)
+	data, _ := json.Marshal(Ok(WakeResult{ShortID: "faa684c4", Resumed: true}))
+	if !jsonEqual(t, data, fixture(t, "result-wake.json")) {
+		t.Fatalf("Ok(WakeResult) = %s", data)
+	}
+}
+
+func TestFixtures_ProtocolError(t *testing.T) {
+	var e ProtocolError
+	roundTrip(t, "error-protocol.json", &e)
+	if e.Error == "" || e.MinimumProtocol != Protocol {
+		t.Fatalf("%+v", e)
+	}
+}
+
+// TestFixtures_AllKnown fails when Spanwire adds a fixture this package does not test yet.
+func TestFixtures_AllKnown(t *testing.T) {
+	known := map[string]bool{"command-start.json": true, "command-wake.json": true, "error-protocol.json": true, "result-error.json": true, "result-ok.json": true, "result-wake.json": true, "snapshot.json": true}
+	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if !known[filepath.Base(n)] {
+			t.Errorf("fixture %s is not tested", filepath.Base(n))
+		}
+	}
+	if len(names) != len(known) {
+		t.Errorf("found %d fixtures, want %d", len(names), len(known))
 	}
 }
 

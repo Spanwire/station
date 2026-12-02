@@ -1,8 +1,28 @@
-// Package wire holds the types the station and the hub exchange. The hub's twin is hub/backend/wire.ts;
-// both are tested against testdata/wire/*.json at the repository root, so neither can drift alone.
+// Package wire holds the types the station and Spanwire exchange. Spanwire owns the wire (ADR 0004):
+// its fixtures, copied into testdata/wire/*.json at the repository root, pin these types, so neither side can drift alone.
 package wire
 
 import "encoding/json"
+
+// Protocol is the version of the wire this station speaks, sent with every request in the ProtocolHeader.
+const (
+	Protocol       = 1
+	ProtocolHeader = "Station-Protocol"
+)
+
+// Paths below Spanwire's base URL.
+const (
+	PathCommands = "/station/v1/commands" // GET: a text/event-stream of `command` events
+	PathSnapshot = "/station/v1/snapshot" // POST a Snapshot: 204
+	PathResults  = "/station/v1/results/" // POST a Result to PathResults + <command id>: 204
+)
+
+// ProtocolError is the body of a 426 answer: Spanwire can't serve this station's protocol, the station must be updated.
+type ProtocolError struct {
+	Error           string `json:"error"`
+	MinimumProtocol int    `json:"minimumProtocol"`
+	Protocol        int    `json:"protocol"`
+}
 
 // State is a session's derived state, in order of precedence.
 type State string
@@ -26,7 +46,7 @@ const (
 	SourceTmux        = "tmux"
 )
 
-// Snapshot is everything the station knows, POSTed to /api/station/snapshot.
+// Snapshot is everything the station knows, POSTed to PathSnapshot.
 type Snapshot struct {
 	Station   Station    `json:"station"`
 	Sessions  []Session  `json:"sessions"`
@@ -95,12 +115,13 @@ type Source struct {
 const (
 	ActionStart    = "start"
 	ActionStop     = "stop"
+	ActionWake     = "wake"
 	ActionCleanup  = "cleanup"
 	ActionKillTmux = "kill_tmux"
 	ActionRefresh  = "refresh"
 )
 
-// Command is one `command` event of GET /api/station/commands.
+// Command is one `command` event of GET PathCommands.
 type Command struct {
 	ID     string          `json:"id"`
 	Action string          `json:"action"`
@@ -121,6 +142,18 @@ type StopArgs struct {
 	SessionID string `json:"sessionId"`
 }
 
+// WakeArgs wakes a session with a message: it is resumed with the message as its next turn (ADR 0006).
+type WakeArgs struct {
+	SessionID string `json:"sessionId"`
+	Message   string `json:"message"`
+}
+
+// WakeResult is the woken session's short id; Resumed is true when it continued under the same id.
+type WakeResult struct {
+	ShortID string `json:"shortId"`
+	Resumed bool   `json:"resumed"`
+}
+
 type CleanupArgs struct {
 	DryRun bool `json:"dryRun"`
 }
@@ -135,7 +168,7 @@ type KillTmuxArgs struct {
 	Name string `json:"name"`
 }
 
-// Result is the body of POST /api/station/results/<commandId>.
+// Result is the body of POST PathResults + <command id>.
 type Result struct {
 	OK     bool   `json:"ok"`
 	Result any    `json:"result,omitempty"`
@@ -150,7 +183,7 @@ func Ok(v any) Result {
 	return Result{OK: true, Result: v}
 }
 
-// Fail is a failed result, its text written for Marcel.
+// Fail is a failed result, its text written for a person.
 func Fail(text string) Result { return Result{OK: false, Error: text} }
 
 // Str is a nullable string on the wire: "" becomes null.
