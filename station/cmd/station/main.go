@@ -1,6 +1,6 @@
 // Command station connects this machine's Claude Code sessions to Spanwire.
 //
-//	station install --url <spanwire url> --token <sta_…> --start-dir <dir> [--done-after 2h]
+//	STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--done-after 2h]
 //	station uninstall [--keep-config]
 //	station status
 //	station run [--config <file>]
@@ -9,6 +9,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,8 +35,9 @@ var version = "dev"
 
 const usage = `station connects this machine's Claude Code sessions to Spanwire.
 
-  station install --url <spanwire url> --token <sta_…> --start-dir <dir> [--done-after 2h]
-        save the configuration and run the station as a service
+  STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--done-after 2h]
+        save the configuration and run the station as a service; the token comes from STATION_TOKEN,
+        or from stdin with --token -
   station uninstall [--keep-config]   stop and remove the service (and its configuration)
   station status                      the configuration (token cut short) and the service
   station run [--config <file>]       run in the foreground; what the service runs
@@ -98,15 +100,22 @@ func spec(cfgPath string, cfg config.Config) (service.Spec, error) {
 func install(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	url := fs.String("url", "", "Spanwire's address, e.g. https://spanwire.example.org")
-	token := fs.String("token", os.Getenv("STATION_TOKEN"), "the station token from Spanwire (sta_…); or set STATION_TOKEN")
+	token := fs.String("token", "", "the station token from Spanwire; better: set STATION_TOKEN, or pass - to read it from stdin")
 	startDir := fs.String("start-dir", "", "the folder new sessions start in; Claude Code must trust it")
 	doneAfter := fs.Duration("done-after", 2*time.Hour, "how long a session is idle, with nothing open, before it is done")
 	cfgPath := fs.String("config", defaultConfig(), "where to save the configuration")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *url == "" || *token == "" || *startDir == "" {
-		return errors.New("install needs --url, --token and --start-dir")
+	tok, err := readToken(*token, os.Getenv("STATION_TOKEN"), os.Stdin, out)
+	if err != nil {
+		return err
+	}
+	if *url == "" || *startDir == "" {
+		return errors.New("install needs --url and --start-dir")
+	}
+	if runtime.GOOS == "darwin" && root() {
+		return errors.New("on macOS, run station install as the user who uses claude, without sudo")
 	}
 	dir, err := filepath.Abs(*startDir)
 	if err != nil {
@@ -119,7 +128,7 @@ func install(args []string, out io.Writer) error {
 		return errors.New("--done-after must be at least 1m")
 	}
 	cfg := config.Config{
-		URL: *url, Token: *token, StartDir: dir, DoneAfterMinutes: int(doneAfter.Minutes()), Home: home(),
+		URL: *url, Token: tok, StartDir: dir, DoneAfterMinutes: int(doneAfter.Minutes()), Home: home(),
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
 	}
 	claudePath, err := exec.LookPath("claude")
@@ -263,6 +272,29 @@ func snapshotCmd(args []string, out io.Writer) error {
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
 	return enc.Encode(s)
+}
+
+// readToken takes the token from STATION_TOKEN, from stdin with --token -, or, with a warning, from --token itself,
+// where it stays in the shell's history and shows in the process list while install runs.
+func readToken(flagValue, env string, stdin io.Reader, out io.Writer) (string, error) {
+	switch {
+	case flagValue == "-":
+		line, err := bufio.NewReader(stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		flagValue = strings.TrimSpace(line)
+		if flagValue == "" {
+			return "", errors.New("--token -: no token on stdin")
+		}
+		return flagValue, nil
+	case flagValue != "":
+		fmt.Fprintln(out, "warning: a token on the command line stays in your shell history; next time use STATION_TOKEN=… or --token - and paste it")
+		return flagValue, nil
+	case env != "":
+		return strings.TrimSpace(env), nil
+	}
+	return "", errors.New("no token: set STATION_TOKEN, or pass --token - and paste it (get one in Spanwire: Stations, Add station)")
 }
 
 // trusted reports whether Claude Code trusts dir: ~/.claude.json records an accepted trust prompt per folder.
