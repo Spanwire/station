@@ -9,7 +9,7 @@ import (
 func TestSaveLoad(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "spanwire-station", "config.json")
-	in := Config{Hub: "https://agents.example.org/", Token: "sta_abc", StartDir: "/root/coordinator"}
+	in := Config{URL: "https://agents.example.org/", Token: "sta_abc", StartDir: "/root/coordinator"}
 	if err := Save(path, in); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestSaveLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Hub != "https://agents.example.org" || got.DoneAfterMinutes != 120 || got.Home != "/home/marcel" || got.Claude != "claude" || got.StartDir != "/root/coordinator" {
+	if got.URL != "https://agents.example.org" || got.DoneAfterMinutes != 120 || got.Home != "/home/marcel" || got.Claude != "claude" || got.StartDir != "/root/coordinator" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -44,17 +44,24 @@ func TestDefaultPath(t *testing.T) {
 func TestValidate(t *testing.T) {
 	ok := []string{"https://agents.example.org", "http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"}
 	for _, u := range ok {
-		if err := (Config{Hub: u, Token: "sta_x"}).Validate(); err != nil {
+		if err := (Config{URL: u, Token: "sta_x"}).Validate(); err != nil {
 			t.Errorf("%s: %v", u, err)
 		}
 	}
 	bad := []string{"http://agents.example.org", "ftp://x", "agents.example.org", ""}
 	for _, u := range bad {
-		if err := (Config{Hub: u, Token: "sta_x"}).Validate(); err == nil {
+		if err := (Config{URL: u, Token: "sta_x"}).Validate(); err == nil {
 			t.Errorf("%s: accepted", u)
 		}
 	}
-	if err := (Config{Hub: "https://x", Token: "stn_x"}).Validate(); err == nil {
+	if err := (Config{URL: "https://x", Token: "stn_x"}).Validate(); err == nil {
 		t.Error("a non-station token was accepted")
+	}
+}
+
+func TestRedacted(t *testing.T) {
+	c := Config{Token: "sta_0123456789abcdef"}
+	if r := c.Redacted(); r.Token != "sta_0123…" || c.Token != "sta_0123456789abcdef" {
+		t.Fatalf("%q", r.Token)
 	}
 }

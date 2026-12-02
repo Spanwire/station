@@ -3,7 +3,9 @@
 package snapshot
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"sync"
 	"time"
@@ -204,4 +206,13 @@ func (b *Builder) transcript(path string, seen map[string]cachedTranscript) (cla
 	}
 	seen[path] = cachedTranscript{size: info.Size(), mod: info.ModTime(), t: t}
 	return t, nil
+}
+
+// Same reports whether two snapshots say the same, apart from when they were taken:
+// the station sends a snapshot on change only when this is false.
+func Same(a, b wire.Snapshot) bool {
+	a.At, b.At = "", ""
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
 }
