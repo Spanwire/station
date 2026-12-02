@@ -41,6 +41,11 @@ const (
 // Its last move can't be known, so the session's state is unknown until the line is complete.
 var ErrHalfWritten = errors.New("the transcript ends in a half-written line")
 
+// ErrNoConversation is a non-empty transcript in which no line, as far back as the station reads, is a message
+// of the main conversation: its format changed, or it holds only Claude Code's bookkeeping. Nothing can be
+// concluded from it, so the session is unknown rather than idle.
+var ErrNoConversation = errors.New("no message of the conversation found in the transcript")
+
 // ReadTranscript reads the first request from the start of the transcript and the last move from its end,
 // so a transcript of many megabytes costs only its first prompt and its last few blocks.
 // A line that is not valid JSON (one Claude Code is still writing) is skipped.
@@ -177,6 +182,7 @@ func truncate(s string, max int) string {
 
 // lastMove walks the conversation backwards to its last word: Claude's reply, Claude's open tool calls, or the person's request.
 func lastMove(f io.ReaderAt, size int64) (move Move, at time.Time, tool string, err error) {
+	parsed := 0
 	answered := map[string]bool{}
 	var open []block // tool calls without a result, latest first
 	inTools := false
@@ -186,6 +192,7 @@ func lastMove(f io.ReaderAt, size int64) (move Move, at time.Time, tool string, 
 		if !ok {
 			return true
 		}
+		parsed++
 		if at.IsZero() {
 			at = e.at()
 		}
@@ -222,6 +229,9 @@ func lastMove(f io.ReaderAt, size int64) (move Move, at time.Time, tool string, 
 		}
 		return true // thinking only
 	})
+	if err == nil && size > 0 && parsed == 0 {
+		return MoveNone, at, "", ErrNoConversation
+	}
 	if inTools {
 		move, tool = toolsMove(open)
 	}
