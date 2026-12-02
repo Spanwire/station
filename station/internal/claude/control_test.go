@@ -205,10 +205,16 @@ func TestWake_UnparseableOutputButResumed(t *testing.T) {
 }
 
 func TestWake_UnparseableOutputAndACopy(t *testing.T) {
+	// The new session carries the woken session's name: surely the copy, so it is stopped and removed.
 	fast(t)
 	stopped := idleBg
 	stopped.Pid, stopped.Status = 0, ""
-	m := &model{t: t, agents: []Agent{stopped, someoneElse}, onResume: copies("something unexpected\n")}
+	named := func(m *model) string {
+		out := copies("something unexpected\n")(m)
+		m.agents[len(m.agents)-1].Name = "selftest"
+		return out
+	}
+	m := &model{t: t, agents: []Agent{stopped, someoneElse}, onResume: named}
 	fake := m.fake()
 	_, err := CLI{Runner: fake, Alive: dead}.Wake(context.Background(), sid, "hi")
 	if err == nil || !strings.Contains(err.Error(), "started a copy (a0df1293)") {
@@ -216,6 +222,50 @@ func TestWake_UnparseableOutputAndACopy(t *testing.T) {
 	}
 	if len(fake.Called("claude rm a0df1293")) != 2 || len(fake.Called("claude stop beef0001")) != 0 || len(fake.Called("claude rm beef0001")) != 0 {
 		t.Fatalf("calls %v", fake.Calls)
+	}
+}
+
+func TestWake_UnparseableOutputAndAStrangerStopsNothing(t *testing.T) {
+	// Someone else starts a session in the shared start folder while the output can't be read:
+	// it might be the copy or theirs, so nothing is stopped and the error says to look.
+	fast(t)
+	stopped := idleBg
+	stopped.Pid, stopped.Status = 0, ""
+	stranger := func(m *model) string {
+		m.agents = append(m.agents, Agent{Pid: 900003, ID: "cafe0002", Cwd: "/root/coordinator", Kind: "background", SessionID: "cafe0002-0000-4000-8000-000000000000", Name: "theirs", StartedAtMs: time.Now().UnixMilli(), Status: "busy"})
+		return "something unexpected\n"
+	}
+	m := &model{t: t, agents: []Agent{stopped}, onResume: stranger}
+	fake := m.fake()
+	_, err := CLI{Runner: fake, Alive: dead, Home: t.TempDir()}.Wake(context.Background(), sid, "hi")
+	if err == nil || !strings.Contains(err.Error(), "cannot tell whether Claude Code started a copy") || !strings.Contains(err.Error(), "check `claude agents`") {
+		t.Fatalf("got %v", err)
+	}
+	if len(fake.Called("claude stop")) != 0 || len(fake.Called("claude rm")) != 0 {
+		t.Fatalf("stopped or removed something: %v", fake.Calls)
+	}
+}
+
+func TestWake_UnparseableOutputCopyByFirstRequest(t *testing.T) {
+	fast(t)
+	home := t.TempDir()
+	stopped := idleBg
+	stopped.Pid, stopped.Status = 0, ""
+	msg := "Message on Spanwire: \"$(date)\"\nreply"
+	copyByText := func(m *model) string {
+		a := Agent{Pid: 900004, ID: "d00d0003", Cwd: "/root/coordinator", Kind: "background", SessionID: "d00d0003-0000-4000-8000-000000000000", StartedAtMs: time.Now().UnixMilli()}
+		data, _ := json.Marshal(map[string]any{"type": "user", "origin": map[string]string{"kind": "human"}, "message": map[string]string{"content": msg}})
+		path := TranscriptPath(home, a.Cwd, a.SessionID)
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		_ = os.WriteFile(path, append(data, '\n'), 0o600)
+		m.agents = append(m.agents, a)
+		return "?\n"
+	}
+	m := &model{t: t, agents: []Agent{stopped}, onResume: copyByText}
+	fake := m.fake()
+	_, err := CLI{Runner: fake, Alive: dead, Home: home}.Wake(context.Background(), sid, msg)
+	if err == nil || !strings.Contains(err.Error(), "started a copy (d00d0003)") || len(fake.Called("claude rm d00d0003")) == 0 {
+		t.Fatalf("got %v, calls %v", err, fake.Calls)
 	}
 }
 

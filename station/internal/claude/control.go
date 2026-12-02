@@ -174,7 +174,7 @@ func (c CLI) Wake(ctx context.Context, sessionID, message string) (WakeResult, e
 		}
 	}
 	for attempt := 1; ; attempt++ {
-		shortID, copied, err := c.resume(ctx, dir, sessionID, message)
+		shortID, copied, err := c.resume(ctx, dir, sessionID, name, message)
 		if err == nil {
 			return WakeResult{ShortID: shortID, Resumed: true}, nil
 		}
@@ -198,11 +198,13 @@ var ResumeWait = 15 * time.Second
 // resume runs `claude --bg --resume <session id> -- <message>` and decides from `claude agents`, not from
 // the wording of the output, whether the session continued or a copy was started:
 //   - resumed: the session is listed with a process it did not have before;
-//   - copy: the id Claude Code printed is listed under another session id, or it said "started a copy";
-//     when the output can't be read at all, any new background session in the same folder started since.
+//   - copy: the id Claude Code printed is listed under another session id, or it said "started a copy".
 //
-// A copy is stopped and removed, and resume fails with copied set. Sessions that are not the copy are never touched.
-func (c CLI) resume(ctx context.Context, dir, sessionID, message string) (shortID string, copied bool, err error) {
+// When the output can't be read at all, a new background session in the same folder could be the copy or
+// someone else's session (the start folder is shared). It counts as the copy only if its name is the woken
+// session's name or its first request is exactly the message; otherwise nothing is stopped and resume fails
+// asking to check `claude agents`. A copy is stopped and removed, and resume fails with copied set.
+func (c CLI) resume(ctx context.Context, dir, sessionID, name, message string) (shortID string, copied bool, err error) {
 	before, err := c.ListAgents(ctx)
 	if err != nil {
 		return "", false, err
@@ -230,7 +232,7 @@ func (c CLI) resume(ctx context.Context, dir, sessionID, message string) (shortI
 			return "", false, err
 		}
 		var resumed *Agent
-		var copies []string
+		var copies, unsure []string
 		for i, a := range after {
 			switch {
 			case a.SessionID == sessionID:
@@ -240,7 +242,11 @@ func (c CLI) resume(ctx context.Context, dir, sessionID, message string) (shortI
 			case parsed && a.ID == b.ShortID:
 				copies = append(copies, a.ID) // what this command started is another session
 			case !parsed && a.Background() && a.Pid > 0 && !known[a.ID] && a.Cwd == dir && !a.StartedAt().Before(began):
-				copies = append(copies, a.ID)
+				if c.sameAsSent(a, name, message) {
+					copies = append(copies, a.ID)
+				} else {
+					unsure = append(unsure, a.ID)
+				}
 			}
 		}
 		if parsed && b.CopyOf != "" && len(copies) == 0 && b.ShortID != "" {
@@ -264,6 +270,9 @@ func (c CLI) resume(ctx context.Context, dir, sessionID, message string) (shortI
 		if resumed != nil {
 			return resumed.ID, false, nil
 		}
+		if time.Now().After(deadline) && len(unsure) > 0 {
+			return "", false, fmt.Errorf("cannot tell whether Claude Code started a copy of session %s: new session %s appeared in %s, which may be someone else's, so nothing was stopped; check `claude agents`; claude said: %s", sessionID, strings.Join(unsure, ", "), dir, said)
+		}
 		if time.Now().After(deadline) {
 			return "", false, fmt.Errorf("session %s did not start running within %s of `claude --bg --resume`; claude said: %s", sessionID, ResumeWait, said)
 		}
@@ -273,6 +282,16 @@ func (c CLI) resume(ctx context.Context, dir, sessionID, message string) (shortI
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+}
+
+// sameAsSent reports whether a new session is surely the copy this station's resume started: it carries the
+// woken session's name, or its first request is exactly the message.
+func (c CLI) sameAsSent(a Agent, name, message string) bool {
+	if a.Name != "" && a.Name == name && name != a.SessionID {
+		return true
+	}
+	t, err := ReadTranscript(FindTranscript(c.Home, a.Cwd, a.SessionID))
+	return err == nil && t.FirstRequest != "" && t.FirstRequest == truncate(strings.TrimSpace(message), firstRequestMax)
 }
 
 func find(agents []Agent, sessionID string) (Agent, bool) {
