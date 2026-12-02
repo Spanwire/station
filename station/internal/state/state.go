@@ -15,12 +15,13 @@ import (
 type Inputs struct {
 	Status      string // "busy" or "idle"
 	StatusSince time.Time
+	Stopped     bool               // a background session without a process: stopped, or finished
 	Transcript  *claude.Transcript // nil when it could not be read
 	Clones      []wire.Clone
 	Missing     []string // sources that failed for this session, each "<source>: <error>"
 }
 
-// Derive returns the session's state and the reason, for Marcel. Precedence, top first:
+// Derive returns the session's state and the reason, for a person. Precedence, top first:
 // working (busy); unknown (a source failed: never done on partial knowledge); needs_you (Claude asked something);
 // unsaved (a clone has changes, unpushed commits or stashes); pr_open; done (idle at least doneAfter);
 // otherwise needs_you, because Claude answered recently and Marcel may still be reading.
@@ -53,13 +54,17 @@ func Derive(in Inputs, now time.Time, doneAfter time.Duration) (wire.State, stri
 		return wire.PROpen, reason
 	}
 	idle := now.Sub(in.StatusSince)
+	word := "idle"
+	if in.Stopped {
+		word = "stopped"
+	}
 	if idle >= doneAfter {
-		return wire.Done, "idle for " + duration(idle) + ", nothing open"
+		return wire.Done, word + " for " + duration(idle) + ", nothing open"
 	}
 	if in.Transcript.LastMove == claude.MoveReply {
 		return wire.NeedsYou, "replied " + duration(now.Sub(since)) + " ago"
 	}
-	return wire.NeedsYou, "idle for " + duration(idle)
+	return wire.NeedsYou, word + " for " + duration(idle)
 }
 
 func unsaved(clones []wire.Clone) string {
