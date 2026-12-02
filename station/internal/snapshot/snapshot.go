@@ -91,15 +91,17 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 
 		status, since, name := a.Status, a.StartedAt(), a.Name
 		var remote, pane string
-		if sf, err := claude.ReadSessionFile(claude.SessionsDir(b.Home), a.Pid); err == nil {
-			status, since, remote, pane = sf.Status, sf.StatusSince(), sf.RemoteURL(), sf.Tmux
-			if name == "" {
-				name = sf.Name
+		if a.Running() {
+			if sf, err := claude.ReadSessionFile(claude.SessionsDir(b.Home), a.Pid); err == nil {
+				status, since, remote, pane = sf.Status, sf.StatusSince(), sf.RemoteURL(), sf.Tmux
+				if name == "" {
+					name = sf.Name
+				}
+			} else { // a running session keeps its session file; a stopped background session has none
+				miss(wire.SourceSessions, err)
 			}
-		} else if !a.Background() { // a finished background session has no session file; a running interactive one must
-			miss(wire.SourceSessions, err)
 		}
-		if status != "busy" {
+		if status != "busy" || !a.Running() {
 			status = "idle"
 		}
 
@@ -111,6 +113,9 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 			miss(wire.SourceTranscripts, err)
 		} else {
 			trp = &tr
+			if !a.Running() && !tr.LastAt.IsZero() {
+				since = tr.LastAt // stopped: idle since its last word
+			}
 			if started, err = b.tasks.Starts(path); err != nil {
 				miss(wire.SourceTranscripts, err)
 			}
@@ -132,7 +137,7 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 			found = []wire.Clone{}
 		}
 
-		st, reason := state.Derive(state.Inputs{Status: status, StatusSince: since, Transcript: trp, Clones: found, Missing: missing}, now, doneAfter)
+		st, reason := state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: !a.Running(), Transcript: trp, Clones: found, Missing: missing}, now, doneAfter)
 		kind := a.Kind
 		if kind != "background" {
 			kind = "interactive"

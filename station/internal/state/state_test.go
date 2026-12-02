@@ -54,6 +54,12 @@ func TestDerive(t *testing.T) {
 		{"stopped recently without a reply", Inputs{Status: "idle", StatusSince: ago(30 * time.Second), Transcript: tr(claude.MoveNone, 30*time.Second, "")}, wire.NeedsYou, "idle for 1 min"},
 		{"a failed source is unknown, never done", Inputs{Status: "idle", StatusSince: ago(5 * time.Hour), Transcript: tr(claude.MoveReply, 5*time.Hour, ""), Missing: []string{"gh: not logged in"}}, wire.Unknown, "could not read gh: not logged in"},
 		{"a failed source beats a question", Inputs{Status: "idle", StatusSince: ago(5 * time.Hour), Transcript: tr(claude.MoveQuestion, 5*time.Hour, ""), Missing: []string{"tasks: boom", "gh: x"}}, wire.Unknown, "could not read tasks: boom; gh: x"},
+		{"a half-written transcript is unknown", Inputs{Status: "idle", StatusSince: ago(10 * time.Hour), Missing: []string{"transcripts: the transcript ends in a half-written line"}}, wire.Unknown, "could not read transcripts: the transcript ends in a half-written line"},
+		{"a missing transcript is unknown", Inputs{Status: "idle", StatusSince: ago(10 * time.Hour), Missing: []string{"transcripts: open /x.jsonl: no such file or directory"}}, wire.Unknown, "could not read transcripts: open /x.jsonl: no such file or directory"},
+		{"no transcript and no error is still unknown", Inputs{Status: "idle", StatusSince: ago(10 * time.Hour), Clones: []wire.Clone{clean}}, wire.Unknown, "could not read the transcript"},
+		{"stopped and saved is done", Inputs{Status: "idle", Stopped: true, StatusSince: ago(3 * time.Hour), Transcript: tr(claude.MoveReply, 3*time.Hour, "")}, wire.Done, "stopped for 3 h, nothing open"},
+		{"stopped recently", Inputs{Status: "idle", Stopped: true, StatusSince: ago(20 * time.Minute), Transcript: tr(claude.MoveNone, 20*time.Minute, "")}, wire.NeedsYou, "stopped for 20 min"},
+		{"stopped with unsaved work", Inputs{Status: "idle", Stopped: true, StatusSince: ago(9 * time.Hour), Transcript: tr(claude.MoveReply, 9*time.Hour, ""), Clones: []wire.Clone{dirty}}, wire.Unsaved, "unsaved work in freundebuch-login: 2 changed files"},
 		{"since falls back to the status time", Inputs{Status: "idle", StatusSince: ago(40 * 24 * time.Hour), Transcript: &claude.Transcript{LastMove: claude.MoveQuestion}}, wire.NeedsYou, "asked a question 40 d ago"},
 	}
 	for _, c := range cases {
