@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/proc"
 	"github.com/Spanwire/station/station/internal/run"
 )
 
@@ -117,10 +118,12 @@ type WakeResult struct {
 // StopWait is how long Wake waits for a stopped session's process to be gone before it resumes it.
 var StopWait = 15 * time.Second
 
-// Wake makes a session act on message (ADR 0006): a running, idle background session is stopped first, then
+// Wake makes a session act on message (ADR 0006): a running, idle background session is stopped first (and its
+// process waited for), then
 // `claude --bg --resume <session id> -- "<message>"` continues it under the same id, with no other flags,
 // because flags make Claude Code start a copy. If Claude Code starts a copy anyway, the copy is stopped and
-// removed and Wake fails, so no second session is left behind. A busy session is not interrupted: Wake fails,
+// removed and Wake tries once more after RetryAfterCopy; a second copy is removed too and Wake fails,
+// so no second session is ever left behind. A busy session is not interrupted: Wake fails,
 // and Spanwire sends wake again once the session is idle.
 func (c CLI) Wake(ctx context.Context, sessionID, message string) (WakeResult, error) {
 	var res WakeResult
@@ -150,7 +153,7 @@ func (c CLI) Wake(ctx context.Context, sessionID, message string) (WakeResult, e
 			if err := c.Stop(ctx, a.ID); err != nil {
 				return res, fmt.Errorf("stopping session %s before waking it: %w", a.Name, err)
 			}
-			if err := c.waitStopped(ctx, sessionID); err != nil {
+			if err := c.waitStopped(ctx, sessionID, a.Pid); err != nil {
 				return res, err
 			}
 		}
@@ -161,27 +164,49 @@ func (c CLI) Wake(ctx context.Context, sessionID, message string) (WakeResult, e
 			return res, fmt.Errorf("no session %s on this station: %w", sessionID, err)
 		}
 	}
+	for attempt := 1; ; attempt++ {
+		b, copied, err := c.resume(ctx, dir, sessionID, message)
+		if err == nil {
+			return WakeResult{ShortID: b.ShortID, Resumed: true}, nil
+		}
+		if !copied || attempt == 2 {
+			return res, err
+		}
+		select { // Claude Code may still be letting go of the session: once more, a little later
+		case <-ctx.Done():
+			return res, err
+		case <-time.After(RetryAfterCopy):
+		}
+	}
+}
+
+// RetryAfterCopy is how long Wake waits before resuming again when Claude Code started a copy.
+var RetryAfterCopy = 2 * time.Second
+
+// resume runs `claude --bg --resume <session id> -- <message>`. When Claude Code started a copy instead,
+// it stops and removes the copy and fails with copied set.
+func (c CLI) resume(ctx context.Context, dir, sessionID, message string) (b Backgrounded, copied bool, err error) {
 	cmd := c.cmd("--bg", "--resume", sessionID, "--", message)
 	cmd.Dir, cmd.Combined = dir, true
 	out, err := c.Runner.Run(ctx, cmd)
 	if err != nil {
-		return res, errors.New(run.Output(err))
+		return b, false, errors.New(run.Output(err))
 	}
 	b, ok := ParseBackgrounded(string(out))
 	if !ok {
-		return res, fmt.Errorf("claude did not say it resumed the session: %s", strings.TrimSpace(string(out)))
+		return b, false, fmt.Errorf("claude did not say it resumed the session: %s", strings.TrimSpace(string(out)))
 	}
-	if b.CopyOf != "" || !strings.HasPrefix(sessionID, b.ShortID) {
-		msg := fmt.Sprintf("Claude Code started a copy (%s) instead of resuming session %s", b.ShortID, sessionID)
-		if err := c.Stop(ctx, b.ShortID); err != nil {
-			return res, fmt.Errorf("%s, and stopping the copy failed: %w", msg, err)
-		}
-		if err := c.Remove(ctx, b.ShortID); err != nil {
-			return res, fmt.Errorf("%s, and removing the copy failed: %w", msg, err)
-		}
-		return res, errors.New(msg + "; the copy was stopped and removed")
+	if b.CopyOf == "" && strings.HasPrefix(sessionID, b.ShortID) {
+		return b, false, nil
 	}
-	return WakeResult{ShortID: b.ShortID, Resumed: true}, nil
+	msg := fmt.Sprintf("Claude Code started a copy (%s) instead of resuming session %s", b.ShortID, sessionID)
+	if err := c.Stop(ctx, b.ShortID); err != nil {
+		return b, false, fmt.Errorf("%s, and stopping the copy failed: %w", msg, err)
+	}
+	if err := c.Remove(ctx, b.ShortID); err != nil {
+		return b, false, fmt.Errorf("%s, and removing the copy failed: %w", msg, err)
+	}
+	return b, true, errors.New(msg + "; the copy was stopped and removed")
 }
 
 func find(agents []Agent, sessionID string) (Agent, bool) {
@@ -193,15 +218,21 @@ func find(agents []Agent, sessionID string) (Agent, bool) {
 	return Agent{}, false
 }
 
-// waitStopped waits until the session has no process left, so resuming it does not start a copy.
-func (c CLI) waitStopped(ctx context.Context, sessionID string) error {
+// waitStopped waits until the session's process pid has exited, so resuming it does not start a copy.
+// `claude agents` drops the pid about a second before the process is gone (Claude Code 2.1.334),
+// and resuming in that second starts a copy, so the process itself is checked too.
+func (c CLI) waitStopped(ctx context.Context, sessionID string, pid int) error {
+	alive := c.Alive
+	if alive == nil {
+		alive = proc.OS{}.Alive
+	}
 	deadline := time.Now().Add(StopWait)
 	for {
 		agents, err := c.ListAgents(ctx)
 		if err != nil {
 			return err
 		}
-		if a, ok := find(agents, sessionID); !ok || a.Pid == 0 {
+		if a, ok := find(agents, sessionID); (!ok || a.Pid == 0) && !alive(pid) {
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -210,7 +241,7 @@ func (c CLI) waitStopped(ctx context.Context, sessionID string) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(300 * time.Millisecond):
+		case <-time.After(200 * time.Millisecond):
 		}
 	}
 }

@@ -125,7 +125,7 @@ var idleBg = Agent{Pid: 181821, ID: "c35300f3", Cwd: "/root/coordinator", Kind: 
 
 func TestWake_StopsThenResumesWithoutFlags(t *testing.T) {
 	fake := wakeFake(t, idleBg, "note: woke session c35300f3 with its saved options (--permission-mode, -n).\nbackgrounded · c35300f3 · selftest\n")
-	res, err := CLI{Runner: fake}.Wake(context.Background(), sid, nasty)
+	res, err := CLI{Runner: fake, Alive: dead}.Wake(context.Background(), sid, nasty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,12 +148,16 @@ func TestWake_StopsThenResumesWithoutFlags(t *testing.T) {
 }
 
 func TestWake_CopyIsStoppedAndRemoved(t *testing.T) {
+	old := RetryAfterCopy
+	RetryAfterCopy = time.Millisecond
+	defer func() { RetryAfterCopy = old }()
 	fake := wakeFake(t, idleBg, "note: session c35300f3 is already running in the background, so this started a copy as a0df1293. `claude attach c35300f3` opens the original.\nbackgrounded · a0df1293\n")
-	_, err := CLI{Runner: fake}.Wake(context.Background(), sid, "hello")
+	_, err := CLI{Runner: fake, Alive: dead}.Wake(context.Background(), sid, "hello")
 	if err == nil || !strings.Contains(err.Error(), "started a copy (a0df1293)") || !strings.Contains(err.Error(), "stopped and removed") {
 		t.Fatalf("got %v", err)
 	}
-	if len(fake.Called("claude stop a0df1293")) != 1 || len(fake.Called("claude rm a0df1293")) != 1 {
+	// Tried twice, and each copy was stopped and removed.
+	if len(fake.Called("claude --bg --resume")) != 2 || len(fake.Called("claude stop a0df1293")) != 2 || len(fake.Called("claude rm a0df1293")) != 2 {
 		t.Fatalf("copy not cleaned up: %v", fake.Calls)
 	}
 	if len(fake.Called("claude rm c35300f3")) != 0 {
@@ -226,6 +230,49 @@ func TestWake_RefusesBadInput(t *testing.T) {
 	}
 	if len(fake.Calls) != 0 {
 		t.Fatalf("ran %v", fake.Calls)
+	}
+}
+
+func dead(int) bool { return false }
+
+func TestWake_CopyOnceThenResumed(t *testing.T) {
+	old := RetryAfterCopy
+	RetryAfterCopy = time.Millisecond
+	defer func() { RetryAfterCopy = old }()
+	resumes := 0
+	stopped := idleBg
+	stopped.Pid, stopped.Status = 0, ""
+	fake := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {
+		switch {
+		case c.String() == "claude agents --json --all":
+			return runtest.Reply{Out: agentsJSON(t, stopped)}, true
+		case len(c.Args) > 1 && c.Args[1] == "--resume":
+			resumes++
+			if resumes == 1 {
+				return runtest.Reply{Out: "note: session c35300f3 is already running in the background, so this started a copy as a0df1293.\nbackgrounded · a0df1293\n"}, true
+			}
+			return runtest.Reply{Out: "backgrounded · c35300f3 · selftest\n"}, true
+		case c.String() == "claude stop a0df1293", c.String() == "claude rm a0df1293":
+			return runtest.Reply{}, true
+		}
+		return runtest.Reply{}, false
+	}}
+	res, err := CLI{Runner: fake, Alive: dead}.Wake(context.Background(), sid, "hello")
+	if err != nil || res.ShortID != "c35300f3" || resumes != 2 {
+		t.Fatalf("%+v %v after %d resumes", res, err, resumes)
+	}
+}
+
+func TestWake_WaitsForTheProcessToExit(t *testing.T) {
+	// `claude agents` drops the pid before the process is gone; resuming then would start a copy.
+	exits := 3
+	alive := func(pid int) bool { exits--; return pid == idleBg.Pid && exits > 0 }
+	fake := wakeFake(t, idleBg, "backgrounded · c35300f3 · selftest\n")
+	if _, err := (CLI{Runner: fake, Alive: alive}).Wake(context.Background(), sid, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if exits > 0 {
+		t.Fatalf("resumed while the process was alive (%d checks left)", exits)
 	}
 }
 
