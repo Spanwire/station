@@ -271,3 +271,57 @@ func TestPostResult(t *testing.T) {
 		t.Fatalf("%d calls", calls.Load())
 	}
 }
+
+func TestStream_NoAnswerAtAllIsDropped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done() // accepts the connection, never sends headers
+	}))
+	defer srv.Close()
+	start := time.Now()
+	err := client(srv.URL, io.Discard).Stream(context.Background(), func() { t.Error("opened") }, func(wire.Command) {})
+	if err == nil || !strings.Contains(err.Error(), "sent nothing for") || time.Since(start) > 3*time.Second {
+		t.Fatalf("got %v after %s", err, time.Since(start))
+	}
+}
+
+func TestNoRedirectIsFollowed(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { elsewhere.Add(1) }))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	err := client(srv.URL, io.Discard).PostSnapshot(context.Background(), wire.Snapshot{})
+	if err == nil || !strings.Contains(err.Error(), "follows no redirect") || elsewhere.Load() != 0 {
+		t.Fatalf("got %v, %d requests elsewhere", err, elsewhere.Load())
+	}
+}
+
+func TestPosts_TooOld(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "wire", "error-protocol.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, post := range map[string]func(c *Client) error{
+		"snapshot": func(c *Client) error { return c.PostSnapshot(context.Background(), wire.Snapshot{}) },
+		"result":   func(c *Client) error { return c.PostResult(context.Background(), "c1", wire.Ok(nil)) },
+	} {
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			w.WriteHeader(http.StatusUpgradeRequired)
+			_, _ = w.Write(body)
+		}))
+		c := client(srv.URL, io.Discard)
+		var pe *ProtocolError
+		if err := post(c); !errors.As(err, &pe) || pe.Body.MinimumProtocol != 1 || !strings.Contains(err.Error(), "Update the station") {
+			t.Errorf("%s: got %v", name, err)
+		}
+		// No retry of a 426, and nothing more is sent while the station waits.
+		if err := post(c); !errors.Is(err, ErrTooOld) || requests.Load() != 1 {
+			t.Errorf("%s: then %v after %d requests", name, err, requests.Load())
+		}
+		srv.Close()
+	}
+}

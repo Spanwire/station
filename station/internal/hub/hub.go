@@ -68,11 +68,17 @@ func (c *Client) log() *slog.Logger {
 	return slog.Default()
 }
 
+// defaultHTTP follows no redirect: the token goes only to the URL the station was installed with,
+// and a redirect shows up as an error saying where Spanwire tried to send it.
+var defaultHTTP = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 func (c *Client) httpClient() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return http.DefaultClient
+	return defaultHTTP
 }
 
 func (c *Client) blocked() bool {
@@ -129,6 +135,9 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 		c.block()
 		return nil, pe
 	}
+	if loc := res.Header.Get("Location"); loc != "" {
+		return nil, fmt.Errorf("%s %s: %s to %s; the station follows no redirect: install it with the address it points to", method, path, res.Status, loc)
+	}
 	return nil, fmt.Errorf("%s %s: %s: %s", method, path, res.Status, strings.TrimSpace(string(text)))
 }
 
@@ -173,18 +182,24 @@ func (c *Client) PostResult(ctx context.Context, commandID string, r wire.Result
 func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.Command)) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	// The watchdog runs from before the request, so a Spanwire that accepts the connection but never answers
+	// is given up on too.
+	silence := c.dur(c.PingTimeout, 45*time.Second)
+	errSilent := fmt.Errorf("Spanwire sent nothing for %s", silence)
+	watchdog := time.AfterFunc(silence, func() { cancel(errSilent) })
+	defer watchdog.Stop()
 	res, err := c.request(ctx, http.MethodGet, wire.PathCommands, nil)
 	if err != nil {
+		if cause := context.Cause(ctx); errors.Is(cause, errSilent) {
+			return cause
+		}
 		return err
 	}
 	defer res.Body.Close()
 	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
 		return fmt.Errorf("GET %s: expected text/event-stream, got %q", wire.PathCommands, ct)
 	}
-	silence := c.dur(c.PingTimeout, 45*time.Second)
-	errSilent := fmt.Errorf("Spanwire sent nothing for %s", silence)
-	watchdog := time.AfterFunc(silence, func() { cancel(errSilent) })
-	defer watchdog.Stop()
+	watchdog.Reset(silence)
 	if onOpen != nil {
 		onOpen()
 	}
