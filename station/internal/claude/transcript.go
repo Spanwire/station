@@ -37,6 +37,10 @@ const (
 	firstRequestMax = 1000     // runes of the first request kept for the page
 )
 
+// ErrHalfWritten is a transcript whose last line is not complete: Claude Code is writing it, or stopped while writing it.
+// Its last move can't be known, so the session's state is unknown until the line is complete.
+var ErrHalfWritten = errors.New("the transcript ends in a half-written line")
+
 // ReadTranscript reads the first request from the start of the transcript and the last move from its end,
 // so a transcript of many megabytes costs only its first prompt and its last few blocks.
 // A line that is not valid JSON (one Claude Code is still writing) is skipped.
@@ -50,6 +54,15 @@ func ReadTranscript(path string) (Transcript, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return t, err
+	}
+	if info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, info.Size()-1); err != nil {
+			return t, err
+		}
+		if last[0] != '\n' {
+			return t, ErrHalfWritten
+		}
 	}
 	if t.FirstRequest, err = firstRequest(f); err != nil {
 		return t, err

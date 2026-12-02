@@ -22,6 +22,9 @@ type Agent struct {
 	State       string `json:"state"`  // background sessions only, e.g. "done"
 }
 
+// Running reports whether the session has a process: a stopped background session is listed without one.
+func (a Agent) Running() bool { return a.Pid > 0 }
+
 // StartedAt is when the session started.
 func (a Agent) StartedAt() time.Time { return time.UnixMilli(a.StartedAtMs).UTC() }
 
@@ -32,6 +35,7 @@ func (a Agent) Background() bool { return a.Kind == "background" }
 type CLI struct {
 	Runner  run.Runner
 	Command string // path of the claude binary; "claude" when empty
+	Home    string // whose ~/.claude holds the transcripts
 }
 
 func (c CLI) cmd(args ...string) run.Cmd {

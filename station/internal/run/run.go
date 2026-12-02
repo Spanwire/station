@@ -9,13 +9,32 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"unicode/utf8"
 )
 
 // Cmd is one program with its arguments, run in Dir (the station's own directory when empty).
+// With Combined, what it writes to stderr is returned with its stdout, in the order written.
 type Cmd struct {
-	Name string
-	Args []string
-	Dir  string
+	Name     string
+	Args     []string
+	Dir      string
+	Combined bool
+}
+
+// MaxText is the most characters a first request or wake message may have.
+const MaxText = 20000
+
+// CheckText refuses a text that can't be passed as one argument unchanged: longer than MaxText characters,
+// or holding a NUL byte, which no program can receive. what names the text in the error, e.g. "the first request".
+// Quotes, $(…), backslashes and newlines are fine: the text is an argument, never shell input.
+func CheckText(what, s string) error {
+	if n := utf8.RuneCountInString(s); n > MaxText {
+		return fmt.Errorf("%s has %d characters; the most a station passes on is %d", what, n, MaxText)
+	}
+	if strings.ContainsRune(s, 0) {
+		return fmt.Errorf("%s contains a NUL character, which can't be passed to a program", what)
+	}
+	return nil
 }
 
 // String shows the command for logs and errors; it is never executed.
@@ -36,6 +55,9 @@ func (Exec) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	cmd.Dir = c.Dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if c.Combined {
+		cmd.Stderr = &stdout
+	}
 	if err := cmd.Run(); err != nil {
 		return stdout.Bytes(), &Error{Cmd: c, Err: err, Stderr: stderr.String(), Stdout: stdout.String()}
 	}
