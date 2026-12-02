@@ -35,7 +35,7 @@ var version = "dev"
 
 const usage = `station connects this machine's Claude Code sessions to Spanwire.
 
-  STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--done-after 2h]
+  STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--done-after 2h] [--allow-http]
         save the configuration and run the station as a service; the token comes from STATION_TOKEN,
         or from stdin with --token -
   station uninstall [--keep-config]   stop and remove the service (and its configuration)
@@ -103,6 +103,7 @@ func install(args []string, out io.Writer) error {
 	token := fs.String("token", "", "the station token from Spanwire; better: set STATION_TOKEN, or pass - to read it from stdin")
 	startDir := fs.String("start-dir", "", "the folder new sessions start in; Claude Code must trust it")
 	doneAfter := fs.Duration("done-after", 2*time.Hour, "how long a session is idle, with nothing open, before it is done")
+	allowHTTP := fs.Bool("allow-http", false, "permit plain http to a Spanwire on the local network (private, loopback or link-local addresses), e.g. before TLS is set up; the token then travels unencrypted")
 	cfgPath := fs.String("config", defaultConfig(), "where to save the configuration")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -128,7 +129,7 @@ func install(args []string, out io.Writer) error {
 		return errors.New("--done-after must be at least 1m")
 	}
 	cfg := config.Config{
-		URL: *url, Token: tok, StartDir: dir, DoneAfterMinutes: int(doneAfter.Minutes()), Home: home(),
+		URL: *url, Token: tok, StartDir: dir, AllowHTTP: *allowHTTP, DoneAfterMinutes: int(doneAfter.Minutes()), Home: home(),
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
 	}
 	claudePath, err := exec.LookPath("claude")
@@ -155,6 +156,9 @@ func install(args []string, out io.Writer) error {
 	}
 	if !trusted(cfg.Home, dir) {
 		fmt.Fprintf(out, "note: Claude Code does not trust %s yet. Run `claude` there once and accept the trust prompt, or starting sessions fails.\n", dir)
+	}
+	if cfg.Unencrypted() {
+		fmt.Fprintf(out, "warning: %s is plain http: the station token travels unencrypted on your network. Switch to https as soon as you can.\n", cfg.URL)
 	}
 	if err := config.Save(*cfgPath, cfg); err != nil {
 		return err
@@ -243,6 +247,9 @@ func runCmd(args []string) error {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	log.Info("station starting", "version", version, "spanwire", cfg.URL, "start_dir", cfg.StartDir)
+	if cfg.Unencrypted() {
+		log.Warn("Spanwire is reached over plain http (--allow-http): the station token travels unencrypted on the local network; switch to https", "spanwire", cfg.URL)
+	}
 	sp, err := spec(*cfgPath, cfg)
 	if err != nil {
 		return err

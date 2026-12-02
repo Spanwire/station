@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,5 +65,44 @@ func TestRedacted(t *testing.T) {
 	c := Config{Token: "sta_0123456789abcdef"}
 	if r := c.Redacted(); r.Token != "sta_0123…" || c.Token != "sta_0123456789abcdef" {
 		t.Fatalf("%q", r.Token)
+	}
+}
+
+func TestAllowHTTP(t *testing.T) {
+	old := lookupIP
+	defer func() { lookupIP = old }()
+	lookupIP = func(host string) ([]net.IP, error) {
+		switch host {
+		case "spanwire.lan":
+			return []net.IP{net.ParseIP("192.168.178.137")}, nil
+		case "mixed.example":
+			return []net.IP{net.ParseIP("10.0.0.2"), net.ParseIP("93.184.216.34")}, nil
+		case "public.example":
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	lan := []string{"http://192.168.178.137:3000", "http://10.1.2.3", "http://172.16.0.9:8080", "http://169.254.1.1", "http://[fd00::1]:3000", "http://[fe80::1]:3000", "http://spanwire.lan:3000"}
+	for _, u := range lan {
+		if err := (Config{URL: u, Token: "sta_x"}).Validate(); err == nil {
+			t.Errorf("%s accepted without --allow-http", u)
+		}
+		c := Config{URL: u, Token: "sta_x", AllowHTTP: true}
+		if err := c.Validate(); err != nil {
+			t.Errorf("%s with --allow-http: %v", u, err)
+		}
+		if !c.Unencrypted() {
+			t.Errorf("%s: not reported as unencrypted", u)
+		}
+	}
+	for _, u := range []string{"http://93.184.216.34", "http://172.32.0.1", "http://public.example", "http://mixed.example", "http://nowhere.invalid", "ftp://192.168.1.1"} {
+		if err := (Config{URL: u, Token: "sta_x", AllowHTTP: true}).Validate(); err == nil {
+			t.Errorf("%s accepted with --allow-http", u)
+		}
+	}
+	for _, u := range []string{"https://spanwire.example.org", "http://localhost:3000", "http://127.0.0.1:3000"} {
+		if (Config{URL: u}).Unencrypted() {
+			t.Errorf("%s reported as unencrypted", u)
+		}
 	}
 }
