@@ -1,0 +1,8 @@
+# Station's own: generated files, rewritten by their generators; Go is gofmt's.
+hub/openapi.json
+hub/AGENTS.md
+hub/.next/
+hub/next-env.d.ts
+hub/playwright-report/
+hub/test-results/
+station/

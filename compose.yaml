@@ -1,0 +1,10 @@
+# The hub, as a server runs it: the published image, every setting in .env (a copy of .env.example, filled in), the data in ./data.
+services:
+  hub:
+    image: ghcr.io/spanwire/station:main
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    env_file: .env
+    volumes:
+      - ./data:/data

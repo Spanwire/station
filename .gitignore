@@ -10,6 +10,7 @@ hub/.data/
 hub/next-env.d.ts
 hub/test-results/
 hub/playwright-report/
+hub/*.tsbuildinfo
 
 # Station
 station/dist/

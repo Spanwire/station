@@ -1,0 +1,23 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Spanwire Station API",
+    "version": "0.1.0",
+    "description": "The Claude Code sessions on every server that runs a station: list them, start one, stop one, clean up. Mirrors the MCP tools.\n\nEvery error is JSON, `{\"error\": \"...\", \"code\": \"...\"}`. Besides the responses listed per operation, an unknown path answers 404, a method an operation doesn't have 405 with `Allow`, and a failure on the server's side 500 (`internal`) without details."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "paths": {},
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": { "error": { "type": "string" }, "code": { "type": "string" } },
+        "required": ["error", "code"],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "bearer": { "type": "http", "scheme": "bearer", "description": "An API token (stn_…), made on the account page, or an OAuth access token for /api/v1." }
+    }
+  }
+}

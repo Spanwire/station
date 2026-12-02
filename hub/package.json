@@ -1,0 +1,64 @@
+{
+  "name": "station-hub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Spanwire Station's hub: sign-in, the page, the MCP connector, the REST API and the stations' API.",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "dev": "next dev -p 3100",
+    "build": "next build",
+    "start": "next start -p 3100",
+    "lint": "eslint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:absent": "node scripts/absent-in-production.ts",
+    "generate": "node scripts/generate.ts"
+  },
+  "allowScripts": {
+    "better-sqlite3": false
+  },
+  "dependencies": {
+    "@better-auth/api-key": "1.7.23",
+    "@better-auth/cimd": "1.7.23",
+    "@better-auth/core": "1.7.23",
+    "@better-auth/mcp": "1.7.23",
+    "@better-auth/oauth-provider": "1.7.23",
+    "@better-auth/passkey": "1.7.23",
+    "@modelcontextprotocol/server": "2.4.0",
+    "better-auth": "1.7.23",
+    "better-sqlite3": "13.0.3",
+    "kysely": "0.29.8",
+    "lucide-react": "1.86.0",
+    "next": "16.4.6",
+    "next-app-kit": "https://github.com/Marceltov/next-app-kit/releases/download/v0.6.1/next-app-kit-0.6.1.tgz",
+    "next-app-kit-ui": "https://github.com/Marceltov/next-app-kit/releases/download/v0.6.1/next-app-kit-ui-0.6.1.tgz",
+    "nodemailer": "10.5.0",
+    "pino": "10.4.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.6",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^10.16.0",
+    "eslint-config-next": "16.4.6",
+    "eslint-config-prettier": "^10.1.9",
+    "prettier": "^3.10.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
