@@ -14,10 +14,9 @@ import (
 
 // Config is the station's configuration file.
 type Config struct {
-	Hub              string `json:"hub"`   // the hub's base URL, https (http only on this machine's loopback)
-	Token            string `json:"token"` // the station token, sta_…
+	URL              string `json:"url"`   // Spanwire's base URL, https (http only on this machine's loopback)
+	Token            string `json:"token"` // the station token, sta_…; never logged or printed
 	StartDir         string `json:"startDir"`
-	Name             string `json:"name,omitempty"` // the name the hub shows; the hostname when empty
 	DoneAfterMinutes int    `json:"doneAfterMinutes"`
 	Home             string `json:"home"` // whose ~/.claude the station reads
 
@@ -27,6 +26,17 @@ type Config struct {
 	Git     string `json:"git"`
 	Gh      string `json:"gh"`
 	BinTask string `json:"binTask,omitempty"` // the coordinator's bin/task, if this machine has one
+	// Path is the PATH the station and the sessions it starts get, taken at install: a service starts with
+	// almost none, and Claude Code needs node, git and gh.
+	Path string `json:"path,omitempty"`
+}
+
+// Redacted is the configuration with the token cut to its prefix, for printing.
+func (c Config) Redacted() Config {
+	if len(c.Token) > 8 {
+		c.Token = c.Token[:8] + "…"
+	}
+	return c
 }
 
 // DefaultDoneAfterMinutes is how long a session must be idle, with nothing open, to be done.
@@ -59,26 +69,26 @@ func (c Config) WithDefaults(home string) Config {
 			*f.v = f.name
 		}
 	}
-	c.Hub = strings.TrimRight(c.Hub, "/")
+	c.URL = strings.TrimRight(c.URL, "/")
 	return c
 }
 
 // Validate refuses a configuration the station cannot run with.
 func (c Config) Validate() error {
 	if c.Token == "" {
-		return errors.New("no token: get one from the hub's page (Add station)")
+		return errors.New("no token: get one in Spanwire (Stations, Add station)")
 	}
 	if !strings.HasPrefix(c.Token, "sta_") {
 		return errors.New("the token is not a station token (sta_…)")
 	}
-	return CheckHubURL(c.Hub)
+	return CheckURL(c.URL)
 }
 
-// CheckHubURL accepts https, and plain http only to this machine's loopback, so the token never crosses a network in clear.
-func CheckHubURL(raw string) error {
+// CheckURL accepts https, and plain http only to this machine's loopback, so the token never crosses a network in clear.
+func CheckURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("hub %q is not a URL", raw)
+		return fmt.Errorf("%q is not a URL", raw)
 	}
 	switch u.Scheme {
 	case "https":
@@ -88,9 +98,9 @@ func CheckHubURL(raw string) error {
 		if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
 			return nil
 		}
-		return fmt.Errorf("hub %q: use https; plain http is only for a hub on this machine (localhost)", raw)
+		return fmt.Errorf("%q: use https; plain http is only for a Spanwire on this machine (localhost)", raw)
 	}
-	return fmt.Errorf("hub %q: use https", raw)
+	return fmt.Errorf("%q: use https", raw)
 }
 
 // Load reads the configuration file and fills defaults.

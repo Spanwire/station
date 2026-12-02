@@ -114,3 +114,17 @@ func TestBuild_AgentsFailing(t *testing.T) {
 		t.Fatal("empty lists must be [] on the wire, not null")
 	}
 }
+
+func TestSame(t *testing.T) {
+	a := wire.Snapshot{Sessions: []wire.Session{{SessionID: "x", State: wire.Working, StateReason: "working for 1 min"}}, At: "1"}
+	b := a
+	b.Sessions = []wire.Session{a.Sessions[0]}
+	b.At = "2"
+	if !Same(a, b) {
+		t.Fatal("only the time differs")
+	}
+	b.Sessions[0].StateReason = "working for 2 min"
+	if Same(a, b) {
+		t.Fatal("the reason differs")
+	}
+}
