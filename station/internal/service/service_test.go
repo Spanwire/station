@@ -54,3 +54,29 @@ func TestCheck_RootOnMacOSIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSystemdUnit(t *testing.T) {
+	for _, root := range []bool{true, false} {
+		s := spec
+		s.Root = root
+		unit, _ := s.configFor("linux").Option["SystemdScript"].(string)
+		for _, line := range []string{"TimeoutStopSec=150", "KillMode=process", "RestartSec=5", "Restart=always", "ExecStart={{Path | cmdEscape}}{{range Arguments}} {{. | cmd}}{{end}}", "{{range EnvVars}}{{.}}"} {
+			if !strings.Contains(unit, line+"\n") {
+				t.Errorf("root=%v: unit lacks %q:\n%s", root, line, unit)
+			}
+		}
+		want := "WantedBy=multi-user.target\n"
+		if !root {
+			want = "WantedBy=default.target\n"
+		}
+		if !strings.HasSuffix(unit, want) {
+			t.Errorf("root=%v: %q", root, unit[strings.LastIndex(unit, "WantedBy"):])
+		}
+	}
+	if _, ok := spec.configFor("darwin").Option["SystemdScript"]; ok {
+		t.Error("a systemd unit on macOS")
+	}
+	if spec.configFor("linux").Option["LogOutput"] != nil {
+		t.Error("LogOutput on Linux sends the logs to files instead of the journal")
+	}
+}
