@@ -29,7 +29,7 @@ Checked on Claude Code 2.1.334 with a throwaway session:
 
 - **Stopped or finished:** `claude --bg --resume <session id> "<message>"` continues the same session under the same id and the same claude.ai link (`bridgeSessionId`), and answers the message as its next turn in the same transcript.
 - **Flags start a copy:** with flags such as `--permission-mode`, the same command starts a copy instead and says so. Without flags, the session continues with its saved options. `wake` never passes flags.
-- **Still running and idle:** `--resume` starts a copy and says so. `wake` first runs `claude stop <id>`, which keeps the conversation, then resumes.
+- **Still running and idle:** `--resume` starts a copy and says so. `wake` first runs `claude stop <id>`, which keeps the conversation, then resumes. `claude agents` drops the session about a second before its process exits, and resuming in that second also starts a copy. So `wake` waits for the process to exit, and retries once if a copy started anyway.
 - **Busy:** `wake` doesn't interrupt. The message waits until the session is idle, and Spanwire sends `wake` then.
 
 ### Consequences
