@@ -65,11 +65,15 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		_ = os.Setenv("PATH", cfg.Path)
 	}
 	p := Build(cfg, version)
+	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log}
+	if cfg.Unencrypted() {
+		client.HTTP = hub.LocalNetworkHTTP() // checks every connection's address, not only the name at start
+	}
 	w := &watch.Watcher{Roots: []watch.Root{{Path: claude.SessionsDir(cfg.Home), Fresh: true}, {Path: claude.ProjectsDir(cfg.Home)}}, Log: log}
 	l := &Loop{
 		Builder: p.Builder,
 		Actions: p.Actions,
-		Hub:     &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log},
+		Hub:     client,
 		Watch:   w.Run,
 		Log:     log,
 	}

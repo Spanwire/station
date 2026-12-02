@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -71,7 +72,9 @@ func TestRedacted(t *testing.T) {
 func TestAllowHTTP(t *testing.T) {
 	old := lookupIP
 	defer func() { lookupIP = old }()
+	lookups := 0
 	lookupIP = func(host string) ([]net.IP, error) {
+		lookups++
 		switch host {
 		case "spanwire.lan":
 			return []net.IP{net.ParseIP("192.168.178.137")}, nil
@@ -79,6 +82,8 @@ func TestAllowHTTP(t *testing.T) {
 			return []net.IP{net.ParseIP("10.0.0.2"), net.ParseIP("93.184.216.34")}, nil
 		case "public.example":
 			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		case "tail.example":
+			return []net.IP{net.ParseIP("100.101.102.103")}, nil
 		}
 		return nil, errors.New("no such host")
 	}
@@ -91,18 +96,42 @@ func TestAllowHTTP(t *testing.T) {
 		if err := c.Validate(); err != nil {
 			t.Errorf("%s with --allow-http: %v", u, err)
 		}
+		if err := ResolveLocal(u); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
 		if !c.Unencrypted() {
 			t.Errorf("%s: not reported as unencrypted", u)
 		}
 	}
-	for _, u := range []string{"http://93.184.216.34", "http://172.32.0.1", "http://public.example", "http://mixed.example", "http://nowhere.invalid", "ftp://192.168.1.1"} {
+	for _, u := range []string{"http://93.184.216.34", "http://172.32.0.1", "http://100.64.0.1", "ftp://192.168.1.1"} {
 		if err := (Config{URL: u, Token: "sta_x", AllowHTTP: true}).Validate(); err == nil {
 			t.Errorf("%s accepted with --allow-http", u)
+		}
+	}
+	// Loading never resolves: a host name that DNS can't find (yet) does not stop status, snapshot or run.
+	lookups = 0
+	if err := (Config{URL: "http://nowhere.invalid:3000", Token: "sta_x", AllowHTTP: true}).Validate(); err != nil || lookups != 0 {
+		t.Fatalf("validate: %v, %d lookups", err, lookups)
+	}
+	// Install resolves, and refuses public, mixed, CGNAT and unknown hosts.
+	for _, u := range []string{"http://public.example", "http://mixed.example", "http://tail.example", "http://nowhere.invalid"} {
+		if err := ResolveLocal(u); err == nil {
+			t.Errorf("%s resolved as local", u)
 		}
 	}
 	for _, u := range []string{"https://spanwire.example.org", "http://localhost:3000", "http://127.0.0.1:3000"} {
 		if (Config{URL: u}).Unencrypted() {
 			t.Errorf("%s reported as unencrypted", u)
 		}
+	}
+}
+
+func TestLocalIP_CGNATIsRefusedOnPurpose(t *testing.T) {
+	err := LocalIP(net.ParseIP("100.100.1.2"))
+	if err == nil || !strings.Contains(err.Error(), "carrier-grade NAT, Tailscale") || !strings.Contains(err.Error(), "refuses on purpose") {
+		t.Fatalf("got %v", err)
+	}
+	if err := (Config{URL: "http://100.100.1.2:3000", Token: "sta_x", AllowHTTP: true}).Validate(); err == nil || !strings.Contains(err.Error(), "on purpose") {
+		t.Fatalf("validate: %v", err)
 	}
 }
