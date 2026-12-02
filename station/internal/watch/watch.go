@@ -1,0 +1,116 @@
+// Package watch tells the station when something may have changed: a file under Claude Code's folders
+// (session files, transcripts), or the regular poll of `claude agents`, which no file announces.
+package watch
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+)
+
+// Watcher watches Roots and their direct subfolders (~/.claude/projects/<folder>), and polls every Poll.
+// Bursts of file events are debounced: notify runs once Debounce after the last event, and at the latest
+// Poll after the first, so a session that writes its transcript all the time is still reported.
+type Watcher struct {
+	Roots    []string
+	Poll     time.Duration // 2 s when zero
+	Debounce time.Duration // 500 ms when zero
+	Log      *slog.Logger
+}
+
+// Run calls notify until ctx is done. It only fails when the system offers no file watching at all;
+// a root that does not exist yet is added once it appears.
+func (w *Watcher) Run(ctx context.Context, notify func()) error {
+	poll, debounce := w.Poll, w.Debounce
+	if poll <= 0 {
+		poll = 2 * time.Second
+	}
+	if debounce <= 0 {
+		debounce = 500 * time.Millisecond
+	}
+	log := w.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	fw, err := fsnotify.NewWatcher()
+	if err != nil {
+		return err
+	}
+	defer fw.Close()
+	watched := map[string]bool{}
+	add := func(dir string) {
+		if watched[dir] {
+			return
+		}
+		if err := fw.Add(dir); err == nil {
+			watched[dir] = true
+		}
+	}
+	addRoots := func() {
+		for _, root := range w.Roots {
+			add(root)
+			if !watched[root] {
+				continue
+			}
+			entries, _ := os.ReadDir(root)
+			for _, e := range entries {
+				if e.IsDir() {
+					add(filepath.Join(root, e.Name()))
+				}
+			}
+		}
+	}
+	addRoots()
+	isRoot := map[string]bool{}
+	for _, r := range w.Roots {
+		isRoot[filepath.Clean(r)] = true
+	}
+
+	ticker := time.NewTicker(poll)
+	defer ticker.Stop()
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	var first time.Time // first event of the pending burst; zero when none is pending
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			addRoots() // a root created since, e.g. ~/.claude/sessions on a fresh machine
+			notify()
+		case ev, ok := <-fw.Events:
+			if !ok {
+				return nil
+			}
+			if ev.Op&fsnotify.Create != 0 && isRoot[filepath.Dir(ev.Name)] {
+				if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
+					add(ev.Name)
+				}
+			}
+			if ev.Op&fsnotify.Remove != 0 && watched[ev.Name] {
+				delete(watched, ev.Name)
+			}
+			now := time.Now()
+			if first.IsZero() {
+				first = now
+			}
+			wait := debounce
+			if latest := first.Add(poll); now.Add(wait).After(latest) {
+				wait = max(time.Until(latest), 0)
+			}
+			timer.Reset(wait)
+		case <-timer.C:
+			first = time.Time{}
+			notify()
+		case err, ok := <-fw.Errors:
+			if !ok {
+				return nil
+			}
+			log.Warn("watching Claude Code's files", "error", err)
+		}
+	}
+}
