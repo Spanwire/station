@@ -20,9 +20,6 @@ import (
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// AgentsMaxAge is how long a listing of `claude agents` is reused by a build that does not ask for a fresh one.
-const AgentsMaxAge = 2 * time.Second
-
 // Builder builds snapshots. It is safe for concurrent use; builds run one at a time.
 type Builder struct {
 	Station wire.Station
@@ -57,7 +54,9 @@ func (b *Builder) now() time.Time {
 	return time.Now()
 }
 
-// Build reads every source and derives each session's state. fresh lists the agents again even if the last listing is recent.
+// Build reads every source and derives each session's state. Only with fresh (or the first time) does it run
+// `claude agents` again: the station asks for that on its poll, when a session file comes or goes, and for
+// cleanup; otherwise the last list is reused and only the files are read again.
 func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -69,7 +68,7 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		}
 	}
 
-	if fresh || b.agentsAt.IsZero() || now.Sub(b.agentsAt) >= AgentsMaxAge {
+	if fresh || b.agentsAt.IsZero() {
 		b.agents, b.agentsErr = b.Claude.ListAgents(ctx)
 		b.agentsAt = now
 	}
