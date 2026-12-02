@@ -8,7 +8,7 @@ decision-makers: Marcel Bruckner
 
 ## Context and Problem Statement
 
-The station runs on servers and Macs, including other companies' servers once Station is sold. It inspects processes, reads and watches files, runs `claude`, `tmux`, `git` and `gh`, and talks to the hub over HTTPS. What should it be written in?
+The station runs on servers and Macs, including other people's servers once Spanwire is sold. It inspects processes, reads and watches files, runs `claude`, `tmux`, `git` and `gh`, and talks to Spanwire over HTTPS. What should it be written in?
 
 ## Decision Drivers
 
@@ -29,6 +29,6 @@ Chosen option: "Go". One small static binary per platform, cross-compiled in CI;
 ### Consequences
 
 - Good, because installing is copying one file; systemd and launchd run it as is.
-- Good, because the station shares almost nothing with the hub except the wire, and the wire is pinned by shared fixtures (`testdata/wire/`) that both sides test against.
+- Good, because the station shares almost nothing with Spanwire except the wire, and the wire is pinned by fixtures that both sides test against (ADR 0004).
 - Bad, because Go is new in Marcel's stack: the engineering conventions cover TypeScript and Python only. A stack page for Go follows once the station has proven itself.
-- Bad, because the hub's types and the station's types are written twice; the fixtures keep them in step.
+- Bad, because Spanwire's types and the station's types are written twice; the fixtures keep them in step.
