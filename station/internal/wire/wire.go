@@ -159,9 +159,12 @@ type CleanupArgs struct {
 }
 
 // CleanupResult names the sessions (by sessionId) and tmux leftovers (by name) stopped, or that would be in a dry run.
+// Skipped (optional, not yet in Spanwire's fixtures) names the sessions that were done in the snapshot but were
+// left alone because they changed right before cleanup got to them.
 type CleanupResult struct {
 	Sessions  []string `json:"sessions"`
 	Leftovers []string `json:"leftovers"`
+	Skipped   []string `json:"skipped,omitempty"`
 }
 
 type KillTmuxArgs struct {

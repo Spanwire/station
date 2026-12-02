@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ type Actions struct {
 	Snapshot func(ctx context.Context) wire.Snapshot
 	// Changed asks for a snapshot to be sent now; called after every action.
 	Changed func()
+	Log     *slog.Logger // slog.Default() when nil
 
 	mu sync.Mutex
 }
@@ -172,6 +174,8 @@ func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult,
 		}
 		if !dryRun {
 			if !a.stillDone(ctx, s) {
+				a.log().Info("cleanup left a session alone: it changed since the snapshot", "session", s.SessionID, "name", s.Name)
+				res.Skipped = append(res.Skipped, s.SessionID)
 				continue
 			}
 			if err := a.Claude.Stop(ctx, *s.ShortID); err != nil {
@@ -223,6 +227,13 @@ func (a *Actions) stillDone(ctx context.Context, s wire.Session) bool {
 		return err == nil && sf.Status == "idle" && snapshot.Timestamp(sf.StatusSince()) == s.StatusSince
 	}
 	return false
+}
+
+func (a *Actions) log() *slog.Logger {
+	if a.Log != nil {
+		return a.Log
+	}
+	return slog.Default()
 }
 
 func (a *Actions) killTmux(ctx context.Context, name string) error {

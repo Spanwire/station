@@ -78,6 +78,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		Log:     log,
 	}
 	p.Actions.Changed = l.Changed
+	p.Actions.Log = log
 	return l.Run(ctx)
 }
 
