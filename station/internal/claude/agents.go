@@ -34,8 +34,9 @@ func (a Agent) Background() bool { return a.Kind == "background" }
 // CLI runs the claude command.
 type CLI struct {
 	Runner  run.Runner
-	Command string // path of the claude binary; "claude" when empty
-	Home    string // whose ~/.claude holds the transcripts
+	Command string             // path of the claude binary; "claude" when empty
+	Home    string             // whose ~/.claude holds the transcripts
+	Alive   func(pid int) bool // whether a process exists; proc.OS when nil
 }
 
 func (c CLI) cmd(args ...string) run.Cmd {
