@@ -17,7 +17,7 @@ Underneath, it is a thin layer over Claude Code's own background sessions (`clau
    station install --url https://spanwire.example.org --start-dir ~/work
    ```
 
-   `--token -` reads the token from stdin instead. On macOS, run it without `sudo`.
+   `--token -` reads the token from stdin instead. On macOS, run it without `sudo`. The address must be https (plain http only to `localhost`); for a test before TLS is set up, `--allow-http` also permits plain http to a Spanwire on the local network (private, loopback or link-local addresses), and the station warns on every start that the token travels unencrypted.
 
    This saves `~/.config/spanwire-station/config.json` (`/etc/spanwire-station/config.json` for root), readable only by you, and runs the station as a service: a systemd unit on Linux (a user unit when not root; `sudo loginctl enable-linger $USER` keeps it running after you log out), a launchd agent on macOS. `--done-after 2h` sets how long a session must be idle, with nothing open, to be done.
 

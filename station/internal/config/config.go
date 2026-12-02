@@ -18,7 +18,10 @@ type Config struct {
 	Token            string `json:"token"` // the station token, sta_…; never logged or printed
 	StartDir         string `json:"startDir"`
 	DoneAfterMinutes int    `json:"doneAfterMinutes"`
-	Home             string `json:"home"` // whose ~/.claude the station reads
+	// AllowHTTP permits plain http to a Spanwire on the local network (private, loopback or link-local
+	// addresses), for a test before TLS is set up. The token then travels unencrypted on that network.
+	AllowHTTP bool   `json:"allowHttp,omitempty"`
+	Home      string `json:"home"` // whose ~/.claude the station reads
 
 	// Commands, resolved to absolute paths at install so the service does not depend on its PATH.
 	Claude  string `json:"claude"`
@@ -81,11 +84,13 @@ func (c Config) Validate() error {
 	if !strings.HasPrefix(c.Token, "sta_") {
 		return errors.New("the token is not a station token (sta_…)")
 	}
-	return CheckURL(c.URL)
+	return CheckURL(c.URL, c.AllowHTTP)
 }
 
-// CheckURL accepts https, and plain http only to this machine's loopback, so the token never crosses a network in clear.
-func CheckURL(raw string) error {
+// CheckURL accepts https, and plain http only to this machine's loopback, so the token never crosses a network
+// in clear. With allowHTTP, plain http is also accepted to a Spanwire on the local network: an address in a
+// private range (RFC 1918, fc00::/7), loopback or link-local, or a host name whose every address is one of those.
+func CheckURL(raw string, allowHTTP bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("%q is not a URL", raw)
@@ -98,9 +103,47 @@ func CheckURL(raw string) error {
 		if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
 			return nil
 		}
-		return fmt.Errorf("%q: use https; plain http is only for a Spanwire on this machine (localhost)", raw)
+		if !allowHTTP {
+			return fmt.Errorf("%q: use https; plain http is only for a Spanwire on this machine (localhost), or on the local network with --allow-http", raw)
+		}
+		if err := localNetwork(host); err != nil {
+			return fmt.Errorf("%q: --allow-http permits plain http only on the local network: %w", raw, err)
+		}
+		return nil
 	}
 	return fmt.Errorf("%q: use https", raw)
+}
+
+// lookupIP resolves host names; tests replace it.
+var lookupIP = net.LookupIP
+
+func localNetwork(host string) error {
+	ips := []net.IP{net.ParseIP(host)}
+	if ips[0] == nil {
+		var err error
+		if ips, err = lookupIP(host); err != nil {
+			return err
+		}
+		if len(ips) == 0 {
+			return fmt.Errorf("%s has no address", host)
+		}
+	}
+	for _, ip := range ips {
+		if !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
+			return fmt.Errorf("%s is not a private, loopback or link-local address", ip)
+		}
+	}
+	return nil
+}
+
+// Unencrypted reports whether the token goes over a network in clear: plain http to anything but loopback.
+func (c Config) Unencrypted() bool {
+	u, err := url.Parse(c.URL)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback())
 }
 
 // Load reads the configuration file and fills defaults.
