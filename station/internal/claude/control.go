@@ -140,9 +140,17 @@ func (c CLI) Wake(ctx context.Context, sessionID, message string) (WakeResult, e
 	if err != nil {
 		return res, err
 	}
-	dir := ""
+	dir, stopped, name := "", false, sessionID
+	// fail adds, once the running session was stopped for the wake, that it is stopped now: the message
+	// was not delivered, and the session waits for the next wake or for someone to attach.
+	fail := func(err error) (WakeResult, error) {
+		if stopped {
+			err = fmt.Errorf("%w; session %s is stopped now (its conversation is kept)", err, name)
+		}
+		return WakeResult{}, err
+	}
 	if a, ok := find(agents, sessionID); ok {
-		dir = a.Cwd
+		dir, name = a.Cwd, a.Name
 		if a.Pid > 0 {
 			switch {
 			case a.Status == "busy":
@@ -153,8 +161,9 @@ func (c CLI) Wake(ctx context.Context, sessionID, message string) (WakeResult, e
 			if err := c.Stop(ctx, a.ID); err != nil {
 				return res, fmt.Errorf("stopping session %s before waking it: %w", a.Name, err)
 			}
+			stopped = true
 			if err := c.waitStopped(ctx, sessionID, a.Pid); err != nil {
-				return res, err
+				return fail(err)
 			}
 		}
 	}
@@ -165,16 +174,16 @@ func (c CLI) Wake(ctx context.Context, sessionID, message string) (WakeResult, e
 		}
 	}
 	for attempt := 1; ; attempt++ {
-		b, copied, err := c.resume(ctx, dir, sessionID, message)
+		shortID, copied, err := c.resume(ctx, dir, sessionID, message)
 		if err == nil {
-			return WakeResult{ShortID: b.ShortID, Resumed: true}, nil
+			return WakeResult{ShortID: shortID, Resumed: true}, nil
 		}
 		if !copied || attempt == 2 {
-			return res, err
+			return fail(err)
 		}
 		select { // Claude Code may still be letting go of the session: once more, a little later
 		case <-ctx.Done():
-			return res, err
+			return fail(err)
 		case <-time.After(RetryAfterCopy):
 		}
 	}
@@ -183,30 +192,87 @@ func (c CLI) Wake(ctx context.Context, sessionID, message string) (WakeResult, e
 // RetryAfterCopy is how long Wake waits before resuming again when Claude Code started a copy.
 var RetryAfterCopy = 2 * time.Second
 
-// resume runs `claude --bg --resume <session id> -- <message>`. When Claude Code started a copy instead,
-// it stops and removes the copy and fails with copied set.
-func (c CLI) resume(ctx context.Context, dir, sessionID, message string) (b Backgrounded, copied bool, err error) {
+// ResumeWait bounds how long resume watches `claude agents` for what the resume did.
+var ResumeWait = 15 * time.Second
+
+// resume runs `claude --bg --resume <session id> -- <message>` and decides from `claude agents`, not from
+// the wording of the output, whether the session continued or a copy was started:
+//   - resumed: the session is listed with a process it did not have before;
+//   - copy: the id Claude Code printed is listed under another session id, or it said "started a copy";
+//     when the output can't be read at all, any new background session in the same folder started since.
+//
+// A copy is stopped and removed, and resume fails with copied set. Sessions that are not the copy are never touched.
+func (c CLI) resume(ctx context.Context, dir, sessionID, message string) (shortID string, copied bool, err error) {
+	before, err := c.ListAgents(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	known, prevPid := map[string]bool{}, 0
+	for _, a := range before {
+		known[a.ID] = true
+		if a.SessionID == sessionID {
+			prevPid = a.Pid
+		}
+	}
+	began := time.Now().Add(-time.Second)
 	cmd := c.cmd("--bg", "--resume", sessionID, "--", message)
 	cmd.Dir, cmd.Combined = dir, true
 	out, err := c.Runner.Run(ctx, cmd)
 	if err != nil {
-		return b, false, errors.New(run.Output(err))
+		return "", false, errors.New(run.Output(err))
 	}
-	b, ok := ParseBackgrounded(string(out))
-	if !ok {
-		return b, false, fmt.Errorf("claude did not say it resumed the session: %s", strings.TrimSpace(string(out)))
+	b, parsed := ParseBackgrounded(string(out))
+	said := strings.TrimSpace(string(out))
+	deadline := time.Now().Add(ResumeWait)
+	for {
+		after, err := c.ListAgents(ctx)
+		if err != nil {
+			return "", false, err
+		}
+		var resumed *Agent
+		var copies []string
+		for i, a := range after {
+			switch {
+			case a.SessionID == sessionID:
+				if a.Pid > 0 && a.Pid != prevPid {
+					resumed = &after[i]
+				}
+			case parsed && a.ID == b.ShortID:
+				copies = append(copies, a.ID) // what this command started is another session
+			case !parsed && a.Background() && a.Pid > 0 && !known[a.ID] && a.Cwd == dir && !a.StartedAt().Before(began):
+				copies = append(copies, a.ID)
+			}
+		}
+		if parsed && b.CopyOf != "" && len(copies) == 0 && b.ShortID != "" {
+			copies = append(copies, b.ShortID) // it said so, even if `claude agents` doesn't list it yet
+		}
+		if len(copies) > 0 {
+			msg := fmt.Sprintf("Claude Code started a copy (%s) instead of resuming session %s", strings.Join(copies, ", "), sessionID)
+			for _, id := range copies {
+				if err := c.Stop(ctx, id); err != nil {
+					return "", false, fmt.Errorf("%s, and stopping the copy failed: %w", msg, err)
+				}
+				if err := c.Remove(ctx, id); err != nil {
+					return "", false, fmt.Errorf("%s, and removing the copy failed: %w", msg, err)
+				}
+			}
+			if resumed != nil {
+				return resumed.ID, false, nil // resumed after all; the stray copy is gone
+			}
+			return "", true, errors.New(msg + "; the copy was stopped and removed")
+		}
+		if resumed != nil {
+			return resumed.ID, false, nil
+		}
+		if time.Now().After(deadline) {
+			return "", false, fmt.Errorf("session %s did not start running within %s of `claude --bg --resume`; claude said: %s", sessionID, ResumeWait, said)
+		}
+		select {
+		case <-ctx.Done():
+			return "", false, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
-	if b.CopyOf == "" && strings.HasPrefix(sessionID, b.ShortID) {
-		return b, false, nil
-	}
-	msg := fmt.Sprintf("Claude Code started a copy (%s) instead of resuming session %s", b.ShortID, sessionID)
-	if err := c.Stop(ctx, b.ShortID); err != nil {
-		return b, false, fmt.Errorf("%s, and stopping the copy failed: %w", msg, err)
-	}
-	if err := c.Remove(ctx, b.ShortID); err != nil {
-		return b, false, fmt.Errorf("%s, and removing the copy failed: %w", msg, err)
-	}
-	return b, true, errors.New(msg + "; the copy was stopped and removed")
 }
 
 func find(agents []Agent, sessionID string) (Agent, bool) {
