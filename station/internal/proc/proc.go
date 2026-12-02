@@ -1,4 +1,4 @@
-// Package proc knows the machine's processes: who descends from whom, and how to signal one.
+// Package proc knows the machine's processes: who descends from whom, and whether one still exists.
 package proc
 
 import (
@@ -65,17 +65,10 @@ func (t Table) HasChildren(pid int) bool {
 	return false
 }
 
-// Signaler sends signals to processes; tests replace it.
-type Signaler interface {
-	Signal(pid int, sig syscall.Signal) error
-	Alive(pid int) bool
-}
-
-// OS signals real processes.
+// OS asks the operating system about processes.
 type OS struct{}
 
-func (OS) Signal(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) }
-
+// Alive reports whether the process pid exists (signal 0 checks without sending anything).
 func (OS) Alive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)

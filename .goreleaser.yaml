@@ -1,4 +1,4 @@
-# One tag builds every channel (ADR 0005): archives and checksums on the GitHub release, a Homebrew formula
+# One tag builds every channel (ADR 0005): archives and checksums on the GitHub release, a Homebrew cask
 # in Spanwire/homebrew-tap, and .deb packages. Linux and macOS, amd64 and arm64.
 version: 2
 project_name: station
