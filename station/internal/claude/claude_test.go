@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -216,10 +217,11 @@ func TestTranscript_SidechainIgnored(t *testing.T) {
 	}
 }
 
-func TestTranscript_TruncatedLastLine(t *testing.T) {
-	tr := read(t, transcript(t, "reply.jsonl", `{"parentUuid":"x","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Shall I`))
-	if tr.LastMove != MoveReply || tr.FirstRequest == "" {
-		t.Fatalf("move %s, first %q", tr.LastMove, tr.FirstRequest)
+func TestTranscript_HalfWrittenLastLine(t *testing.T) {
+	// Claude Code is still writing the last line: what the session did last can't be known yet.
+	_, err := ReadTranscript(transcript(t, "reply.jsonl", `{"parentUuid":"x","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Shall I`))
+	if !errors.Is(err, ErrHalfWritten) {
+		t.Fatalf("got %v, want ErrHalfWritten", err)
 	}
 }
 
