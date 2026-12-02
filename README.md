@@ -13,8 +13,11 @@ Underneath, it is a thin layer over Claude Code's own background sessions (`clau
 3. In Spanwire, add a station and copy its token (`sta_…`). Then, as the user whose sessions the station manages:
 
    ```sh
-   station install --url https://spanwire.example.org --token sta_… --start-dir ~/work
+   read -rs STATION_TOKEN && export STATION_TOKEN   # paste the token; it stays out of your shell history
+   station install --url https://spanwire.example.org --start-dir ~/work
    ```
+
+   `--token -` reads the token from stdin instead. On macOS, run it without `sudo`.
 
    This saves `~/.config/spanwire-station/config.json` (`/etc/spanwire-station/config.json` for root), readable only by you, and runs the station as a service: a systemd unit on Linux (a user unit when not root; `sudo loginctl enable-linger $USER` keeps it running after you log out), a launchd agent on macOS. `--done-after 2h` sets how long a session must be idle, with nothing open, to be done.
 
@@ -25,7 +28,7 @@ Underneath, it is a thin layer over Claude Code's own background sessions (`clau
 
 ## Development
 
-Go is not needed on the machine: `docker run --rm -v "$PWD/station":/src -w /src golang:1 go test -race ./...`. A tag `v*` releases every channel with GoReleaser (`.goreleaser.yaml`); the Homebrew cask is published only when the `HOMEBREW_TAP_GITHUB_TOKEN` secret is set.
+Go is not needed on the machine: `docker run --rm -v "$PWD":/src -w /src/station golang:1 go test -race ./...`, from the repository root (the tests read the wire fixtures in `testdata/wire/`). A tag `v*` releases every channel with GoReleaser (`.goreleaser.yaml`); the Homebrew cask is published only when the `HOMEBREW_TAP_GITHUB_TOKEN` secret is set.
 
 - Decisions: [docs/adr/](docs/adr/)
 

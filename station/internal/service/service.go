@@ -28,9 +28,20 @@ type Spec struct {
 	Root       bool   // installed by root: a system unit; otherwise a user unit or agent
 }
 
-func (s Spec) config() *service.Config {
+// Check refuses what can't work: on macOS the station must be a launchd agent of the user who uses claude,
+// and an agent installed with sudo would run as root, which has no Claude Code login and no sessions.
+func (s Spec) Check(goos string) error {
+	if goos == "darwin" && s.Root {
+		return errors.New("on macOS, run station install as the user who uses claude, without sudo: the station runs in that user's session")
+	}
+	return nil
+}
+
+func (s Spec) config() *service.Config { return s.configFor(runtime.GOOS) }
+
+func (s Spec) configFor(goos string) *service.Config {
 	opts := service.KeyValue{"Restart": "always", "KeepAlive": true, "RunAtLoad": true, "LogOutput": true}
-	if !s.Root || runtime.GOOS == "darwin" {
+	if !s.Root || goos == "darwin" {
 		opts["UserService"] = true // macOS: a launchd agent in the user's session, where `claude` is logged in
 	}
 	env := map[string]string{}
@@ -95,6 +106,9 @@ func Run(spec Spec, fn func(ctx context.Context) error) error {
 
 // Install registers the service, replacing an earlier registration, and starts it.
 func Install(spec Spec) error {
+	if err := spec.Check(runtime.GOOS); err != nil {
+		return err
+	}
 	s, err := service.New(&program{}, spec.config())
 	if err != nil {
 		return err
