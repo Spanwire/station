@@ -88,8 +88,9 @@ func (c Config) Validate() error {
 }
 
 // CheckURL accepts https, and plain http only to this machine's loopback, so the token never crosses a network
-// in clear. With allowHTTP, plain http is also accepted to a Spanwire on the local network: an address in a
-// private range (RFC 1918, fc00::/7), loopback or link-local, or a host name whose every address is one of those.
+// in clear. With allowHTTP, plain http is also accepted to a Spanwire on the local network (LocalIP). It does no
+// DNS lookup, so loading the configuration never fails on the network: a host name is checked against DNS at
+// install (ResolveLocal) and at every connection (the hub client's dialer).
 func CheckURL(raw string, allowHTTP bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
@@ -100,37 +101,61 @@ func CheckURL(raw string, allowHTTP bool) error {
 		return nil
 	case "http":
 		host := u.Hostname()
-		if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+		ip := net.ParseIP(host)
+		if host == "localhost" || (ip != nil && ip.IsLoopback()) {
 			return nil
 		}
 		if !allowHTTP {
 			return fmt.Errorf("%q: use https; plain http is only for a Spanwire on this machine (localhost), or on the local network with --allow-http", raw)
 		}
-		if err := localNetwork(host); err != nil {
-			return fmt.Errorf("%q: --allow-http permits plain http only on the local network: %w", raw, err)
+		if ip != nil {
+			if err := LocalIP(ip); err != nil {
+				return fmt.Errorf("%q: --allow-http permits plain http only on the local network: %w", raw, err)
+			}
 		}
 		return nil
 	}
 	return fmt.Errorf("%q: use https", raw)
 }
 
+// cgnat is 100.64.0.0/10: carrier-grade NAT, and the addresses Tailscale gives out.
+var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
+// LocalIP accepts an address on the local network, where --allow-http may send the token in clear:
+// a private range (RFC 1918, fc00::/7), loopback or link-local.
+func LocalIP(ip net.IP) error {
+	switch {
+	case ip.IsPrivate(), ip.IsLoopback(), ip.IsLinkLocalUnicast():
+		return nil
+	case cgnat.Contains(ip):
+		return fmt.Errorf("%s is in 100.64.0.0/10 (carrier-grade NAT, Tailscale), which --allow-http refuses on purpose: those addresses are shared beyond your own network; use https", ip)
+	}
+	return fmt.Errorf("%s is not a private, loopback or link-local address", ip)
+}
+
 // lookupIP resolves host names; tests replace it.
 var lookupIP = net.LookupIP
 
-func localNetwork(host string) error {
-	ips := []net.IP{net.ParseIP(host)}
-	if ips[0] == nil {
-		var err error
-		if ips, err = lookupIP(host); err != nil {
-			return err
-		}
-		if len(ips) == 0 {
-			return fmt.Errorf("%s has no address", host)
-		}
+// ResolveLocal checks, at install, that every address of a plain-http URL's host is on the local network.
+func ResolveLocal(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	host := u.Hostname()
+	if net.ParseIP(host) != nil || host == "localhost" {
+		return nil // checked by CheckURL
+	}
+	ips, err := lookupIP(host)
+	if err != nil {
+		return fmt.Errorf("%q: %w", raw, err)
+	}
+	if len(ips) == 0 {
+		return fmt.Errorf("%q: %s has no address", raw, host)
 	}
 	for _, ip := range ips {
-		if !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
-			return fmt.Errorf("%s is not a private, loopback or link-local address", ip)
+		if err := LocalIP(ip); err != nil {
+			return fmt.Errorf("%q: --allow-http permits plain http only on the local network: %w", raw, err)
 		}
 	}
 	return nil

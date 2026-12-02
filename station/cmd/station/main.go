@@ -158,6 +158,9 @@ func install(args []string, out io.Writer) error {
 		fmt.Fprintf(out, "note: Claude Code does not trust %s yet. Run `claude` there once and accept the trust prompt, or starting sessions fails.\n", dir)
 	}
 	if cfg.Unencrypted() {
+		if err := config.ResolveLocal(cfg.URL); err != nil {
+			return err
+		}
 		fmt.Fprintf(out, "warning: %s is plain http: the station token travels unencrypted on your network. Switch to https as soon as you can.\n", cfg.URL)
 	}
 	if err := config.Save(*cfgPath, cfg); err != nil {
@@ -169,6 +172,9 @@ func install(args []string, out io.Writer) error {
 	defer cancel()
 	snap := station.Build(cfg, version).Builder.Build(ctx, true)
 	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version}
+	if cfg.Unencrypted() {
+		client.HTTP = hub.LocalNetworkHTTP()
+	}
 	if err := client.PostSnapshot(ctx, snap); err != nil {
 		fmt.Fprintf(out, "warning: Spanwire did not take a first snapshot: %v\nThe service is installed anyway and keeps trying.\n", err)
 	} else {

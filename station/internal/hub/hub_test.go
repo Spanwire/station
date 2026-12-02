@@ -325,3 +325,33 @@ func TestPosts_TooOld(t *testing.T) {
 		srv.Close()
 	}
 }
+
+func TestLocalNetworkHTTP_RefusesAPublicAddressWhenConnecting(t *testing.T) {
+	for _, addr := range []string{"93.184.216.34:80", "100.64.0.1:80", "[2606:2800:220:1::1]:80"} {
+		if err := refuseNonLocal("tcp", addr, nil); err == nil || !strings.Contains(err.Error(), "refusing to send the station token unencrypted") {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	for _, addr := range []string{"192.168.178.137:3000", "10.0.0.1:80", "127.0.0.1:3000", "[fe80::1]:80"} {
+		if err := refuseNonLocal("tcp", addr, nil); err != nil {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	// Through the client: the public address is refused before anything is sent, a local one works.
+	var got atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got.Add(1); w.WriteHeader(204) }))
+	defer srv.Close()
+	c := client("http://93.184.216.34:9", io.Discard)
+	c.HTTP = LocalNetworkHTTP()
+	if err := c.PostSnapshot(context.Background(), wire.Snapshot{}); err == nil || !strings.Contains(err.Error(), "refusing to send the station token unencrypted") {
+		t.Fatalf("public: %v", err)
+	}
+	c = client(srv.URL, io.Discard)
+	c.HTTP = LocalNetworkHTTP()
+	if err := c.PostSnapshot(context.Background(), wire.Snapshot{}); err != nil || got.Load() != 1 {
+		t.Fatalf("loopback: %v", err)
+	}
+	if tr := c.HTTP.Transport.(*http.Transport); tr.Proxy != nil {
+		t.Fatal("a proxy for plain http")
+	}
+}
