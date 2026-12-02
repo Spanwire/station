@@ -6,6 +6,27 @@ It is a small Go binary that runs as a service on each server, as the user whose
 
 Underneath, it is a thin layer over Claude Code's own background sessions (`claude --bg`, `claude agents`, `claude stop`). A session's state comes from Claude Code's own files: **working**, **needs you** (it asked something, or answered recently), **unsaved work**, **PR open**, or **done** (idle for a while, everything pushed, its pull requests merged).
 
+## Install
+
+1. Get the binary: `brew install --cask spanwire/tap/station` on a Mac, the `.deb` or the archive for your system from the [releases](https://github.com/Spanwire/station/releases).
+2. Run `claude` once in the folder new sessions should start in, and accept the trust prompt.
+3. In Spanwire, add a station and copy its token (`sta_…`). Then, as the user whose sessions the station manages:
+
+   ```sh
+   station install --url https://spanwire.example.org --token sta_… --start-dir ~/work
+   ```
+
+   This saves `~/.config/spanwire-station/config.json` (`/etc/spanwire-station/config.json` for root), readable only by you, and runs the station as a service: a systemd unit on Linux (a user unit when not root; `sudo loginctl enable-linger $USER` keeps it running after you log out), a launchd agent on macOS. `--done-after 2h` sets how long a session must be idle, with nothing open, to be done.
+
+- `station status`: the configuration (token cut short) and whether the service runs.
+- `station snapshot`: what the station would send to Spanwire, as JSON, without connecting.
+- `station uninstall`: stops and removes the service and its configuration (`--keep-config` keeps it).
+- Logs on Linux: `journalctl -u spanwire-station` (root) or `journalctl --user -u spanwire-station`.
+
+## Development
+
+Go is not needed on the machine: `docker run --rm -v "$PWD/station":/src -w /src golang:1 go test -race ./...`. A tag `v*` releases every channel with GoReleaser (`.goreleaser.yaml`); the Homebrew cask is published only when the `HOMEBREW_TAP_GITHUB_TOKEN` secret is set.
+
 - Decisions: [docs/adr/](docs/adr/)
 
 Licence: all rights reserved, until Spanwire's licence is settled.
