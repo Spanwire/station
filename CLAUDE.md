@@ -4,7 +4,7 @@ Spanwire Station: the Go binary on each server that lets Spanwire start, wake, w
 
 ## Commands
 
-- Go is not installed on the coordinator; use the image: `docker run --rm -v "$PWD/station":/src -w /src golang:1 go test ./...` (and `go vet ./...`, `go build ./cmd/station`).
+- Go is not installed on the coordinator; use the image from the repository root, which must be mounted because the tests read `testdata/wire/`: `docker run --rm -v "$PWD":/src -w /src/station golang:1 go test -race ./...` (and `go vet ./...`, `go build ./cmd/station`).
 - Format: `gofmt -w` through the same image; `npx prettier@3 --write .` for Markdown and YAML.
 
 ## Rules

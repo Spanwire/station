@@ -12,3 +12,4 @@ station/dist/
 .env
 *.log
 .DS_Store
+dist/

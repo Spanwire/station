@@ -8,7 +8,6 @@ permissions:
 jobs:
   station:
     runs-on: ubuntu-latest
-    if: hashFiles('station/go.mod') != ''
     defaults:
       run:
         working-directory: station
@@ -19,9 +18,18 @@ jobs:
           go-version-file: station/go.mod
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test ./...
+      - run: go test -race ./...
       - name: Build every platform
         run: |
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o "dist/station-${target%/*}-${target#*/}" ./cmd/station
           done
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: check
