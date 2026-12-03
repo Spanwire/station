@@ -1,0 +1,8 @@
+{
+  "id": "0b7a9d43-5e2f-4f1a-8c6d-2a9e7b31c4d8",
+  "action": "wake",
+  "args": {
+    "sessionId": "faa684c4-e71a-4533-a676-ef883400602c",
+    "message": "Message on Spanwire from network (workspace homelab):\n\"Can you check why the \\\"backup\\\" job failed? $(date)\"\nReply with send_message to network."
+  }
+}

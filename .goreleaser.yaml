@@ -1,0 +1,78 @@
+# One tag builds every channel (ADR 0005): archives and checksums on the GitHub release, a Homebrew cask
+# in Spanwire/homebrew-tap, and .deb packages. Linux and macOS, amd64 and arm64.
+version: 2
+project_name: station
+
+before:
+  hooks:
+    - sh -c "cd station && go mod download"
+
+builds:
+  - id: station
+    dir: station
+    main: ./cmd/station
+    binary: station
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - id: station
+    ids: [station]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+nfpms:
+  - id: deb
+    ids: [station]
+    package_name: spanwire-station
+    file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Arch }}"
+    formats: [deb]
+    bindir: /usr/bin
+    vendor: Spanwire
+    homepage: https://github.com/Spanwire/station
+    maintainer: Marcel Bruckner <mbruckner94@gmail.com>
+    description: Lets Spanwire start, wake, watch and stop the Claude Code sessions on this machine.
+    license: Proprietary
+    section: utils
+
+homebrew_casks:
+  - name: station
+    ids: [station]
+    binaries: [station]
+    repository:
+      owner: Spanwire
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    # Published only when the tap's token is set: until Spanwire/homebrew-tap exists, a release skips it.
+    skip_upload: '{{ if index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
+    directory: Casks
+    homepage: https://github.com/Spanwire/station
+    description: Connects this machine's Claude Code sessions to Spanwire
+    commit_author:
+      name: spanwire-release
+      email: noreply@github.com
+    hooks:
+      post:
+        # The binary is not notarized yet (ADR 0005): without this, macOS refuses to run it.
+        install_steps: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/station"]
+          end
+
+changelog:
+  use: github
+  sort: asc
+
+release:
+  draft: false
+  prerelease: auto
