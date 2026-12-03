@@ -1,0 +1,14 @@
+# Tools of the work, never committed (conventions: ADRs)
+docs/superpowers/
+.superpowers/
+.open-design/
+Open Design/
+
+# Hub
+
+# Station
+station/dist/
+
+.env
+*.log
+.DS_Store
