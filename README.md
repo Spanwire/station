@@ -8,7 +8,18 @@ Underneath, it is a thin layer over Claude Code's own background sessions (`clau
 
 ## Install
 
-1. Get the binary: `brew install --cask spanwire/tap/station` on a Mac, the `.deb` or the archive for your system from the [releases](https://github.com/Spanwire/station/releases).
+1. Get the binary:
+   - **Mac:** `brew install spanwire/tap/station`. Updates come with `brew upgrade`.
+   - **Debian, Ubuntu:** from Spanwire's apt repository, so updates come with `apt upgrade`:
+
+     ```sh
+     sudo install -d -m 755 /etc/apt/keyrings
+     curl -fsSL https://spanwire.github.io/apt/spanwire-archive-keyring.gpg | sudo tee /etc/apt/keyrings/spanwire.gpg >/dev/null
+     echo "deb [signed-by=/etc/apt/keyrings/spanwire.gpg] https://spanwire.github.io/apt stable main" | sudo tee /etc/apt/sources.list.d/spanwire.list
+     sudo apt update && sudo apt install spanwire-station
+     ```
+
+   - **Anything else:** the archive for your system from the [releases](https://github.com/Spanwire/station/releases).
 2. Run `claude` once in the folder new sessions should start in, and accept the trust prompt.
 3. In Spanwire, add a station and copy its token (`sta_…`). Then, as the user whose sessions the station manages:
 

@@ -67,9 +67,13 @@ homebrew_casks:
     repository:
       owner: Spanwire
       name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-    # Published only when the tap's token is set: until Spanwire/homebrew-tap exists, a release skips it.
-    skip_upload: '{{ if index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
+      branch: main
+      # Pushed over SSH with the tap's deploy key (secret HOMEBREW_TAP_SSH_KEY), so no personal token is involved.
+      git:
+        url: git@github.com:Spanwire/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_SSH_KEY }}"
+    # Published only when the deploy key is set, and never for a prerelease (v1.2.3-rc.1).
+    skip_upload: '{{ if and (index .Env "HOMEBREW_TAP_SSH_KEY") (not .Prerelease) }}false{{ else }}true{{ end }}'
     directory: Casks
     homepage: https://github.com/Spanwire/station
     description: Connects this machine's Claude Code sessions to Spanwire
