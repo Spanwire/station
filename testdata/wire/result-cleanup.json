@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "result": {
+    "sessions": ["d1228030-0bba-43b2-b263-4ed5e947cc88"],
+    "removed": ["5c0e9a2d-7b31-4f6a-a8c2-91d4e0b7f356"],
+    "leftovers": ["2"],
+    "skipped": ["73fa1024-c63a-4eed-9340-35723ddac6c1"]
+  }
+}

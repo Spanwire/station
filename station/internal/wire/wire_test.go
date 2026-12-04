@@ -91,17 +91,109 @@ func TestFixtures_Wake(t *testing.T) {
 	}
 }
 
+// strict decodes data into v, refusing fields v does not have.
+func strict(t *testing.T, data []byte, v any) {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFixtures_Remove(t *testing.T) {
+	var c Command
+	roundTrip(t, "command-remove.json", &c)
+	var args RemoveArgs
+	strict(t, c.Args, &args)
+	if c.Action != ActionRemove || args.SessionID != "5c0e9a2d-7b31-4f6a-a8c2-91d4e0b7f356" || args.DiscardUnpushed != "" {
+		t.Fatalf("%s %+v", c.Action, args)
+	}
+	roundTrip(t, "command-remove-discard.json", &c)
+	args = RemoveArgs{}
+	strict(t, c.Args, &args)
+	if c.Action != ActionRemove || args.DiscardUnpushed != "9f3c2e1a7b4d@wt-5c0e9a2d" {
+		t.Fatalf("%s %+v", c.Action, args)
+	}
+
+	var r Result
+	roundTrip(t, "result-remove.json", &r)
+	data, _ := json.Marshal(Ok(RemoveResult{Removed: true}))
+	if !jsonEqual(t, data, fixture(t, "result-remove.json")) {
+		t.Fatalf("Ok(RemoveResult) = %s", data)
+	}
+
+	var refused struct {
+		OK     bool          `json:"ok"`
+		Result RemoveRefused `json:"result"`
+	}
+	strict(t, fixture(t, "result-remove-refused.json"), &refused)
+	want := RemoveRefused{
+		Reason:          "the worktree /home/you/projects/.claude/worktrees/devbox-9b07 has 2 unpushed commits and 1 uncommitted change",
+		DiscardUnpushed: "9f3c2e1a7b4d@wt-5c0e9a2d",
+		Worktree:        Str("/home/you/projects/.claude/worktrees/devbox-9b07"),
+		Unpushed:        2,
+		Dirty:           1,
+	}
+	if !refused.OK || !reflect.DeepEqual(refused.Result, want) {
+		t.Fatalf("result-remove-refused: %+v", refused)
+	}
+	data, _ = json.Marshal(Ok(want))
+	if !jsonEqual(t, data, fixture(t, "result-remove-refused.json")) {
+		t.Fatalf("Ok(RemoveRefused) = %s", data)
+	}
+	data, _ = json.Marshal(Ok(RemoveRefused{Reason: "x", DiscardUnpushed: "y"}))
+	if !strings.Contains(string(data), `"worktree":null`) || !strings.Contains(string(data), `"dirty":0`) {
+		t.Fatalf("a refusal without a worktree: %s", data)
+	}
+}
+
+func TestFixtures_Cleanup(t *testing.T) {
+	var r struct {
+		OK     bool          `json:"ok"`
+		Result CleanupResult `json:"result"`
+	}
+	strict(t, fixture(t, "result-cleanup.json"), &r)
+	want := CleanupResult{
+		Sessions:  []string{"d1228030-0bba-43b2-b263-4ed5e947cc88"},
+		Removed:   []string{"5c0e9a2d-7b31-4f6a-a8c2-91d4e0b7f356"},
+		Leftovers: []string{"2"},
+		Skipped:   []string{"73fa1024-c63a-4eed-9340-35723ddac6c1"},
+	}
+	if !r.OK || !reflect.DeepEqual(r.Result, want) {
+		t.Fatalf("result-cleanup: %+v", r)
+	}
+	data, _ := json.Marshal(Ok(want))
+	if !jsonEqual(t, data, fixture(t, "result-cleanup.json")) {
+		t.Fatalf("Ok(CleanupResult) = %s", data)
+	}
+	// A protocol 1 station's result, without removed, is still a cleanup result.
+	var old Result
+	roundTrip(t, "result-cleanup-protocol-1.json", &old)
+	// Nothing removed is an empty list, not a missing one: Spanwire reads a missing one as a protocol 1 station.
+	data, _ = json.Marshal(CleanupResult{Sessions: []string{}, Removed: []string{}, Leftovers: []string{}})
+	if string(data) != `{"sessions":[],"removed":[],"leftovers":[]}` {
+		t.Fatalf("empty cleanup = %s", data)
+	}
+}
+
 func TestFixtures_ProtocolError(t *testing.T) {
 	var e ProtocolError
 	roundTrip(t, "error-protocol.json", &e)
-	if e.Error == "" || e.MinimumProtocol != Protocol {
+	// protocol is the one Spanwire speaks, which is this station's: the fixtures are of the Spanwire it is built for.
+	if e.Error == "" || e.Protocol != Protocol || e.MinimumProtocol > Protocol {
 		t.Fatalf("%+v", e)
 	}
 }
 
 // TestFixtures_AllKnown fails when Spanwire adds a fixture this package does not test yet.
 func TestFixtures_AllKnown(t *testing.T) {
-	known := map[string]bool{"command-start.json": true, "command-wake.json": true, "error-protocol.json": true, "result-error.json": true, "result-ok.json": true, "result-wake.json": true, "snapshot.json": true}
+	known := map[string]bool{
+		"command-start.json": true, "command-wake.json": true, "command-remove.json": true, "command-remove-discard.json": true,
+		"error-protocol.json": true, "result-error.json": true, "result-ok.json": true, "result-wake.json": true,
+		"result-cleanup.json": true, "result-cleanup-protocol-1.json": true, "result-remove.json": true, "result-remove-refused.json": true,
+		"snapshot.json": true,
+	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {
 		t.Fatal(err)

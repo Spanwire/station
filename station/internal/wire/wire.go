@@ -5,8 +5,9 @@ package wire
 import "encoding/json"
 
 // Protocol is the version of the wire this station speaks, sent with every request in the ProtocolHeader.
+// Protocol 2 adds the remove action and has cleanup remove stopped sessions that are done.
 const (
-	Protocol       = 1
+	Protocol       = 2
 	ProtocolHeader = "Station-Protocol"
 )
 
@@ -119,6 +120,7 @@ const (
 	ActionCleanup  = "cleanup"
 	ActionKillTmux = "kill_tmux"
 	ActionRefresh  = "refresh"
+	ActionRemove   = "remove" // protocol 2
 )
 
 // Command is one `command` event of GET PathCommands.
@@ -158,13 +160,37 @@ type CleanupArgs struct {
 	DryRun bool `json:"dryRun"`
 }
 
-// CleanupResult names the sessions (by sessionId) and tmux leftovers (by name) stopped, or that would be in a dry run.
-// Skipped (optional, not yet in Spanwire's fixtures) names the sessions that were done in the snapshot but were
-// left alone because they changed right before cleanup got to them.
+// CleanupResult names the running sessions stopped, the stopped sessions removed (both by sessionId) and the
+// tmux leftovers (by name) closed, or that would be in a dry run. Skipped (optional) names the sessions that were
+// done in the snapshot but were left alone: they changed right before cleanup got to them, or `claude rm` refused.
 type CleanupResult struct {
 	Sessions  []string `json:"sessions"`
+	Removed   []string `json:"removed"` // protocol 2
 	Leftovers []string `json:"leftovers"`
 	Skipped   []string `json:"skipped,omitempty"`
+}
+
+// RemoveArgs removes a stopped background session with `claude rm`. DiscardUnpushed is sent only with the value
+// a refusal reported, after the person confirmed losing that work; it is passed as `--discard-unpushed`.
+type RemoveArgs struct {
+	SessionID       string `json:"sessionId"`
+	DiscardUnpushed string `json:"discardUnpushed,omitempty"`
+}
+
+// RemoveResult is a session `claude rm` removed.
+type RemoveResult struct {
+	Removed bool `json:"removed"`
+}
+
+// RemoveRefused is a session `claude rm` kept because its worktree holds work no remote has: Reason in its words,
+// DiscardUnpushed the value it reported for `--discard-unpushed`, and what would be lost.
+type RemoveRefused struct {
+	Removed         bool    `json:"removed"` // always false
+	Reason          string  `json:"reason"`
+	DiscardUnpushed string  `json:"discardUnpushed"`
+	Worktree        *string `json:"worktree"`
+	Unpushed        int     `json:"unpushed"` // commits
+	Dirty           int     `json:"dirty"`    // files
 }
 
 type KillTmuxArgs struct {
