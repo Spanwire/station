@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/proc"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/snapshot"
@@ -32,6 +33,9 @@ type Actions struct {
 	Runner   run.Runner // for ps
 	StartDir string     // where new sessions start
 	Hostname string     // the start of a new session's default name
+	// AllowHTTP lets a started session reach Spanwire's MCP server over plain http on the local network, as the
+	// station itself may (config.CheckURL); https otherwise.
+	AllowHTTP bool
 	// Snapshot builds a fresh snapshot: cleanup derives the states again from it at the moment it runs.
 	Snapshot func(ctx context.Context) wire.Snapshot
 	// Changed asks for a snapshot to be sent now; called after every action.
@@ -120,7 +124,14 @@ func (a *Actions) start(ctx context.Context, args wire.StartArgs) (wire.StartRes
 	if name == "" {
 		name = DefaultName(a.Hostname)
 	}
-	b, err := a.Claude.Start(ctx, a.StartDir, name, args.Prompt)
+	var mcp *claude.MCP
+	if args.MCP != nil {
+		if err := config.CheckURL(args.MCP.URL, a.AllowHTTP); err != nil {
+			return wire.StartResult{}, fmt.Errorf("Spanwire's MCP address: %w", err)
+		}
+		mcp = &claude.MCP{URL: args.MCP.URL, Token: args.MCP.Token}
+	}
+	b, err := a.Claude.Start(ctx, a.StartDir, name, args.Prompt, mcp)
 	if err != nil {
 		return wire.StartResult{}, err
 	}

@@ -52,7 +52,7 @@ func TestStart_PassesTheFirstRequestUnchanged(t *testing.T) {
 	fake := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {
 		return runtest.Reply{Out: "backgrounded · d1228030 · devbox-7c2e\n"}, true
 	}}
-	b, err := CLI{Runner: fake}.Start(context.Background(), "/home/you/projects", "devbox-7c2e", prompt)
+	b, err := CLI{Runner: fake}.Start(context.Background(), "/home/you/projects", "devbox-7c2e", prompt, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestStart_PassesTheFirstRequestUnchanged(t *testing.T) {
 
 func TestStart_WithoutFirstRequest(t *testing.T) {
 	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude --bg --permission-mode auto -n box-1": {Out: "backgrounded · ab12cd34 · box-1\n"}}}
-	if _, err := (CLI{Runner: fake}).Start(context.Background(), "/srv", "box-1", ""); err != nil {
+	if _, err := (CLI{Runner: fake}).Start(context.Background(), "/srv", "box-1", "", nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -76,7 +76,7 @@ func TestStart_WithoutFirstRequest(t *testing.T) {
 func TestStart_PassesTheConfigFolder(t *testing.T) {
 	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"/Users/you/.local/bin/work-claude --bg --permission-mode auto -n box-1": {Out: "backgrounded · ab12cd34 · box-1\n"}}}
 	cli := CLI{Runner: fake, Command: "/Users/you/.local/bin/work-claude", Env: []string{"CLAUDE_CONFIG_DIR=/Users/you/.claude-work"}}
-	if _, err := cli.Start(context.Background(), "/srv", "box-1", ""); err != nil {
+	if _, err := cli.Start(context.Background(), "/srv", "box-1", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if env := fake.Calls[0].Env; !reflect.DeepEqual(env, []string{"CLAUDE_CONFIG_DIR=/Users/you/.claude-work"}) {
@@ -84,14 +84,62 @@ func TestStart_PassesTheConfigFolder(t *testing.T) {
 	}
 }
 
+// Spanwire ADR 0051: the session gets Spanwire's MCP server with its agent token, before "--", and the token
+// shows in nothing claude says back.
+func TestStart_WithSpanwiresMCPServer(t *testing.T) {
+	const token = "sw_AbC-123_xyzXYZxyzXYZxyzXYZ"
+	fake := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {
+		return runtest.Reply{Out: "backgrounded · d1228030 · fix-ci\n"}, true
+	}}
+	mcp := &MCP{URL: "https://spanwire.example/mcp", Token: token}
+	if _, err := (CLI{Runner: fake}).Start(context.Background(), "/srv", "fix-ci", "-- fix it", mcp); err != nil {
+		t.Fatal(err)
+	}
+	args := fake.Calls[0].Args
+	want := []string{"--bg", "--permission-mode", "auto", "-n", "fix-ci", "--mcp-config"}
+	if !reflect.DeepEqual(args[:6], want) || args[7] != "--" || args[8] != "-- fix it" || len(args) != 9 {
+		t.Fatalf("ran %q", args)
+	}
+	var config struct {
+		MCPServers map[string]struct {
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(args[6]), &config); err != nil {
+		t.Fatal(err)
+	}
+	s := config.MCPServers["spanwire"]
+	if len(config.MCPServers) != 1 || s.Type != "http" || s.URL != mcp.URL || s.Headers["Authorization"] != "Bearer "+token {
+		t.Fatalf("config %s", args[6])
+	}
+
+	failing := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {
+		return runtest.Reply{Fail: true, Stderr: "Invalid MCP configuration: " + c.Args[6]}, true
+	}}
+	_, err := (CLI{Runner: failing}).Start(context.Background(), "/srv", "fix-ci", "", mcp)
+	if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "[token]") {
+		t.Fatalf("got %v", err)
+	}
+	for _, bad := range []string{"", "sw_x\"}", "sw_ with space", "sw_short"[:5]} {
+		if _, err := (CLI{Runner: fake}).Start(context.Background(), "/srv", "x", "", &MCP{URL: mcp.URL, Token: bad}); err == nil {
+			t.Errorf("token %q accepted", bad)
+		}
+	}
+	if len(fake.Calls) != 1 {
+		t.Fatalf("ran %d times", len(fake.Calls))
+	}
+}
+
 func TestStart_RefusesTooLongAndBadNames(t *testing.T) {
 	fake := &runtest.Fake{}
-	_, err := CLI{Runner: fake}.Start(context.Background(), "/srv", "x", strings.Repeat("a", run.MaxText+1))
+	_, err := CLI{Runner: fake}.Start(context.Background(), "/srv", "x", strings.Repeat("a", run.MaxText+1), nil)
 	if err == nil || !strings.Contains(err.Error(), "the first request has 20001 characters") {
 		t.Fatalf("got %v", err)
 	}
 	for _, name := range []string{"", "--version", "-n", "a/b", strings.Repeat("a", 81)} {
-		if _, err := (CLI{Runner: fake}).Start(context.Background(), "/srv", name, ""); err == nil {
+		if _, err := (CLI{Runner: fake}).Start(context.Background(), "/srv", name, "", nil); err == nil {
 			t.Errorf("name %q accepted", name)
 		}
 	}
@@ -103,7 +151,7 @@ func TestStart_RefusesTooLongAndBadNames(t *testing.T) {
 func TestStart_ReportsClaudesMessage(t *testing.T) {
 	msg := "Workspace not trusted. Run `claude` in /srv/app once and accept the trust prompt, then retry."
 	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude --bg --permission-mode auto -n x": {Fail: true, Stderr: msg}}}
-	_, err := CLI{Runner: fake}.Start(context.Background(), "/srv/app", "x", "")
+	_, err := CLI{Runner: fake}.Start(context.Background(), "/srv/app", "x", "", nil)
 	if err == nil || err.Error() != msg {
 		t.Fatalf("got %v", err)
 	}

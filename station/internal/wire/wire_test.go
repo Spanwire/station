@@ -68,6 +68,28 @@ func TestFixtures_Command(t *testing.T) {
 	}
 }
 
+// Protocol 3: a start with Spanwire's MCP server for the session; the token never shows in the args' String.
+func TestFixtures_StartMCP(t *testing.T) {
+	var c Command
+	roundTrip(t, "command-start-mcp.json", &c)
+	dec := json.NewDecoder(bytes.NewReader(c.Args))
+	dec.DisallowUnknownFields()
+	var args StartArgs
+	if err := dec.Decode(&args); err != nil {
+		t.Fatal(err)
+	}
+	if c.Action != ActionStart || args.MCP == nil || args.MCP.URL != "https://spanwire.example/mcp" || !strings.HasPrefix(args.MCP.Token, "sw_") {
+		t.Fatalf("args %+v", args)
+	}
+	if s := args.MCP.String(); strings.Contains(s, args.MCP.Token) {
+		t.Fatalf("String shows the token: %s", s)
+	}
+	var old StartArgs
+	if err := json.Unmarshal(fixture(t, "command-start.json"), &c); err != nil || json.Unmarshal(c.Args, &old) != nil || old.MCP != nil {
+		t.Fatalf("an older start has mcp: %+v", old)
+	}
+}
+
 func TestFixtures_Wake(t *testing.T) {
 	var c Command
 	roundTrip(t, "command-wake.json", &c)
@@ -189,7 +211,7 @@ func TestFixtures_ProtocolError(t *testing.T) {
 // TestFixtures_AllKnown fails when Spanwire adds a fixture this package does not test yet.
 func TestFixtures_AllKnown(t *testing.T) {
 	known := map[string]bool{
-		"command-start.json": true, "command-wake.json": true, "command-remove.json": true, "command-remove-discard.json": true,
+		"command-start.json": true, "command-start-mcp.json": true, "command-wake.json": true, "command-remove.json": true, "command-remove-discard.json": true,
 		"error-protocol.json": true, "result-error.json": true, "result-ok.json": true, "result-wake.json": true,
 		"result-cleanup.json": true, "result-cleanup-protocol-1.json": true, "result-remove.json": true, "result-remove-refused.json": true,
 		"snapshot.json": true,
