@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,7 +52,7 @@ func client(url string, logs io.Writer) *Client {
 }
 
 func checkHeaders(t *testing.T, r *http.Request) bool {
-	if r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("Station-Protocol") != "1" {
+	if r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("Station-Protocol") != strconv.Itoa(wire.Protocol) {
 		t.Errorf("%s %s: headers %v", r.Method, r.URL.Path, r.Header)
 		return false
 	}

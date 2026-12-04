@@ -147,6 +147,79 @@ func sessionFile(t *testing.T, home string, pid int, status string, at time.Time
 	}
 }
 
+// The words of Claude Code 2.1.337's `claude rm` when it keeps a session.
+const (
+	rmUnpushed = "kept 5c0e9a2d — its worktree is still at “/home/you/projects/.claude/worktrees/devbox-9b07”\n" +
+		"  2 unpushed commits on “worktree-devbox-9b07”: 9f3c2e1 “Update the README” and 1 more. They exist on no remote, so deleting the worktree would lose them.\n" +
+		"  push them and run 'claude rm 5c0e9a2d' again, or discard the worktree and its commits: claude rm 5c0e9a2d --discard-unpushed 9f3c2e1a7b4d@wt-5c0e9a2d\n"
+	rmUncommitted = "kept 5c0e9a2d — its worktree is still at “/home/you/projects/.claude/worktrees/devbox-9b07”\n" +
+		"  The worktree has uncommitted changes. Deleting it would lose them.\n" +
+		"  commit or stash them and run 'claude rm 5c0e9a2d' again, or remove the session from 'claude agents' (ctrl+x twice) to discard them\n"
+)
+
+func TestRemove_FixtureCommands(t *testing.T) {
+	var plain, discard wire.Command
+	fixture(t, "command-remove.json", &plain)
+	fixture(t, "command-remove-discard.json", &discard)
+	stopped := `[{"id":"5c0e9a2d","kind":"background","sessionId":"5c0e9a2d-7b31-4f6a-a8c2-91d4e0b7f356","name":"devbox-9b07","state":"done"}]`
+	cases := []struct {
+		name string
+		cmd  wire.Command
+		rm   runtest.Reply
+		want string
+	}{
+		{"removed", plain, runtest.Reply{Out: "removed 5c0e9a2d\n"}, `{"ok":true,"result":{"removed":true}}`},
+		{"refused for unpushed work", plain, runtest.Reply{Out: rmUnpushed, Fail: true},
+			`{"ok":true,"result":{"removed":false,"reason":"2 unpushed commits on “worktree-devbox-9b07”: 9f3c2e1 “Update the README” and 1 more. They exist on no remote, so deleting the worktree would lose them.","discardUnpushed":"9f3c2e1a7b4d@wt-5c0e9a2d","worktree":"/home/you/projects/.claude/worktrees/devbox-9b07","unpushed":2,"dirty":0}}`},
+		{"refused for uncommitted changes", plain, runtest.Reply{Out: rmUncommitted, Fail: true},
+			`{"ok":false,"error":` + jsonString(t, strings.TrimSpace(rmUncommitted)) + `}`},
+		{"other failure", plain, runtest.Reply{Stderr: "no background session 5c0e9a2d", Fail: true}, `{"ok":false,"error":"no background session 5c0e9a2d"}`},
+		{"discarding", discard, runtest.Reply{Out: "removed 5c0e9a2d\n"}, `{"ok":true,"result":{"removed":true}}`},
+	}
+	for _, c := range cases {
+		var args wire.RemoveArgs
+		_ = json.Unmarshal(c.cmd.Args, &args)
+		rmLine := "claude rm 5c0e9a2d"
+		if args.DiscardUnpushed != "" {
+			rmLine += " --discard-unpushed " + args.DiscardUnpushed
+		}
+		fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude agents --json --all": {Out: stopped}, rmLine: c.rm}}
+		r := newActions(fake).Do(context.Background(), c.cmd)
+		if got := resultJSON(t, r); got != c.want {
+			t.Errorf("%s:\ngot  %s\nwant %s", c.name, got, c.want)
+		}
+		if rms := fake.Called("claude rm"); len(rms) != 1 || rms[0].String() != rmLine {
+			t.Errorf("%s: ran %v", c.name, rms)
+		}
+	}
+}
+
+func jsonString(t *testing.T, s string) string {
+	t.Helper()
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestRemove_RefusesWhatItMustNotRemove(t *testing.T) {
+	cases := []struct{ name, agents, args, want string }{
+		{"running", `[{"pid":5,"id":"d1228030","kind":"background","sessionId":"` + sid + `","name":"x","status":"idle"}]`, `{"sessionId":"` + sid + `"}`, "session x is running; stop it before removing it"},
+		{"interactive", `[{"kind":"interactive","sessionId":"` + sid + `","name":"x"}]`, `{"sessionId":"` + sid + `"}`, "session x is not a background session; only those can be removed"},
+		{"unknown", `[]`, `{"sessionId":"` + sid + `"}`, "no session " + sid + " on this station"},
+		{"not a session id", `[]`, `{"sessionId":"--all"}`, `"--all" is not a session id`},
+		{"not a discard value", `[]`, `{"sessionId":"` + sid + `","discardUnpushed":"--force-remove-worktree"}`, `"--force-remove-worktree" is not a value ` + "`claude rm`" + ` reports for --discard-unpushed`},
+	}
+	for _, c := range cases {
+		fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude agents --json --all": {Out: c.agents}}}
+		r := newActions(fake).Do(context.Background(), wire.Command{ID: "1", Action: "remove", Args: json.RawMessage(c.args)})
+		if r.OK || r.Error != c.want || len(fake.Called("claude rm")) != 0 {
+			t.Errorf("%s: %+v", c.name, r)
+		}
+	}
+}
+
 func TestCleanup_StopsOnlyWhatIsDoneNow(t *testing.T) {
 	short := func(s string) *string { return &s }
 	at, _ := time.Parse(time.RFC3339, since)
@@ -162,6 +235,12 @@ func TestCleanup_StopsOnlyWhatIsDoneNow(t *testing.T) {
 			{SessionID: "g", Name: "busy-now", Kind: "background", Pid: 7, ShortID: short("gggg7777"), State: wire.Done, StatusSince: since},
 			// Done in the snapshot, but its status changed since (it answered a message and is idle again).
 			{SessionID: "h", Name: "changed", Kind: "background", Pid: 8, ShortID: short("hhhh8888"), State: wire.Done, StatusSince: since},
+			// Stopped and done, but `claude rm` keeps it: its worktree has unpushed commits. Never discarded.
+			{SessionID: "i", Name: "stopped-unpushed", Kind: "background", Pid: 0, ShortID: short("5c0e9a2d"), State: wire.Done},
+			// Stopped and done in the snapshot, but running again by the time cleanup gets to it.
+			{SessionID: "j", Name: "started-again", Kind: "background", Pid: 0, ShortID: short("jjjj0000"), State: wire.Done},
+			// Stopped, with work not saved: not done, so not removed.
+			{SessionID: "k", Name: "stopped-unsaved", Kind: "background", Pid: 0, ShortID: short("kkkk0000"), State: wire.Unsaved},
 		},
 		Leftovers: []wire.Leftover{{Name: "2", Panes: 1}},
 	}
@@ -170,12 +249,18 @@ func TestCleanup_StopsOnlyWhatIsDoneNow(t *testing.T) {
 	sessionFile(t, home, 7, "idle", at)
 	sessionFile(t, home, 8, "idle", at.Add(time.Minute))
 	agents := `[{"pid":1,"id":"aaaa1111","kind":"background","sessionId":"a","status":"idle"},
+		{"id":"bbbb2222","kind":"background","sessionId":"b"},
 		{"pid":7,"id":"gggg7777","kind":"background","sessionId":"g","status":"busy"},
-		{"pid":8,"id":"hhhh8888","kind":"background","sessionId":"h","status":"idle"}]`
+		{"pid":8,"id":"hhhh8888","kind":"background","sessionId":"h","status":"idle"},
+		{"id":"5c0e9a2d","kind":"background","sessionId":"i"},
+		{"pid":10,"id":"jjjj0000","kind":"background","sessionId":"j","status":"busy"},
+		{"id":"kkkk0000","kind":"background","sessionId":"k"}]`
 	for _, dry := range []bool{true, false} {
 		fake := &runtest.Fake{Replies: map[string]runtest.Reply{
 			"claude agents --json --all": {Out: agents},
 			"claude stop aaaa1111":       {Out: "stopped aaaa1111"},
+			"claude rm bbbb2222":         {Out: "removed bbbb2222"},
+			"claude rm 5c0e9a2d":         {Out: rmUnpushed, Fail: true},
 			"ps -A -o pid= -o ppid=":     {Out: "1 0\n500 1\n"},
 			"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: "2\t1796216975\t500\tbash\n"},
 			"tmux kill-session -t =2": {},
@@ -186,9 +271,9 @@ func TestCleanup_StopsOnlyWhatIsDoneNow(t *testing.T) {
 		a.Snapshot = func(context.Context) wire.Snapshot { builds++; return snap }
 		args, _ := json.Marshal(wire.CleanupArgs{DryRun: dry})
 		r := a.Do(context.Background(), wire.Command{ID: "1", Action: "cleanup", Args: args})
-		want := `{"ok":true,"result":{"sessions":["a"],"leftovers":["2"],"skipped":["g","h"]}}`
+		want := `{"ok":true,"result":{"sessions":["a"],"removed":["b"],"leftovers":["2"],"skipped":["g","h","i","j"]}}`
 		if dry {
-			want = `{"ok":true,"result":{"sessions":["a","g","h"],"leftovers":["2"]}}`
+			want = `{"ok":true,"result":{"sessions":["a","g","h"],"removed":["b","i","j"],"leftovers":["2"]}}`
 		}
 		if resultJSON(t, r) != want {
 			t.Fatalf("dry %v: %s", dry, resultJSON(t, r))
@@ -200,6 +285,31 @@ func TestCleanup_StopsOnlyWhatIsDoneNow(t *testing.T) {
 		if dry && (stops != 0 || kills != 0) || !dry && (stops != 1 || kills != 1) {
 			t.Fatalf("dry %v: %d stops, %d kills", dry, stops, kills)
 		}
+		rms := fake.Called("claude rm")
+		if dry && len(rms) != 0 || !dry && len(rms) != 2 {
+			t.Fatalf("dry %v: ran %v", dry, rms)
+		}
+		for _, c := range rms {
+			if strings.Contains(c.String(), "--discard-unpushed") || strings.Contains(c.String(), "--force-remove-worktree") {
+				t.Fatalf("cleanup discarded: %s", c)
+			}
+		}
+	}
+}
+
+func TestCleanup_RemoveFailureIsReported(t *testing.T) {
+	short := "bbbb2222"
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: `[{"id":"bbbb2222","kind":"background","sessionId":"b"}]`},
+		"claude rm bbbb2222":         {Stderr: "no background session bbbb2222", Fail: true},
+	}}
+	a := newActions(fake)
+	a.Snapshot = func(context.Context) wire.Snapshot {
+		return wire.Snapshot{Sessions: []wire.Session{{SessionID: "b", Name: "done-stopped", Kind: "background", ShortID: &short, State: wire.Done}}}
+	}
+	r := a.Do(context.Background(), wire.Command{ID: "1", Action: "cleanup", Args: json.RawMessage(`{}`)})
+	if r.OK || r.Error != "stopped 0 sessions, removed 0 and closed 0 tmux sessions, but: removing done-stopped: no background session bbbb2222" {
+		t.Fatalf("%+v", r)
 	}
 }
 

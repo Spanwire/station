@@ -1,4 +1,4 @@
-// Package actions carries out Spanwire's commands. These six are the only things a station does on request;
+// Package actions carries out Spanwire's commands. These seven are the only things a station does on request;
 // none of them takes a command or a path (CLAUDE.md).
 package actions
 
@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -92,6 +93,12 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 			return nil, err
 		}
 		return nil, a.killTmux(ctx, args.Name)
+	case wire.ActionRemove:
+		var args wire.RemoveArgs
+		if err := decode(c, &args); err != nil {
+			return nil, err
+		}
+		return a.remove(ctx, args)
 	case wire.ActionRefresh:
 		return nil, nil
 	}
@@ -161,15 +168,81 @@ func (a *Actions) stop(ctx context.Context, sessionID string) error {
 	return fmt.Errorf("no session %s on this station", sessionID)
 }
 
-// cleanup stops the running background sessions that are done at this moment, and closes the tmux leftovers.
-// The states are derived again here, not taken from what Spanwire last saw, and each session is checked once
-// more right before it is stopped, so a session that became busy or got new work since is left alone.
+// remove removes a stopped background session with `claude rm`, passing discardUnpushed only when Spanwire sent it.
+// A refusal for unpushed work is a result that carries the value `claude rm` reported, so Spanwire can ask the
+// person; any other refusal (uncommitted changes, a worktree only --force-remove-worktree would delete) fails with its words.
+func (a *Actions) remove(ctx context.Context, args wire.RemoveArgs) (any, error) {
+	if !claude.ValidSessionID(args.SessionID) {
+		return nil, fmt.Errorf("%q is not a session id", args.SessionID)
+	}
+	if args.DiscardUnpushed != "" && !claude.ValidDiscardUnpushed(args.DiscardUnpushed) {
+		return nil, fmt.Errorf("%q is not a value `claude rm` reports for --discard-unpushed", args.DiscardUnpushed)
+	}
+	agents, err := a.Claude.ListAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, ag := range agents {
+		if ag.SessionID != args.SessionID {
+			continue
+		}
+		switch {
+		case !ag.Background() || ag.ID == "":
+			return nil, fmt.Errorf("session %s is not a background session; only those can be removed", ag.Name)
+		case ag.Running():
+			return nil, fmt.Errorf("session %s is running; stop it before removing it", ag.Name)
+		}
+		err := a.Claude.Remove(ctx, ag.ID, args.DiscardUnpushed)
+		var r *claude.Refusal
+		if errors.As(err, &r) && r.DiscardUnpushed != "" {
+			return wire.RemoveRefused{
+				Reason:          r.Reason,
+				DiscardUnpushed: r.DiscardUnpushed,
+				Worktree:        wire.Str(r.Worktree),
+				Unpushed:        r.Unpushed,
+				Dirty:           r.Dirty,
+			}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return wire.RemoveResult{Removed: true}, nil
+	}
+	return nil, fmt.Errorf("no session %s on this station", args.SessionID)
+}
+
+// cleanup stops the running background sessions that are done at this moment, removes the stopped ones that are
+// done, and closes the tmux leftovers. The states are derived again here, not taken from what Spanwire last saw,
+// and each session is checked once more right before it is stopped or removed, so a session that became busy,
+// got new work or was started again since is left alone. Removing never discards: a session `claude rm` keeps is skipped.
 func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult, error) {
-	res := wire.CleanupResult{Sessions: []string{}, Leftovers: []string{}}
+	res := wire.CleanupResult{Sessions: []string{}, Removed: []string{}, Leftovers: []string{}}
 	snap := a.Snapshot(ctx)
 	var failed []string
 	for _, s := range snap.Sessions {
-		if s.State != wire.Done || s.Kind != "background" || s.Pid == 0 || s.ShortID == nil {
+		if s.State != wire.Done || s.Kind != "background" || s.ShortID == nil {
+			continue
+		}
+		if s.Pid == 0 {
+			if !dryRun {
+				if !a.stillStopped(ctx, s) {
+					a.log().Info("cleanup left a session alone: it changed since the snapshot", "session", s.SessionID, "name", s.Name)
+					res.Skipped = append(res.Skipped, s.SessionID)
+					continue
+				}
+				err := a.Claude.Remove(ctx, *s.ShortID, "")
+				var r *claude.Refusal
+				if errors.As(err, &r) {
+					a.log().Info("cleanup left a session alone: claude rm kept it", "session", s.SessionID, "name", s.Name, "reason", r.Reason)
+					res.Skipped = append(res.Skipped, s.SessionID)
+					continue
+				}
+				if err != nil {
+					failed = append(failed, fmt.Sprintf("removing %s: %v", s.Name, err))
+					continue
+				}
+			}
+			res.Removed = append(res.Removed, s.SessionID)
 			continue
 		}
 		if !dryRun {
@@ -203,7 +276,7 @@ func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult,
 		}
 	}
 	if len(failed) > 0 {
-		return res, fmt.Errorf("cleaned up %d sessions and %d tmux sessions, but: %s", len(res.Sessions), len(res.Leftovers), strings.Join(failed, "; "))
+		return res, fmt.Errorf("stopped %d sessions, removed %d and closed %d tmux sessions, but: %s", len(res.Sessions), len(res.Removed), len(res.Leftovers), strings.Join(failed, "; "))
 	}
 	return res, nil
 }
@@ -225,6 +298,21 @@ func (a *Actions) stillDone(ctx context.Context, s wire.Session) bool {
 		}
 		sf, err := claude.ReadSessionFile(claude.SessionsDir(a.Claude.ConfigDir), ag.Pid)
 		return err == nil && sf.Status == "idle" && snapshot.Timestamp(sf.StatusSince()) == s.StatusSince
+	}
+	return false
+}
+
+// stillStopped checks a stopped session once more right before cleanup removes it: it must still be listed
+// without a process, under the same short id.
+func (a *Actions) stillStopped(ctx context.Context, s wire.Session) bool {
+	agents, err := a.Claude.ListAgents(ctx)
+	if err != nil {
+		return false
+	}
+	for _, ag := range agents {
+		if ag.SessionID == s.SessionID {
+			return !ag.Running() && s.ShortID != nil && ag.ID == *s.ShortID
+		}
 	}
 	return false
 }

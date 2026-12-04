@@ -1,0 +1,3 @@
+kept f6d8bfc1 — its worktree is still at “/home/you/projects/.claude/worktrees/rmprobe”
+  The worktree has uncommitted changes. Deleting it would lose them.
+  commit or stash them and run 'claude rm f6d8bfc1' again, or remove the session from 'claude agents' (ctrl+x twice) to discard them
