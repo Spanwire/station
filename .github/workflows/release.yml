@@ -1,7 +1,8 @@
 name: release
-# A tag v* builds and publishes every channel with GoReleaser (ADR 0005). The Homebrew cask is pushed to
-# Spanwire/homebrew-tap only when the HOMEBREW_TAP_GITHUB_TOKEN secret is set. Each archive gets an SBOM, and every file in
-# checksums.txt a build provenance attestation (gh attestation verify <file> --repo Spanwire/station).
+# A tag v* builds and publishes every channel (ADR 0005): GoReleaser makes the GitHub release (archives, .deb) and
+# pushes the Homebrew cask to Spanwire/homebrew-tap; the apt job adds the .deb packages to Spanwire/apt
+# (https://spanwire.github.io/apt) and signs it. Each archive gets an SBOM, and every file in checksums.txt a build provenance attestation
+# (gh attestation verify <file> --repo Spanwire/station). Prereleases (v1.2.3-rc.1) get the GitHub release only.
 on:
   push:
     tags: ["v*"]
@@ -29,7 +30,40 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          HOMEBREW_TAP_SSH_KEY: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}
       - uses: actions/attest-build-provenance@v4
         with:
           subject-checksums: dist/checksums.txt
+  apt:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: station
+      - uses: actions/checkout@v5
+        with:
+          repository: Spanwire/apt
+          ssh-key: ${{ secrets.APT_REPO_SSH_KEY }}
+          path: apt
+      - name: Download the release's .deb packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --dir debs
+      - name: Import the signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+      - run: sudo apt-get update -q && sudo apt-get install -y -q apt-utils
+      - run: station/scripts/publish-apt.sh debs apt
+      - name: Push the repository
+        working-directory: apt
+        run: |
+          git config user.name spanwire-release
+          git config user.email noreply@github.com
+          git add -A
+          git commit -m "spanwire-station ${GITHUB_REF_NAME#v}"
+          git push
