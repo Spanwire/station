@@ -26,7 +26,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: station/go.mod
+      # govulncheck itself may need a newer Go than the station: built with that one, it still checks against the station's Go.
       - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+        env:
+          GOTOOLCHAIN: auto
       - run: govulncheck ./...
 
   # The binary people run, built with the Go version of its release day. The linux/amd64 one stands for all four: they are
