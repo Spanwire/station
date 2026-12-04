@@ -24,12 +24,30 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o "dist/station-${target%/*}-${target#*/}" ./cmd/station
           done
+  # The release, built but not published: a broken package or SBOM step shows here before a tag needs it.
   goreleaser:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: station/go.mod
+      - uses: anchore/sbom-action/download-syft@v0
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: "~> v2"
           args: check
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+        env:
+          HOMEBREW_TAP_GITHUB_TOKEN: ""
+      - name: Every archive has its SBOM
+        run: |
+          for archive in dist/*.tar.gz; do
+            test -s "$archive.cdx.json" || { echo "no SBOM for $archive"; exit 1; }
+          done
+          ls dist/*.tar.gz dist/*.deb dist/*.cdx.json

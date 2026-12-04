@@ -1,0 +1,55 @@
+name: Audit
+
+# Known vulnerabilities in what is shipped: the Go modules and standard library the code on main uses, and the binary of the newest
+# release. A scheduled run, because an advisory appears without a commit. A red run means: upgrade the module or Go, or release again
+# so the binary is rebuilt with the fixed version. Dependabot security updates (.github/dependabot.yml) open the pull request for a
+# fixed module as soon as an advisory is known; this run is the net for what they miss, the Go standard library above all.
+on:
+  schedule:
+    - cron: "29 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/audit.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  # govulncheck reports only the vulnerabilities the code can reach, so test-only modules don't count.
+  source:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: station
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: station/go.mod
+      # govulncheck itself may need a newer Go than the station: built with that one, it still checks against the station's Go.
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+        env:
+          GOTOOLCHAIN: auto
+      - run: govulncheck ./...
+
+  # The binary people run, built with the Go version of its release day. The linux/amd64 one stands for all four: they are
+  # built from the same commit with the same Go.
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - name: The newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "No release yet: nothing to audit."
+            exit 0
+          fi
+          mkdir release
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*_linux_amd64.tar.gz' --dir release
+          tar -xzf release/*_linux_amd64.tar.gz -C release station
+          govulncheck -mode=binary release/station
