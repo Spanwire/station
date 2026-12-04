@@ -80,10 +80,16 @@ homebrew_casks:
     commit_author:
       name: spanwire-release
       email: noreply@github.com
+    # What `brew uninstall --zap` also removes: the stations' configuration and their launchd agents.
+    # Without a zap, GoReleaser writes `zap :not_required`, which Homebrew refuses as invalid.
+    zap:
+      trash:
+        - "~/.config/spanwire-station"
+        - "~/Library/LaunchAgents/spanwire-station*.plist"
     hooks:
       post:
         # The binary is not notarized yet (ADR 0005): without this, macOS refuses to run it.
-        install_steps: |
+        install: |
           if OS.mac?
             system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/station"]
           end
