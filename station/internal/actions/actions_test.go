@@ -66,7 +66,7 @@ func TestStart_FixtureCommand(t *testing.T) {
 	}
 }
 
-// Protocol 3 (Spanwire ADR 0052): the fixture's start puts Spanwire's MCP server with the token into the session's
+// Protocol 3 (Spanwire ADR 0054): the fixture's start puts Spanwire's MCP server with the token into the session's
 // configuration; the result never carries the token, and an address the station itself would not use is refused.
 func TestStart_FixtureCommandWithMCP(t *testing.T) {
 	var cmd wire.Command

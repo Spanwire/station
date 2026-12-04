@@ -13,7 +13,7 @@ Spanwire Station: the Go binary on each server that lets Spanwire start, wake, w
 - Spanwire owns the wire. Its fixtures pin it; until Spanwire carries them, the copy in `testdata/wire/` does. A wire change goes to Spanwire first (ADR 0004).
 - A station carries out only its fixed actions (`start`, `stop`, `wake`, `remove`, `cleanup`, `kill_tmux`, `refresh`). Never add an action that takes a command or a path.
 - Every external command a station runs goes through `station/internal/run` as an argument vector, never a shell.
-- An agent token from Spanwire (`start`'s `mcp`, ADR 0010) goes only into that `claude --bg`'s arguments: never into a file, a log or a result.
+- An agent token from Spanwire (`start`'s `mcp`, ADR 0011) goes only into that `claude --bg`'s arguments: never into a file, a log or a result.
 - Code, identifiers, logs and docs are English.
 - Licence: GPL-3.0-only (ADR 0008). An outside pull request is merged only after its author accepted `CLA.md`; the `CLA` check says so.
 - Releases: tag `main` with a headline, `git tag -a vX.Y.Z -m "<what it brings>" && git push origin vX.Y.Z`; the release carries an SBOM per archive and a provenance attestation (`SECURITY.md`).
