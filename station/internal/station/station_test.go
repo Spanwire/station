@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/run/runtest"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -301,5 +302,20 @@ func TestBuild_CleanupListsTheSessionsAgain(t *testing.T) {
 	}
 	if n := len(fake.Called("claude agents")); n != 2 {
 		t.Fatalf("cleanup did not list the sessions again (%d listings)", n)
+	}
+}
+
+// The configuration folder reaches every reader and every claude the station runs.
+func TestBuild_UsesTheClaudeConfigFolder(t *testing.T) {
+	cfg := config.Config{Home: "/Users/you", ClaudeConfigDir: "/Users/you/.claude-work", Claude: "/Users/you/.local/bin/work-claude"}.WithDefaults("/Users/you")
+	p := build(cfg, "test", &runtest.Fake{})
+	for _, cli := range []claude.CLI{p.Builder.Claude, p.Actions.Claude} {
+		if cli.ConfigDir != "/Users/you/.claude-work" || cli.Command != "/Users/you/.local/bin/work-claude" || len(cli.Env) != 1 || cli.Env[0] != "CLAUDE_CONFIG_DIR=/Users/you/.claude-work" {
+			t.Fatalf("%+v", cli)
+		}
+	}
+	def := build(config.Config{Home: "/Users/you"}.WithDefaults("/Users/you"), "test", &runtest.Fake{})
+	if def.Builder.Claude.ConfigDir != "/Users/you/.claude" || def.Builder.Claude.Env != nil {
+		t.Fatalf("default %+v", def.Builder.Claude)
 	}
 }

@@ -23,8 +23,7 @@ import (
 // Builder builds snapshots. It is safe for concurrent use; builds run one at a time.
 type Builder struct {
 	Station wire.Station
-	Home    string
-	Claude  claude.CLI
+	Claude  claude.CLI // its ConfigDir holds the session files and transcripts
 	Runner  run.Runner // for ps
 	Tmux    tmux.Tmux
 	Clones  clones.Finder
@@ -94,7 +93,7 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		status, since, name := a.Status, a.StartedAt(), a.Name
 		var remote, pane string
 		if a.Running() {
-			if sf, err := claude.ReadSessionFile(claude.SessionsDir(b.Home), a.Pid); err == nil {
+			if sf, err := claude.ReadSessionFile(claude.SessionsDir(b.Claude.ConfigDir), a.Pid); err == nil {
 				status, since, remote, pane = sf.Status, sf.StatusSince(), sf.RemoteURL(), sf.Tmux
 				if name == "" {
 					name = sf.Name
@@ -110,7 +109,7 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 			status = "idle" // the wire knows busy and idle only; the state says unknown when the status was not one of them
 		}
 
-		path := claude.FindTranscript(b.Home, a.Cwd, a.SessionID)
+		path := claude.FindTranscript(b.Claude.ConfigDir, a.Cwd, a.SessionID)
 		tr, err := b.transcript(path, seen)
 		var trp *claude.Transcript
 		var started []claude.TaskStart

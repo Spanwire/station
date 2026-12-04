@@ -50,18 +50,18 @@ func TestParseBackgrounded(t *testing.T) {
 func TestStart_PassesTheFirstRequestUnchanged(t *testing.T) {
 	prompt := nasty + strings.Repeat("ü", run.MaxText-len([]rune(nasty)))
 	fake := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {
-		return runtest.Reply{Out: "backgrounded · d1228030 · coordinator-7c2e\n"}, true
+		return runtest.Reply{Out: "backgrounded · d1228030 · devbox-7c2e\n"}, true
 	}}
-	b, err := CLI{Runner: fake}.Start(context.Background(), "/root/coordinator", "coordinator-7c2e", prompt)
+	b, err := CLI{Runner: fake}.Start(context.Background(), "/home/you/projects", "devbox-7c2e", prompt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.ShortID != "d1228030" || b.Name != "coordinator-7c2e" {
+	if b.ShortID != "d1228030" || b.Name != "devbox-7c2e" {
 		t.Fatalf("%+v", b)
 	}
 	c := fake.Calls[0]
-	want := []string{"--bg", "--permission-mode", "auto", "-n", "coordinator-7c2e", "--", prompt}
-	if c.Name != "claude" || !reflect.DeepEqual(c.Args, want) || c.Dir != "/root/coordinator" {
+	want := []string{"--bg", "--permission-mode", "auto", "-n", "devbox-7c2e", "--", prompt}
+	if c.Name != "claude" || !reflect.DeepEqual(c.Args, want) || c.Dir != "/home/you/projects" {
 		t.Fatalf("ran %q in %s", c.Args[:6], c.Dir)
 	}
 }
@@ -70,6 +70,17 @@ func TestStart_WithoutFirstRequest(t *testing.T) {
 	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude --bg --permission-mode auto -n box-1": {Out: "backgrounded · ab12cd34 · box-1\n"}}}
 	if _, err := (CLI{Runner: fake}).Start(context.Background(), "/srv", "box-1", ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStart_PassesTheConfigFolder(t *testing.T) {
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"/Users/you/.local/bin/work-claude --bg --permission-mode auto -n box-1": {Out: "backgrounded · ab12cd34 · box-1\n"}}}
+	cli := CLI{Runner: fake, Command: "/Users/you/.local/bin/work-claude", Env: []string{"CLAUDE_CONFIG_DIR=/Users/you/.claude-work"}}
+	if _, err := cli.Start(context.Background(), "/srv", "box-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if env := fake.Calls[0].Env; !reflect.DeepEqual(env, []string{"CLAUDE_CONFIG_DIR=/Users/you/.claude-work"}) {
+		t.Fatalf("env %q", env)
 	}
 }
 
@@ -149,17 +160,17 @@ func resumes(out string) func(m *model) string {
 // copies starts a copy a0df1293 as another session, printing out.
 func copies(out string) func(m *model) string {
 	return func(m *model) string {
-		m.agents = append(m.agents, Agent{Pid: 900002, ID: "a0df1293", Cwd: "/root/coordinator", Kind: "background", SessionID: "a0df1293-0000-4000-8000-000000000000", StartedAtMs: time.Now().UnixMilli(), Status: "busy"})
+		m.agents = append(m.agents, Agent{Pid: 900002, ID: "a0df1293", Cwd: "/home/you/projects", Kind: "background", SessionID: "a0df1293-0000-4000-8000-000000000000", StartedAtMs: time.Now().UnixMilli(), Status: "busy"})
 		return out
 	}
 }
 
 const copyNotice = "note: session c35300f3 is already running in the background, so this started a copy as a0df1293. `claude attach c35300f3` opens the original.\nbackgrounded · a0df1293\n"
 
-var idleBg = Agent{Pid: 181821, ID: "c35300f3", Cwd: "/root/coordinator", Kind: "background", SessionID: sid, Name: "selftest", Status: "idle"}
+var idleBg = Agent{Pid: 181821, ID: "c35300f3", Cwd: "/home/you/projects", Kind: "background", SessionID: sid, Name: "selftest", Status: "idle"}
 
 // someoneElse is another person's background session in the same folder; a wake must never touch it.
-var someoneElse = Agent{Pid: 4242, ID: "beef0001", Cwd: "/root/coordinator", Kind: "background", SessionID: "beef0001-0000-4000-8000-000000000000", Status: "busy"}
+var someoneElse = Agent{Pid: 4242, ID: "beef0001", Cwd: "/home/you/projects", Kind: "background", SessionID: "beef0001-0000-4000-8000-000000000000", Status: "busy"}
 
 func dead(int) bool { return false }
 
@@ -186,7 +197,7 @@ func TestWake_StopsThenResumesWithoutFlags(t *testing.T) {
 	if len(resume) != 1 {
 		t.Fatalf("resumed %d times", len(resume))
 	}
-	if want := []string{"--bg", "--resume", sid, "--", nasty}; !reflect.DeepEqual(resume[0].Args, want) || resume[0].Dir != "/root/coordinator" {
+	if want := []string{"--bg", "--resume", sid, "--", nasty}; !reflect.DeepEqual(resume[0].Args, want) || resume[0].Dir != "/home/you/projects" {
 		t.Fatalf("ran %q in %s", resume[0].Args, resume[0].Dir)
 	}
 	if len(fake.Called("claude rm")) != 0 || len(fake.Called("claude stop beef0001")) != 0 {
@@ -232,12 +243,12 @@ func TestWake_UnparseableOutputAndAStrangerStopsNothing(t *testing.T) {
 	stopped := idleBg
 	stopped.Pid, stopped.Status = 0, ""
 	stranger := func(m *model) string {
-		m.agents = append(m.agents, Agent{Pid: 900003, ID: "cafe0002", Cwd: "/root/coordinator", Kind: "background", SessionID: "cafe0002-0000-4000-8000-000000000000", Name: "theirs", StartedAtMs: time.Now().UnixMilli(), Status: "busy"})
+		m.agents = append(m.agents, Agent{Pid: 900003, ID: "cafe0002", Cwd: "/home/you/projects", Kind: "background", SessionID: "cafe0002-0000-4000-8000-000000000000", Name: "theirs", StartedAtMs: time.Now().UnixMilli(), Status: "busy"})
 		return "something unexpected\n"
 	}
 	m := &model{t: t, agents: []Agent{stopped}, onResume: stranger}
 	fake := m.fake()
-	_, err := CLI{Runner: fake, Alive: dead, Home: t.TempDir()}.Wake(context.Background(), sid, "hi")
+	_, err := CLI{Runner: fake, Alive: dead, ConfigDir: t.TempDir()}.Wake(context.Background(), sid, "hi")
 	if err == nil || !strings.Contains(err.Error(), "cannot tell whether Claude Code started a copy") || !strings.Contains(err.Error(), "check `claude agents`") {
 		t.Fatalf("got %v", err)
 	}
@@ -253,7 +264,7 @@ func TestWake_UnparseableOutputCopyByFirstRequest(t *testing.T) {
 	stopped.Pid, stopped.Status = 0, ""
 	msg := "Message on Spanwire: \"$(date)\"\nreply"
 	copyByText := func(m *model) string {
-		a := Agent{Pid: 900004, ID: "d00d0003", Cwd: "/root/coordinator", Kind: "background", SessionID: "d00d0003-0000-4000-8000-000000000000", StartedAtMs: time.Now().UnixMilli()}
+		a := Agent{Pid: 900004, ID: "d00d0003", Cwd: "/home/you/projects", Kind: "background", SessionID: "d00d0003-0000-4000-8000-000000000000", StartedAtMs: time.Now().UnixMilli()}
 		data, _ := json.Marshal(map[string]any{"type": "user", "origin": map[string]string{"kind": "human"}, "message": map[string]string{"content": msg}})
 		path := TranscriptPath(home, a.Cwd, a.SessionID)
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
@@ -263,7 +274,7 @@ func TestWake_UnparseableOutputCopyByFirstRequest(t *testing.T) {
 	}
 	m := &model{t: t, agents: []Agent{stopped}, onResume: copyByText}
 	fake := m.fake()
-	_, err := CLI{Runner: fake, Alive: dead, Home: home}.Wake(context.Background(), sid, msg)
+	_, err := CLI{Runner: fake, Alive: dead, ConfigDir: home}.Wake(context.Background(), sid, msg)
 	if err == nil || !strings.Contains(err.Error(), "started a copy (d00d0003)") || len(fake.Called("claude rm d00d0003")) == 0 {
 		t.Fatalf("got %v, calls %v", err, fake.Calls)
 	}
@@ -349,14 +360,14 @@ func TestWake_StoppedSessionIsResumedInItsFolder(t *testing.T) {
 		return "backgrounded · c35300f3 · x\n"
 	}
 	fake := m.fake()
-	res, err := CLI{Runner: fake, Home: home}.Wake(context.Background(), sid, "hi")
+	res, err := CLI{Runner: fake, ConfigDir: home}.Wake(context.Background(), sid, "hi")
 	if err != nil || !res.Resumed {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if c := fake.Called("claude --bg --resume")[0]; c.Dir != "/srv/app" {
 		t.Fatalf("resumed in %q", c.Dir)
 	}
-	if _, err := (CLI{Runner: fake, Home: home}).Wake(context.Background(), "aaaaaaaa-125f-4105-93de-be286ed3e26d", "hi"); err == nil || !strings.Contains(err.Error(), "no session") {
+	if _, err := (CLI{Runner: fake, ConfigDir: home}).Wake(context.Background(), "aaaaaaaa-125f-4105-93de-be286ed3e26d", "hi"); err == nil || !strings.Contains(err.Error(), "no session") {
 		t.Fatalf("unknown session: %v", err)
 	}
 }

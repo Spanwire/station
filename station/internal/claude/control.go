@@ -168,7 +168,7 @@ func (c CLI) Wake(ctx context.Context, sessionID, message string) (WakeResult, e
 		}
 	}
 	if dir == "" {
-		path := FindTranscript(c.Home, "", sessionID)
+		path := FindTranscript(c.ConfigDir, "", sessionID)
 		if dir, err = TranscriptCwd(path); err != nil {
 			return res, fmt.Errorf("no session %s on this station: %w", sessionID, err)
 		}
@@ -290,7 +290,7 @@ func (c CLI) sameAsSent(a Agent, name, message string) bool {
 	if a.Name != "" && a.Name == name && name != a.SessionID {
 		return true
 	}
-	t, err := ReadTranscript(FindTranscript(c.Home, a.Cwd, a.SessionID))
+	t, err := ReadTranscript(FindTranscript(c.ConfigDir, a.Cwd, a.SessionID))
 	return err == nil && t.FirstRequest != "" && t.FirstRequest == truncate(strings.TrimSpace(message), firstRequestMax)
 }
 

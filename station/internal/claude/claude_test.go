@@ -14,10 +14,41 @@ import (
 )
 
 func TestTranscriptPath(t *testing.T) {
-	got := TranscriptPath("/root", "/root/coordinator/work/station_go.x", "abc")
-	want := "/root/.claude/projects/-root-coordinator-work-station-go-x/abc.jsonl"
+	got := TranscriptPath("/root/.claude", "/home/you/projects/work/station_go.x", "abc")
+	want := "/root/.claude/projects/-home-you-projects-work-station-go-x/abc.jsonl"
 	if got != want {
 		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestLayout_FollowsTheConfigFolder(t *testing.T) {
+	if SessionsDir("/Users/you/.claude-work") != "/Users/you/.claude-work/sessions" || ProjectsDir("/Users/you/.claude-work") != "/Users/you/.claude-work/projects" {
+		t.Fatal("sessions and projects live in the configuration folder")
+	}
+	if DefaultConfigDir("/Users/you") != "/Users/you/.claude" {
+		t.Fatal("default configuration folder")
+	}
+	for _, c := range []struct{ configDir, want string }{
+		{"", "/Users/you/.claude.json"},
+		{"/Users/you/.claude", "/Users/you/.claude.json"},
+		{"/Users/you/.claude/", "/Users/you/.claude.json"},
+		{"/Users/you/.claude-work", "/Users/you/.claude-work/.claude.json"},
+	} {
+		if got := GlobalConfigFile("/Users/you", c.configDir); got != c.want {
+			t.Errorf("%q: got %s, want %s", c.configDir, got, c.want)
+		}
+	}
+}
+
+func TestCLI_PassesItsEnvironmentToClaude(t *testing.T) {
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude agents --json --all": {Out: "[]"}}}
+	cli := CLI{Runner: fake, Env: []string{"CLAUDE_CONFIG_DIR=/Users/you/.claude-work"}}
+	if _, err := cli.ListAgents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.Called("claude agents")
+	if len(calls) != 1 || len(calls[0].Env) != 1 || calls[0].Env[0] != "CLAUDE_CONFIG_DIR=/Users/you/.claude-work" {
+		t.Fatalf("calls %+v", calls)
 	}
 }
 
@@ -75,7 +106,7 @@ func TestReadSessionFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Status != "idle" || s.Name != "coordinator-5e" || s.Kind != "interactive" {
+	if s.Status != "idle" || s.Name != "devbox-5e" || s.Kind != "interactive" {
 		t.Fatalf("%+v", s)
 	}
 	if !s.StatusSince().Equal(time.UnixMilli(1796243659625)) {
@@ -151,7 +182,7 @@ func TestTranscript_Reply(t *testing.T) {
 func TestTranscript_FirstRequestSkipsCommandsAndToolResults(t *testing.T) {
 	// question.jsonl starts with a local-command caveat (meta) and a /clear command before the first request.
 	tr := read(t, transcript(t, "question.jsonl"))
-	if tr.FirstRequest != "Fix the login of Freundebuch" {
+	if tr.FirstRequest != "Fix the login of the web app" {
 		t.Fatalf("first request %q", tr.FirstRequest)
 	}
 }

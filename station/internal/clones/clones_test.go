@@ -18,19 +18,19 @@ import (
 )
 
 const taskList = `[
- {"task": "ansible-deploy", "repo": "MarcelBruckner-Business/ansible", "branch": "deploy", "dirty": 0, "unpushed": 0, "stashes": 0, "in_use_by": ["bash (151431)", "ssh (155300)"]},
- {"task": "freundebuch-fix-login", "repo": "Marceltov/freundebuch", "branch": "fix-login", "dirty": 2, "unpushed": 1, "stashes": 0, "in_use_by": []},
+ {"task": "ansible-deploy", "repo": "example/ansible", "branch": "deploy", "dirty": 0, "unpushed": 0, "stashes": 0, "in_use_by": ["bash (151431)", "ssh (155300)"]},
+ {"task": "webapp-fix-login", "repo": "example/webapp", "branch": "fix-login", "dirty": 2, "unpushed": 1, "stashes": 0, "in_use_by": []},
  {"task": "station-go", "repo": "Spanwire/station", "branch": "station", "dirty": 0, "unpushed": 0, "stashes": 1, "in_use_by": ["bash (999)"]}
 ]`
 
 func TestBinTask_LinksByProcessAndByTranscript(t *testing.T) {
-	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"/root/coordinator/bin/task list --json": {Out: taskList}}}
-	b := &BinTask{Command: "/root/coordinator/bin/task", Runner: fake}
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"/home/you/projects/bin/task list --json": {Out: taskList}}}
+	b := &BinTask{Command: "/home/you/projects/bin/task", Runner: fake}
 	procs := proc.Table{151431: 23500, 23500: 23141, 155300: 151431, 999: 1}
 	got, err := b.Clones(context.Background(), SessionRef{
 		Pid:     23141,
 		Procs:   procs,
-		Started: []claude.TaskStart{{Repo: "Marceltov/freundebuch", Slug: "fix-login"}, {Repo: "other", Slug: "gone"}},
+		Started: []claude.TaskStart{{Repo: "example/webapp", Slug: "fix-login"}, {Repo: "other", Slug: "gone"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -38,17 +38,17 @@ func TestBinTask_LinksByProcessAndByTranscript(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("got %d clones: %+v", len(got), got)
 	}
-	if got[0].Path != "/root/coordinator/work/ansible-deploy" || *got[0].Repo != "MarcelBruckner-Business/ansible" {
+	if got[0].Path != "/home/you/projects/work/ansible-deploy" || *got[0].Repo != "example/ansible" {
 		t.Fatalf("by process: %+v", got[0])
 	}
-	if got[1].Path != "/root/coordinator/work/freundebuch-fix-login" || got[1].Dirty != 2 || got[1].Unpushed != 1 {
+	if got[1].Path != "/home/you/projects/work/webapp-fix-login" || got[1].Dirty != 2 || got[1].Unpushed != 1 {
 		t.Fatalf("by transcript: %+v", got[1])
 	}
 	// A second call within the TTL reuses the listing.
 	if _, err := b.Clones(context.Background(), SessionRef{Pid: 1, Procs: procs}); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(fake.Called("/root/coordinator/bin/task")); n != 1 {
+	if n := len(fake.Called("/home/you/projects/bin/task")); n != 1 {
 		t.Fatalf("bin/task ran %d times", n)
 	}
 }
@@ -74,7 +74,7 @@ func TestGitCwd_RealRepository(t *testing.T) {
 	}
 	dir := t.TempDir()
 	gitIn(t, dir, "init", "-q", "-b", "fix-login")
-	gitIn(t, dir, "remote", "add", "origin", "git@github.com:Marceltov/freundebuch.git")
+	gitIn(t, dir, "remote", "add", "origin", "git@github.com:example/webapp.git")
 	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestGitCwd_RealRepository(t *testing.T) {
 	if p, _ := filepath.EvalSymlinks(c.Path); p != top {
 		t.Fatalf("path %s, want %s", c.Path, top)
 	}
-	if c.Dirty != 1 || c.Unpushed != 1 || c.Stashes != 1 || *c.Branch != "fix-login" || *c.Repo != "Marceltov/freundebuch" {
+	if c.Dirty != 1 || c.Unpushed != 1 || c.Stashes != 1 || *c.Branch != "fix-login" || *c.Repo != "example/webapp" {
 		t.Fatalf("clone %+v (branch %v repo %v)", c, *c.Branch, *c.Repo)
 	}
 
@@ -116,11 +116,11 @@ func TestGitCwd_RealRepository(t *testing.T) {
 
 func TestGithubRepo(t *testing.T) {
 	for url, want := range map[string]string{
-		"git@github.com:Spanwire/station.git":                     "Spanwire/station",
-		"https://github.com/Marceltov/coordinator":                "Marceltov/coordinator",
-		"https://github.com/a/b.c.git":                            "a/b.c",
-		"https://gitlab.com/someone/project.git":                  "",
-		"ssh://git@github.com/MarcelBruckner-Homelab/homelab.git": "MarcelBruckner-Homelab/homelab",
+		"git@github.com:Spanwire/station.git":      "Spanwire/station",
+		"https://github.com/example/hq":            "example/hq",
+		"https://github.com/a/b.c.git":             "a/b.c",
+		"https://gitlab.com/someone/project.git":   "",
+		"ssh://git@github.com/example/homelab.git": "example/homelab",
 	} {
 		if got := githubRepo(url); got != want {
 			t.Errorf("%s: got %q, want %q", url, got, want)
@@ -129,28 +129,28 @@ func TestGithubRepo(t *testing.T) {
 }
 
 func TestGH_PRsAndCache(t *testing.T) {
-	const cmd = "gh pr list --repo Marceltov/freundebuch --head fix-login --state all --json url,number,state,statusCheckRollup"
+	const cmd = "gh pr list --repo example/webapp --head fix-login --state all --json url,number,state,statusCheckRollup"
 	fake := &runtest.Fake{Replies: map[string]runtest.Reply{cmd: {Out: `[
-	  {"url":"https://github.com/Marceltov/freundebuch/pull/301","number":301,"state":"OPEN","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"COMPLETED","conclusion":"SKIPPED"}]},
-	  {"url":"https://github.com/Marceltov/freundebuch/pull/300","number":300,"state":"MERGED","statusCheckRollup":[]},
-	  {"url":"https://github.com/Marceltov/freundebuch/pull/299","number":299,"state":"CLOSED","statusCheckRollup":[{"status":"IN_PROGRESS","conclusion":""}]},
-	  {"url":"https://github.com/Marceltov/freundebuch/pull/298","number":298,"state":"OPEN","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"FAILURE"}]}
+	  {"url":"https://github.com/example/webapp/pull/301","number":301,"state":"OPEN","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"COMPLETED","conclusion":"SKIPPED"}]},
+	  {"url":"https://github.com/example/webapp/pull/300","number":300,"state":"MERGED","statusCheckRollup":[]},
+	  {"url":"https://github.com/example/webapp/pull/299","number":299,"state":"CLOSED","statusCheckRollup":[{"status":"IN_PROGRESS","conclusion":""}]},
+	  {"url":"https://github.com/example/webapp/pull/298","number":298,"state":"OPEN","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"FAILURE"}]}
 	]`}}}
 	g := &GH{Runner: fake}
-	got, err := g.PRs(context.Background(), "Marceltov/freundebuch", "fix-login")
+	got, err := g.PRs(context.Background(), "example/webapp", "fix-login")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []wire.PR{
-		{URL: "https://github.com/Marceltov/freundebuch/pull/301", Number: 301, State: "open", Checks: "passing"},
-		{URL: "https://github.com/Marceltov/freundebuch/pull/300", Number: 300, State: "merged", Checks: "none"},
-		{URL: "https://github.com/Marceltov/freundebuch/pull/299", Number: 299, State: "closed", Checks: "pending"},
-		{URL: "https://github.com/Marceltov/freundebuch/pull/298", Number: 298, State: "open", Checks: "failing"},
+		{URL: "https://github.com/example/webapp/pull/301", Number: 301, State: "open", Checks: "passing"},
+		{URL: "https://github.com/example/webapp/pull/300", Number: 300, State: "merged", Checks: "none"},
+		{URL: "https://github.com/example/webapp/pull/299", Number: 299, State: "closed", Checks: "pending"},
+		{URL: "https://github.com/example/webapp/pull/298", Number: 298, State: "open", Checks: "failing"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
-	_, _ = g.PRs(context.Background(), "Marceltov/freundebuch", "fix-login")
+	_, _ = g.PRs(context.Background(), "example/webapp", "fix-login")
 	if n := len(fake.Called("gh ")); n != 1 {
 		t.Fatalf("gh ran %d times within a minute", n)
 	}

@@ -21,10 +21,27 @@ Underneath, it is a thin layer over Claude Code's own background sessions (`clau
 
    This saves `~/.config/spanwire-station/config.json` (`/etc/spanwire-station/config.json` for root), readable only by you, and runs the station as a service: a systemd unit on Linux (a user unit when not root; `sudo loginctl enable-linger $USER` keeps it running after you log out), a launchd agent on macOS. `--done-after 2h` sets how long a session must be idle, with nothing open, to be done.
 
+### Several Claude Code setups on one machine
+
+When one user runs several Claude Code setups, each through its own command with its own configuration folder (say a script `work-claude` that runs Claude Code with `CLAUDE_CONFIG_DIR=~/.claude-work`), install one station per setup, each with its own token from Spanwire and its own name:
+
+```sh
+station install --name work --claude work-claude --claude-config-dir ~/.claude-work \
+  --url https://spanwire.example.org --start-dir ~/work
+```
+
+- `--name` (lowercase letters, digits and dashes, at most 32) gives the station its own configuration file, `~/.config/spanwire-station/<name>.json` (`/etc/spanwire-station/<name>.json` for root), and its own service, `spanwire-station-<name>`. `status`, `uninstall`, `run` and `snapshot` take the same `--name`. Without it, the default station, as above.
+- `--claude` is the command the station runs instead of `claude` from PATH: a name on PATH or a path to an executable file. A shell alias or function won't do; put it in a script.
+- `--claude-config-dir` is the folder the setup keeps its configuration, sessions and transcripts in, `~/.claude` by default. The station reads sessions from there, and passes it to every `claude` it runs as `CLAUDE_CONFIG_DIR`. Run the command once in the start folder and accept the trust prompt, as for step 2.
+
+Why: [ADR 0007](docs/adr/0007-one-station-per-claude-code-setup.md).
+
+### Commands
+
 - `station status`: the configuration (token cut short) and whether the service runs.
 - `station snapshot`: what the station would send to Spanwire, as JSON, without connecting.
 - `station uninstall`: stops and removes the service and its configuration (`--keep-config` keeps it).
-- Logs on Linux: `journalctl -u spanwire-station` (root) or `journalctl --user -u spanwire-station`.
+- Logs on Linux: `journalctl -u spanwire-station` (root) or `journalctl --user -u spanwire-station`; `spanwire-station-<name>` for a named station.
 
 ## Development
 

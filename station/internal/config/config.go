@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -21,14 +22,17 @@ type Config struct {
 	// AllowHTTP permits plain http to a Spanwire on the local network (private, loopback or link-local
 	// addresses), for a test before TLS is set up. The token then travels unencrypted on that network.
 	AllowHTTP bool   `json:"allowHttp,omitempty"`
-	Home      string `json:"home"` // whose ~/.claude the station reads
+	Home      string `json:"home"` // the user the station runs as: HOME for the service and the sessions
+	// ClaudeConfigDir is Claude Code's configuration folder the station reads sessions and transcripts from,
+	// ~/.claude when empty. Any other folder is passed to every claude the station runs as CLAUDE_CONFIG_DIR.
+	ClaudeConfigDir string `json:"claudeConfigDir,omitempty"`
 
 	// Commands, resolved to absolute paths at install so the service does not depend on its PATH.
 	Claude  string `json:"claude"`
 	Tmux    string `json:"tmux"`
 	Git     string `json:"git"`
 	Gh      string `json:"gh"`
-	BinTask string `json:"binTask,omitempty"` // the coordinator's bin/task, if this machine has one
+	BinTask string `json:"binTask,omitempty"` // bin/task in the start folder, if there is one (DefaultBinTask)
 	// Path is the PATH the station and the sessions it starts get, taken at install: a service starts with
 	// almost none, and Claude Code needs node, git and gh.
 	Path string `json:"path,omitempty"`
@@ -46,17 +50,57 @@ func (c Config) Redacted() Config {
 const DefaultDoneAfterMinutes = 120
 
 // DefaultPath is /etc/spanwire-station/config.json for root, ~/.config/spanwire-station/config.json for anyone else.
-func DefaultPath(root bool, home string) string {
+func DefaultPath(root bool, home string) string { return PathFor(root, home, "") }
+
+// PathFor is the configuration file of the instance name: DefaultPath for the default instance (""),
+// <name>.json next to it for a named one.
+func PathFor(root bool, home, name string) string {
+	dir := filepath.Join(home, ".config", "spanwire-station")
 	if root {
-		return "/etc/spanwire-station/config.json"
+		dir = "/etc/spanwire-station"
 	}
-	return filepath.Join(home, ".config", "spanwire-station", "config.json")
+	if name == "" {
+		return filepath.Join(dir, "config.json")
+	}
+	return filepath.Join(dir, name+".json")
 }
 
-// WithDefaults fills what is empty: home, start directory, idle time and command names.
+var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// CheckName accepts an instance name: empty for the default instance, otherwise lowercase letters, digits and
+// dashes, at most 32, not starting with a dash. It ends up in file and service names, so nothing else is allowed.
+// "config" is refused: its file would be the default instance's config.json.
+func CheckName(name string) error {
+	if name == "config" {
+		return errors.New(`--name config is taken by the default station's config.json; choose another name`)
+	}
+	if name == "" || namePattern.MatchString(name) {
+		return nil
+	}
+	return fmt.Errorf("--name %q: use up to 32 lowercase letters, digits and dashes, starting with a letter or digit", name)
+}
+
+// DefaultClaudeConfigDir reports whether the station reads Claude Code's default configuration folder, ~/.claude.
+func (c Config) DefaultClaudeConfigDir() bool {
+	return c.ClaudeConfigDir == "" || filepath.Clean(c.ClaudeConfigDir) == filepath.Join(c.Home, ".claude")
+}
+
+// ClaudeEnv is what every claude the station runs gets in its environment: CLAUDE_CONFIG_DIR for a
+// configuration folder other than ~/.claude, nothing otherwise.
+func (c Config) ClaudeEnv() []string {
+	if c.DefaultClaudeConfigDir() {
+		return nil
+	}
+	return []string{"CLAUDE_CONFIG_DIR=" + c.ClaudeConfigDir}
+}
+
+// WithDefaults fills what is empty: home, Claude Code's configuration folder, start directory, idle time and command names.
 func (c Config) WithDefaults(home string) Config {
 	if c.Home == "" {
 		c.Home = home
+	}
+	if c.ClaudeConfigDir == "" {
+		c.ClaudeConfigDir = filepath.Join(c.Home, ".claude")
 	}
 	if c.StartDir == "" {
 		c.StartDir = c.Home

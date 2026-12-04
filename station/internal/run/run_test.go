@@ -17,6 +17,18 @@ func TestExec_PassesArgumentsUnchanged(t *testing.T) {
 	}
 }
 
+func TestExec_AddsEnv(t *testing.T) {
+	t.Setenv("STATION_TEST_KEEP", "kept")
+	t.Setenv("STATION_TEST_SET", "old")
+	out, err := Exec{}.Run(context.Background(), Cmd{Name: "sh", Args: []string{"-c", `printf '%s %s' "$STATION_TEST_KEEP" "$STATION_TEST_SET"`}, Env: []string{"STATION_TEST_SET=new"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != "kept new" {
+		t.Fatalf("got %q", out)
+	}
+}
+
 func TestExec_ErrorCarriesStderr(t *testing.T) {
 	_, err := Exec{}.Run(context.Background(), Cmd{Name: "ls", Args: []string{"/does/not/exist"}})
 	if err == nil {

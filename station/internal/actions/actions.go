@@ -120,7 +120,7 @@ func (a *Actions) start(ctx context.Context, args wire.StartArgs) (wire.StartRes
 	return wire.StartResult{ShortID: b.ShortID, Name: b.Name}, nil
 }
 
-// DefaultName is "<host>-<4 hex digits>", e.g. coordinator-7c2e.
+// DefaultName is "<host>-<4 hex digits>", e.g. devbox-7c2e.
 func DefaultName(hostname string) string {
 	host, _, _ := strings.Cut(hostname, ".")
 	host = strings.Map(func(r rune) rune {
@@ -223,7 +223,7 @@ func (a *Actions) stillDone(ctx context.Context, s wire.Session) bool {
 		if ag.Pid != s.Pid || ag.Status == "busy" {
 			return false
 		}
-		sf, err := claude.ReadSessionFile(claude.SessionsDir(a.Claude.Home), ag.Pid)
+		sf, err := claude.ReadSessionFile(claude.SessionsDir(a.Claude.ConfigDir), ag.Pid)
 		return err == nil && sf.Status == "idle" && snapshot.Timestamp(sf.StatusSince()) == s.StatusSince
 	}
 	return false

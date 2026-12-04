@@ -63,7 +63,7 @@ func TestFixtures_Command(t *testing.T) {
 	if err := json.Unmarshal(c.Args, &args); err != nil {
 		t.Fatal(err)
 	}
-	if args.Name != "coordinator-7c2e" || args.Prompt == "" {
+	if args.Name != "devbox-7c2e" || args.Prompt == "" {
 		t.Fatalf("args %+v", args)
 	}
 }
@@ -128,7 +128,7 @@ func TestFixtures_Results(t *testing.T) {
 		t.Fatalf("result-error: %+v", failed)
 	}
 	// What the station sends has the same shape.
-	data, _ := json.Marshal(Ok(StartResult{ShortID: "d1228030", Name: "coordinator-7c2e"}))
+	data, _ := json.Marshal(Ok(StartResult{ShortID: "d1228030", Name: "devbox-7c2e"}))
 	if !jsonEqual(t, data, fixture(t, "result-ok.json")) {
 		t.Fatalf("Ok(...) = %s", data)
 	}
