@@ -32,7 +32,7 @@ type Config struct {
 	Tmux    string `json:"tmux"`
 	Git     string `json:"git"`
 	Gh      string `json:"gh"`
-	BinTask string `json:"binTask,omitempty"` // the coordinator's bin/task, if this machine has one
+	BinTask string `json:"binTask,omitempty"` // bin/task in the start folder, if there is one (DefaultBinTask)
 	// Path is the PATH the station and the sessions it starts get, taken at install: a service starts with
 	// almost none, and Claude Code needs node, git and gh.
 	Path string `json:"path,omitempty"`

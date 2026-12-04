@@ -265,7 +265,7 @@ func (l *Loop) post(ctx context.Context, c wire.Command, r wire.Result) {
 	}
 }
 
-// DefaultBinTask is the coordinator's bin/task in the start folder, if there is one.
+// DefaultBinTask is an executable bin/task in the start folder (a script that keeps one clone per task), if there is one.
 func DefaultBinTask(startDir string) string {
 	p := filepath.Join(startDir, "bin", "task")
 	if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {

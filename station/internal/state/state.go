@@ -24,7 +24,7 @@ type Inputs struct {
 // Derive returns the session's state and the reason, for a person. Precedence, top first:
 // working (busy); unknown (a source failed: never done on partial knowledge); needs_you (Claude asked something);
 // unsaved (a clone has changes, unpushed commits or stashes); pr_open; done (idle at least doneAfter);
-// otherwise needs_you, because Claude answered recently and Marcel may still be reading.
+// otherwise needs_you, because Claude answered recently and the user may still be reading.
 func Derive(in Inputs, now time.Time, doneAfter time.Duration) (wire.State, string) {
 	if in.Status == "busy" {
 		return wire.Working, "working for " + duration(now.Sub(in.StatusSince))

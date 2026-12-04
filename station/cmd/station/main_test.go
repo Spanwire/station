@@ -39,9 +39,9 @@ func TestTrusted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(`{"projects":{"/root/coordinator":{"hasTrustDialogAccepted":true},"/srv":{"hasTrustDialogAccepted":false}}}`)
+	write(`{"projects":{"/home/you/projects":{"hasTrustDialogAccepted":true},"/srv":{"hasTrustDialogAccepted":false}}}`)
 	f := home + "/.claude.json"
-	if !trusted(f, "/root/coordinator/work") || trusted(f, "/srv") || trusted(f, "/elsewhere") {
+	if !trusted(f, "/home/you/projects/work") || trusted(f, "/srv") || trusted(f, "/elsewhere") {
 		t.Fatal("trust lookup")
 	}
 }

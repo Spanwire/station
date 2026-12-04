@@ -24,23 +24,23 @@ func appendTo(t *testing.T, path, text string) {
 func TestTaskScanner(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "s1.jsonl")
-	appendTo(t, path, line(bashLine, `cd /root/coordinator && bin/task start Marceltov/freundebuch fix-login 2>&1 | tail -5`))
+	appendTo(t, path, line(bashLine, `cd /home/you/projects && bin/task start example/webapp fix-login 2>&1 | tail -5`))
 	appendTo(t, path, line(userRequest, `please run bin/task start <repo> <slug>`)) // a person's text, not a command
 	var s TaskScanner
 	got, err := s.Starts(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []TaskStart{{Repo: "Marceltov/freundebuch", Slug: "fix-login"}}
+	want := []TaskStart{{Repo: "example/webapp", Slug: "fix-login"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
 
 	// Growth is read from where the last scan stopped; a half-written line waits for its end.
-	appendTo(t, path, line(bashLine, `bin/task start homelab homelable-views && ls`))
+	appendTo(t, path, line(bashLine, `bin/task start webapp webapp-views && ls`))
 	appendTo(t, path, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"bin/task start a/b c`)
 	got, _ = s.Starts(path)
-	want = append(want, TaskStart{Repo: "homelab", Slug: "homelable-views"})
+	want = append(want, TaskStart{Repo: "webapp", Slug: "webapp-views"})
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after growth: %+v", got)
 	}

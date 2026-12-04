@@ -39,7 +39,7 @@ func resultJSON(t *testing.T, r wire.Result) string {
 }
 
 func newActions(fake *runtest.Fake) *Actions {
-	return &Actions{Claude: claude.CLI{Runner: fake}, Tmux: tmux.Tmux{Runner: fake}, Runner: fake, StartDir: "/root/coordinator", Hostname: "coordinator.lan"}
+	return &Actions{Claude: claude.CLI{Runner: fake}, Tmux: tmux.Tmux{Runner: fake}, Runner: fake, StartDir: "/home/you/projects", Hostname: "devbox.lan"}
 }
 
 func TestStart_FixtureCommand(t *testing.T) {
@@ -48,13 +48,13 @@ func TestStart_FixtureCommand(t *testing.T) {
 	var args wire.StartArgs
 	_ = json.Unmarshal(cmd.Args, &args)
 	fake := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {
-		return runtest.Reply{Out: "backgrounded · d1228030 · coordinator-7c2e\n"}, c.Name == "claude"
+		return runtest.Reply{Out: "backgrounded · d1228030 · devbox-7c2e\n"}, c.Name == "claude"
 	}}
 	changed := 0
 	a := newActions(fake)
 	a.Changed = func() { changed++ }
 	r := a.Do(context.Background(), cmd)
-	if resultJSON(t, r) != resultJSON(t, wire.Ok(wire.StartResult{ShortID: "d1228030", Name: "coordinator-7c2e"})) {
+	if resultJSON(t, r) != resultJSON(t, wire.Ok(wire.StartResult{ShortID: "d1228030", Name: "devbox-7c2e"})) {
 		t.Fatalf("got %s", resultJSON(t, r))
 	}
 	got := fake.Calls[0].Args
@@ -81,7 +81,7 @@ func TestStart_DefaultName(t *testing.T) {
 	}}
 	r := newActions(fake).Do(context.Background(), wire.Command{ID: "1", Action: "start", Args: json.RawMessage(`{}`)})
 	res := r.Result.(wire.StartResult)
-	if !r.OK || !strings.HasPrefix(res.Name, "coordinator-") || len(res.Name) != len("coordinator-7c2e") {
+	if !r.OK || !strings.HasPrefix(res.Name, "devbox-") || len(res.Name) != len("devbox-7c2e") {
 		t.Fatalf("%+v", r)
 	}
 	if len(fake.Calls[0].Args) != 5 {
@@ -97,7 +97,7 @@ func TestWake_FixtureCommand(t *testing.T) {
 	pid := ""
 	fake := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {
 		if c.String() == "claude agents --json --all" {
-			return runtest.Reply{Out: `[{` + pid + `"id":"faa684c4","cwd":"/root/coordinator","kind":"background","sessionId":"` + args.SessionID + `","name":"network","state":"done"}]`}, true
+			return runtest.Reply{Out: `[{` + pid + `"id":"faa684c4","cwd":"/home/you/projects","kind":"background","sessionId":"` + args.SessionID + `","name":"network","state":"done"}]`}, true
 		}
 		if reflect.DeepEqual(c.Args, []string{"--bg", "--resume", args.SessionID, "--", args.Message}) {
 			pid = `"pid":4711,"status":"busy",`

@@ -332,7 +332,7 @@ func TestLocalNetworkHTTP_RefusesAPublicAddressWhenConnecting(t *testing.T) {
 			t.Errorf("%s: %v", addr, err)
 		}
 	}
-	for _, addr := range []string{"192.168.178.137:3000", "10.0.0.1:80", "127.0.0.1:3000", "[fe80::1]:80"} {
+	for _, addr := range []string{"192.168.1.20:3000", "10.0.0.1:80", "127.0.0.1:3000", "[fe80::1]:80"} {
 		if err := refuseNonLocal("tcp", addr, nil); err != nil {
 			t.Errorf("%s: %v", addr, err)
 		}

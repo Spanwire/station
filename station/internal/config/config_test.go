@@ -12,7 +12,7 @@ import (
 func TestSaveLoad(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "spanwire-station", "config.json")
-	in := Config{URL: "https://agents.example.org/", Token: "sta_abc", StartDir: "/root/coordinator"}
+	in := Config{URL: "https://agents.example.org/", Token: "sta_abc", StartDir: "/home/you/projects"}
 	if err := Save(path, in); err != nil {
 		t.Fatal(err)
 	}
@@ -26,11 +26,11 @@ func TestSaveLoad(t *testing.T) {
 	if d, _ := os.Stat(filepath.Dir(path)); d.Mode().Perm() != 0o700 {
 		t.Fatalf("dir mode %v", d.Mode().Perm())
 	}
-	got, err := Load(path, "/home/marcel")
+	got, err := Load(path, "/home/you")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.URL != "https://agents.example.org" || got.DoneAfterMinutes != 120 || got.Home != "/home/marcel" || got.Claude != "claude" || got.StartDir != "/root/coordinator" {
+	if got.URL != "https://agents.example.org" || got.DoneAfterMinutes != 120 || got.Home != "/home/you" || got.Claude != "claude" || got.StartDir != "/home/you/projects" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -146,7 +146,7 @@ func TestAllowHTTP(t *testing.T) {
 		lookups++
 		switch host {
 		case "spanwire.lan":
-			return []net.IP{net.ParseIP("192.168.178.137")}, nil
+			return []net.IP{net.ParseIP("192.168.1.20")}, nil
 		case "mixed.example":
 			return []net.IP{net.ParseIP("10.0.0.2"), net.ParseIP("93.184.216.34")}, nil
 		case "public.example":
@@ -156,7 +156,7 @@ func TestAllowHTTP(t *testing.T) {
 		}
 		return nil, errors.New("no such host")
 	}
-	lan := []string{"http://192.168.178.137:3000", "http://10.1.2.3", "http://172.16.0.9:8080", "http://169.254.1.1", "http://[fd00::1]:3000", "http://[fe80::1]:3000", "http://spanwire.lan:3000"}
+	lan := []string{"http://192.168.1.20:3000", "http://10.1.2.3", "http://172.16.0.9:8080", "http://169.254.1.1", "http://[fd00::1]:3000", "http://[fe80::1]:3000", "http://spanwire.lan:3000"}
 	for _, u := range lan {
 		if err := (Config{URL: u, Token: "sta_x"}).Validate(); err == nil {
 			t.Errorf("%s accepted without --allow-http", u)

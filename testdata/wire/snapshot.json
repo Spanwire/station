@@ -1,47 +1,47 @@
 {
-  "station": { "hostname": "coordinator", "os": "linux", "version": "0.1.0", "startDir": "/root/coordinator", "doneAfterMinutes": 120 },
+  "station": { "hostname": "devbox", "os": "linux", "version": "0.1.0", "startDir": "/home/you/projects", "doneAfterMinutes": 120 },
   "sessions": [
     {
       "sessionId": "73fa1024-c63a-4eed-9340-35723ddac6c1",
       "shortId": null,
-      "name": "coordinator-5e",
+      "name": "devbox-5e",
       "kind": "interactive",
       "pid": 23141,
-      "cwd": "/root/coordinator",
+      "cwd": "/home/you/projects",
       "startedAt": "2026-12-02T13:09:35.291Z",
       "status": "idle",
       "statusSince": "2026-12-02T17:14:19.625Z",
       "state": "needs_you",
       "stateReason": "asked a question 3 h ago",
-      "firstRequest": "Fix the login of Freundebuch",
-      "remoteUrl": "https://claude.ai/code/session_01Mmwmvt48ZsaTGg8p2CzdKJ",
+      "firstRequest": "Fix the login of the web app",
+      "remoteUrl": "https://claude.ai/code/session_01TestTestTestTestTestTest",
       "tmux": "0:0.0",
       "clones": [
         {
-          "path": "/root/coordinator/work/freundebuch-login",
-          "repo": "Marceltov/freundebuch",
+          "path": "/home/you/projects/work/webapp-login",
+          "repo": "example/webapp",
           "branch": "fix-login",
           "dirty": 2,
           "unpushed": 0,
           "stashes": 0,
-          "prs": [{ "url": "https://github.com/Marceltov/freundebuch/pull/301", "number": 301, "state": "open", "checks": "passing" }]
+          "prs": [{ "url": "https://github.com/example/webapp/pull/301", "number": 301, "state": "open", "checks": "passing" }]
         }
       ]
     },
     {
       "sessionId": "d1228030-0bba-43b2-b263-4ed5e947cc88",
       "shortId": "d1228030",
-      "name": "coordinator-a1f3",
+      "name": "devbox-a1f3",
       "kind": "background",
       "pid": 146999,
-      "cwd": "/root/coordinator",
+      "cwd": "/home/you/projects",
       "startedAt": "2026-12-02T20:43:35.427Z",
       "status": "busy",
       "statusSince": "2026-12-02T20:43:38.333Z",
       "state": "working",
       "stateReason": "working for 2 min",
       "firstRequest": "Renew the certificates on the business server",
-      "remoteUrl": "https://claude.ai/code/session_01MmwmvrzjtpFmJEurz3SKJ2",
+      "remoteUrl": "https://claude.ai/code/session_01TestBackgroundTestTestTe",
       "tmux": null,
       "clones": []
     }

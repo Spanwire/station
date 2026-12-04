@@ -14,8 +14,8 @@ import (
 )
 
 func TestTranscriptPath(t *testing.T) {
-	got := TranscriptPath("/root/.claude", "/root/coordinator/work/station_go.x", "abc")
-	want := "/root/.claude/projects/-root-coordinator-work-station-go-x/abc.jsonl"
+	got := TranscriptPath("/root/.claude", "/home/you/projects/work/station_go.x", "abc")
+	want := "/root/.claude/projects/-home-you-projects-work-station-go-x/abc.jsonl"
 	if got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
@@ -106,7 +106,7 @@ func TestReadSessionFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Status != "idle" || s.Name != "coordinator-5e" || s.Kind != "interactive" {
+	if s.Status != "idle" || s.Name != "devbox-5e" || s.Kind != "interactive" {
 		t.Fatalf("%+v", s)
 	}
 	if !s.StatusSince().Equal(time.UnixMilli(1796243659625)) {
@@ -182,7 +182,7 @@ func TestTranscript_Reply(t *testing.T) {
 func TestTranscript_FirstRequestSkipsCommandsAndToolResults(t *testing.T) {
 	// question.jsonl starts with a local-command caveat (meta) and a /clear command before the first request.
 	tr := read(t, transcript(t, "question.jsonl"))
-	if tr.FirstRequest != "Fix the login of Freundebuch" {
+	if tr.FirstRequest != "Fix the login of the web app" {
 		t.Fatalf("first request %q", tr.FirstRequest)
 	}
 }

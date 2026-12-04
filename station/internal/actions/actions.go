@@ -120,7 +120,7 @@ func (a *Actions) start(ctx context.Context, args wire.StartArgs) (wire.StartRes
 	return wire.StartResult{ShortID: b.ShortID, Name: b.Name}, nil
 }
 
-// DefaultName is "<host>-<4 hex digits>", e.g. coordinator-7c2e.
+// DefaultName is "<host>-<4 hex digits>", e.g. devbox-7c2e.
 func DefaultName(hostname string) string {
 	host, _, _ := strings.Cut(hostname, ".")
 	host = strings.Map(func(r rune) rune {

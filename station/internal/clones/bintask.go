@@ -15,7 +15,7 @@ import (
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// BinTask reads the task clones of the coordinator's `bin/task list --json`.
+// BinTask reads the task clones from `bin/task list --json`, a script in the start folder that keeps one clone per task.
 // A clone belongs to a session when a process using it descends from the session's process,
 // or when the session's transcript started it with `bin/task start <repo> <slug>`.
 type BinTask struct {
