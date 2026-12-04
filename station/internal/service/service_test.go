@@ -148,3 +148,28 @@ func TestLaunchdPlist(t *testing.T) {
 		t.Error("a launchd plist on Linux")
 	}
 }
+
+func TestName(t *testing.T) {
+	if Name("") != "spanwire-station" || Name("work") != "spanwire-station-work" {
+		t.Fatalf("%q %q", Name(""), Name("work"))
+	}
+}
+
+// A named instance is its own service, systemd unit and launchd label alike, and its run knows its name;
+// the default instance stays exactly as before (TestConfig).
+func TestConfig_NamedInstance(t *testing.T) {
+	s := spec
+	s.Instance, s.ConfigPath = "work", "/Users/you/.config/spanwire-station/work.json"
+	for _, goos := range []string{"linux", "darwin"} {
+		cfg := s.configFor(goos)
+		if cfg.Name != "spanwire-station-work" || cfg.DisplayName != "Spanwire Station (work)" {
+			t.Errorf("%s: %q %q", goos, cfg.Name, cfg.DisplayName)
+		}
+		if !reflect.DeepEqual(cfg.Arguments, []string{"run", "--name", "work", "--config", s.ConfigPath}) {
+			t.Errorf("%s: arguments %q", goos, cfg.Arguments)
+		}
+	}
+	if cfg := spec.configFor("linux"); cfg.Name == s.configFor("linux").Name {
+		t.Error("the default and a named instance share a service")
+	}
+}

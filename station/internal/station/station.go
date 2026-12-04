@@ -35,11 +35,10 @@ func Build(cfg config.Config, version string) *Parts { return build(cfg, version
 
 func build(cfg config.Config, version string, runner run.Runner) *Parts {
 	hostname, _ := os.Hostname()
-	cli := claude.CLI{Runner: runner, Command: cfg.Claude, Home: cfg.Home}
+	cli := claude.CLI{Runner: runner, Command: cfg.Claude, ConfigDir: cfg.ClaudeConfigDir, Env: cfg.ClaudeEnv()}
 	tm := tmux.Tmux{Command: cfg.Tmux, Runner: runner}
 	b := &snapshot.Builder{
 		Station: wire.Station{Hostname: hostname, OS: runtime.GOOS, Version: version, StartDir: cfg.StartDir, DoneAfterMinutes: cfg.DoneAfterMinutes},
-		Home:    cfg.Home,
 		Claude:  cli,
 		Runner:  runner,
 		Tmux:    tm,
@@ -69,7 +68,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	if cfg.Unencrypted() {
 		client.HTTP = hub.LocalNetworkHTTP() // checks every connection's address, not only the name at start
 	}
-	w := &watch.Watcher{Roots: []watch.Root{{Path: claude.SessionsDir(cfg.Home), Fresh: true}, {Path: claude.ProjectsDir(cfg.Home)}}, Log: log}
+	w := &watch.Watcher{Roots: []watch.Root{{Path: claude.SessionsDir(cfg.ClaudeConfigDir), Fresh: true}, {Path: claude.ProjectsDir(cfg.ClaudeConfigDir)}}, Log: log}
 	l := &Loop{
 		Builder: p.Builder,
 		Actions: p.Actions,

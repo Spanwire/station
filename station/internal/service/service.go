@@ -16,12 +16,22 @@ import (
 	"github.com/kardianos/service"
 )
 
-// Name is the service's name: spanwire-station.service, or the launchd label spanwire-station.
-const Name = "spanwire-station"
+// BaseName is the default instance's service: spanwire-station.service, or the launchd label spanwire-station.
+const BaseName = "spanwire-station"
+
+// Name is the service of the instance name: BaseName for the default instance (""), spanwire-station-<name>
+// for a named one, both as the systemd unit and as the launchd label.
+func Name(instance string) string {
+	if instance == "" {
+		return BaseName
+	}
+	return BaseName + "-" + instance
+}
 
 // Spec is what the service runs.
 type Spec struct {
 	Executable string // the station binary; its PATH name (e.g. /opt/homebrew/bin/station), so upgrades keep working
+	Instance   string // the instance's name; "" for the default instance
 	ConfigPath string
 	Home       string
 	Path       string // PATH for the service
@@ -127,12 +137,17 @@ func (s Spec) configFor(goos string) *service.Config {
 	if s.Path != "" {
 		env["PATH"] = s.Path
 	}
+	display, args := "Spanwire Station", []string{"run", "--config", s.ConfigPath}
+	if s.Instance != "" {
+		display += " (" + s.Instance + ")"
+		args = []string{"run", "--name", s.Instance, "--config", s.ConfigPath}
+	}
 	return &service.Config{
-		Name:        Name,
-		DisplayName: "Spanwire Station",
+		Name:        Name(s.Instance),
+		DisplayName: display,
 		Description: "Lets Spanwire start, wake, watch and stop the Claude Code sessions on this machine.",
 		Executable:  s.Executable,
-		Arguments:   []string{"run", "--config", s.ConfigPath},
+		Arguments:   args,
 		Option:      opts,
 		EnvVars:     env,
 	}

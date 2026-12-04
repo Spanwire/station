@@ -73,6 +73,17 @@ func TestStart_WithoutFirstRequest(t *testing.T) {
 	}
 }
 
+func TestStart_PassesTheConfigFolder(t *testing.T) {
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"/Users/you/.local/bin/work-claude --bg --permission-mode auto -n box-1": {Out: "backgrounded · ab12cd34 · box-1\n"}}}
+	cli := CLI{Runner: fake, Command: "/Users/you/.local/bin/work-claude", Env: []string{"CLAUDE_CONFIG_DIR=/Users/you/.claude-work"}}
+	if _, err := cli.Start(context.Background(), "/srv", "box-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if env := fake.Calls[0].Env; !reflect.DeepEqual(env, []string{"CLAUDE_CONFIG_DIR=/Users/you/.claude-work"}) {
+		t.Fatalf("env %q", env)
+	}
+}
+
 func TestStart_RefusesTooLongAndBadNames(t *testing.T) {
 	fake := &runtest.Fake{}
 	_, err := CLI{Runner: fake}.Start(context.Background(), "/srv", "x", strings.Repeat("a", run.MaxText+1))
@@ -237,7 +248,7 @@ func TestWake_UnparseableOutputAndAStrangerStopsNothing(t *testing.T) {
 	}
 	m := &model{t: t, agents: []Agent{stopped}, onResume: stranger}
 	fake := m.fake()
-	_, err := CLI{Runner: fake, Alive: dead, Home: t.TempDir()}.Wake(context.Background(), sid, "hi")
+	_, err := CLI{Runner: fake, Alive: dead, ConfigDir: t.TempDir()}.Wake(context.Background(), sid, "hi")
 	if err == nil || !strings.Contains(err.Error(), "cannot tell whether Claude Code started a copy") || !strings.Contains(err.Error(), "check `claude agents`") {
 		t.Fatalf("got %v", err)
 	}
@@ -263,7 +274,7 @@ func TestWake_UnparseableOutputCopyByFirstRequest(t *testing.T) {
 	}
 	m := &model{t: t, agents: []Agent{stopped}, onResume: copyByText}
 	fake := m.fake()
-	_, err := CLI{Runner: fake, Alive: dead, Home: home}.Wake(context.Background(), sid, msg)
+	_, err := CLI{Runner: fake, Alive: dead, ConfigDir: home}.Wake(context.Background(), sid, msg)
 	if err == nil || !strings.Contains(err.Error(), "started a copy (d00d0003)") || len(fake.Called("claude rm d00d0003")) == 0 {
 		t.Fatalf("got %v, calls %v", err, fake.Calls)
 	}
@@ -349,14 +360,14 @@ func TestWake_StoppedSessionIsResumedInItsFolder(t *testing.T) {
 		return "backgrounded · c35300f3 · x\n"
 	}
 	fake := m.fake()
-	res, err := CLI{Runner: fake, Home: home}.Wake(context.Background(), sid, "hi")
+	res, err := CLI{Runner: fake, ConfigDir: home}.Wake(context.Background(), sid, "hi")
 	if err != nil || !res.Resumed {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if c := fake.Called("claude --bg --resume")[0]; c.Dir != "/srv/app" {
 		t.Fatalf("resumed in %q", c.Dir)
 	}
-	if _, err := (CLI{Runner: fake, Home: home}).Wake(context.Background(), "aaaaaaaa-125f-4105-93de-be286ed3e26d", "hi"); err == nil || !strings.Contains(err.Error(), "no session") {
+	if _, err := (CLI{Runner: fake, ConfigDir: home}).Wake(context.Background(), "aaaaaaaa-125f-4105-93de-be286ed3e26d", "hi"); err == nil || !strings.Contains(err.Error(), "no session") {
 		t.Fatalf("unknown session: %v", err)
 	}
 }

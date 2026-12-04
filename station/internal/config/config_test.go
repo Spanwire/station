@@ -44,6 +44,75 @@ func TestDefaultPath(t *testing.T) {
 	}
 }
 
+func TestPathFor(t *testing.T) {
+	for _, c := range []struct {
+		root       bool
+		name, want string
+	}{
+		{true, "", "/etc/spanwire-station/config.json"},
+		{true, "work", "/etc/spanwire-station/work.json"},
+		{false, "", "/Users/you/.config/spanwire-station/config.json"},
+		{false, "work", "/Users/you/.config/spanwire-station/work.json"},
+	} {
+		if got := PathFor(c.root, "/Users/you", c.name); got != c.want {
+			t.Errorf("root=%v %q: got %s, want %s", c.root, c.name, got, c.want)
+		}
+	}
+}
+
+func TestCheckName(t *testing.T) {
+	for _, n := range []string{"", "work", "a", "personal-2", "0", strings.Repeat("a", 32)} {
+		if err := CheckName(n); err != nil {
+			t.Errorf("%q: %v", n, err)
+		}
+	}
+	for _, n := range []string{"-work", "Work", "work_1", "work.json", "../x", "a b", strings.Repeat("a", 33), "config"} {
+		if err := CheckName(n); err == nil {
+			t.Errorf("%q accepted", n)
+		}
+	}
+}
+
+// An old configuration file, from before the Claude Code configuration folder was configurable, still loads:
+// it reads ~/.claude and passes nothing to claude.
+func TestLoad_OldFileReadsDotClaude(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	old := `{"url":"https://agents.example.org","token":"sta_abc","startDir":"/srv","doneAfterMinutes":120,"home":"/home/you","claude":"/usr/local/bin/claude","tmux":"tmux","git":"git","gh":"gh"}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path, "/elsewhere")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ClaudeConfigDir != "/home/you/.claude" || !got.DefaultClaudeConfigDir() || got.ClaudeEnv() != nil || got.Claude != "/usr/local/bin/claude" {
+		t.Fatalf("%+v env %v", got, got.ClaudeEnv())
+	}
+}
+
+func TestSaveLoad_ClaudeConfigDir(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "work.json")
+	in := Config{URL: "https://agents.example.org", Token: "sta_abc", Home: "/Users/you", ClaudeConfigDir: "/Users/you/.claude-work"}
+	if err := Save(path, in); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), `"claudeConfigDir": "/Users/you/.claude-work"`) {
+		t.Fatalf("not stored:\n%s", data)
+	}
+	got, err := Load(path, "/Users/you")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DefaultClaudeConfigDir() || len(got.ClaudeEnv()) != 1 || got.ClaudeEnv()[0] != "CLAUDE_CONFIG_DIR=/Users/you/.claude-work" {
+		t.Fatalf("env %v", got.ClaudeEnv())
+	}
+	// ~/.claude written out is still the default: nothing to pass on
+	if env := (Config{Home: "/Users/you", ClaudeConfigDir: "/Users/you/.claude/"}).ClaudeEnv(); env != nil {
+		t.Fatalf("default folder passed on: %v", env)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	ok := []string{"https://agents.example.org", "http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"}
 	for _, u := range ok {

@@ -14,10 +14,41 @@ import (
 )
 
 func TestTranscriptPath(t *testing.T) {
-	got := TranscriptPath("/root", "/root/coordinator/work/station_go.x", "abc")
+	got := TranscriptPath("/root/.claude", "/root/coordinator/work/station_go.x", "abc")
 	want := "/root/.claude/projects/-root-coordinator-work-station-go-x/abc.jsonl"
 	if got != want {
 		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestLayout_FollowsTheConfigFolder(t *testing.T) {
+	if SessionsDir("/Users/you/.claude-work") != "/Users/you/.claude-work/sessions" || ProjectsDir("/Users/you/.claude-work") != "/Users/you/.claude-work/projects" {
+		t.Fatal("sessions and projects live in the configuration folder")
+	}
+	if DefaultConfigDir("/Users/you") != "/Users/you/.claude" {
+		t.Fatal("default configuration folder")
+	}
+	for _, c := range []struct{ configDir, want string }{
+		{"", "/Users/you/.claude.json"},
+		{"/Users/you/.claude", "/Users/you/.claude.json"},
+		{"/Users/you/.claude/", "/Users/you/.claude.json"},
+		{"/Users/you/.claude-work", "/Users/you/.claude-work/.claude.json"},
+	} {
+		if got := GlobalConfigFile("/Users/you", c.configDir); got != c.want {
+			t.Errorf("%q: got %s, want %s", c.configDir, got, c.want)
+		}
+	}
+}
+
+func TestCLI_PassesItsEnvironmentToClaude(t *testing.T) {
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude agents --json --all": {Out: "[]"}}}
+	cli := CLI{Runner: fake, Env: []string{"CLAUDE_CONFIG_DIR=/Users/you/.claude-work"}}
+	if _, err := cli.ListAgents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.Called("claude agents")
+	if len(calls) != 1 || len(calls[0].Env) != 1 || calls[0].Env[0] != "CLAUDE_CONFIG_DIR=/Users/you/.claude-work" {
+		t.Fatalf("calls %+v", calls)
 	}
 }
 

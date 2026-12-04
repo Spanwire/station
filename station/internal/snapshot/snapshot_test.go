@@ -60,8 +60,7 @@ func TestBuild(t *testing.T) {
 	}}
 	b := &Builder{
 		Station: wire.Station{Hostname: "coordinator", OS: "linux", Version: "test", StartDir: "/root/coordinator", DoneAfterMinutes: 120},
-		Home:    home,
-		Claude:  claude.CLI{Runner: fake, Home: home},
+		Claude:  claude.CLI{Runner: fake, ConfigDir: home},
 		Runner:  fake,
 		Tmux:    tmux.Tmux{Runner: fake},
 		Now:     func() time.Time { return now },
@@ -105,7 +104,7 @@ func TestBuild_AgentsFailing(t *testing.T) {
 		"ps -A -o pid= -o ppid=":     {Out: "1 0\n"},
 		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Fail: true, Stderr: "no server running on /tmp/tmux-0/default"},
 	}}
-	b := &Builder{Home: t.TempDir(), Claude: claude.CLI{Runner: fake}, Runner: fake, Tmux: tmux.Tmux{Runner: fake}}
+	b := &Builder{Claude: claude.CLI{Runner: fake, ConfigDir: t.TempDir()}, Runner: fake, Tmux: tmux.Tmux{Runner: fake}}
 	s := b.Build(context.Background(), true)
 	if len(s.Sessions) != 0 || s.Sources[0].OK || s.Sources[0].Error == "" {
 		t.Fatalf("%+v", s.Sources)
@@ -140,7 +139,7 @@ func TestBuild_UnknownStatusIsUnknown(t *testing.T) {
 		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
 	}}
 	b := &Builder{
-		Station: wire.Station{DoneAfterMinutes: 120}, Home: home, Claude: claude.CLI{Runner: fake, Home: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+		Station: wire.Station{DoneAfterMinutes: 120}, Claude: claude.CLI{Runner: fake, ConfigDir: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
 		Now: func() time.Time { return time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC) },
 	}
 	x := b.Build(context.Background(), true).Sessions[0]
@@ -158,7 +157,7 @@ func TestBuild_TranscriptWithoutConversationIsUnknown(t *testing.T) {
 		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
 	}}
 	b := &Builder{
-		Station: wire.Station{DoneAfterMinutes: 120}, Home: home, Claude: claude.CLI{Runner: fake, Home: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+		Station: wire.Station{DoneAfterMinutes: 120}, Claude: claude.CLI{Runner: fake, ConfigDir: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
 		Now: func() time.Time { return time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC) },
 	}
 	if x := b.Build(context.Background(), true).Sessions[0]; x.State != wire.Unknown {

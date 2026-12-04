@@ -181,7 +181,7 @@ func TestCleanup_StopsOnlyWhatIsDoneNow(t *testing.T) {
 			"tmux kill-session -t =2": {},
 		}}
 		a := newActions(fake)
-		a.Claude.Home = home
+		a.Claude.ConfigDir = home
 		builds := 0
 		a.Snapshot = func(context.Context) wire.Snapshot { builds++; return snap }
 		args, _ := json.Marshal(wire.CleanupArgs{DryRun: dry})

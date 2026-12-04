@@ -1,10 +1,11 @@
 // Command station connects this machine's Claude Code sessions to Spanwire.
 //
-//	STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--done-after 2h]
-//	station uninstall [--keep-config]
-//	station status
-//	station run [--config <file>]
-//	station snapshot [--config <file>] [--start-dir <dir>]
+//	STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
+//	    [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h]
+//	station uninstall [--name <name>] [--keep-config]
+//	station status [--name <name>]
+//	station run [--name <name>] [--config <file>]
+//	station snapshot [--name <name>] [--config <file>] [--start-dir <dir>]
 //	station version
 package main
 
@@ -24,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/service"
@@ -35,15 +37,21 @@ var version = "dev"
 
 const usage = `station connects this machine's Claude Code sessions to Spanwire.
 
-  STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--done-after 2h] [--allow-http]
+  STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
+        [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
         save the configuration and run the station as a service; the token comes from STATION_TOKEN,
         or from stdin with --token -
-  station uninstall [--keep-config]   stop and remove the service (and its configuration)
-  station status                      the configuration (token cut short) and the service
-  station run [--config <file>]       run in the foreground; what the service runs
-  station snapshot [--config <file>] [--start-dir <dir>]
+  station uninstall [--name <name>] [--keep-config]
+        stop and remove the service (and its configuration)
+  station status [--name <name>]     the configuration (token cut short) and the service
+  station run [--name <name>] [--config <file>]
+        run in the foreground; what the service runs
+  station snapshot [--name <name>] [--config <file>] [--start-dir <dir>]
         print what the station would send, as JSON, without connecting
   station version
+
+--name runs one of several stations on this machine, each with its own configuration and service,
+e.g. one per Claude Code setup; without it, the default station.
 `
 
 func main() {
@@ -87,14 +95,79 @@ func home() string {
 	return h
 }
 
-func defaultConfig() string { return config.DefaultPath(root(), home()) }
+// instanceFlags adds --name and --config to fs; after fs.Parse, resolve checks the name and fills the
+// configuration file's default for it.
+func instanceFlags(fs *flag.FlagSet, configHelp string) (name, cfgPath *string, resolve func() error) {
+	name = fs.String("name", "", "the station's name, for several stations on one machine (lowercase letters, digits, dashes); empty: the default station")
+	cfgPath = fs.String("config", "", configHelp+" (default "+config.DefaultPath(root(), home())+", or <name>.json next to it)")
+	return name, cfgPath, func() error {
+		if err := config.CheckName(*name); err != nil {
+			return err
+		}
+		if *cfgPath == "" {
+			*cfgPath = config.PathFor(root(), home(), *name)
+		}
+		return nil
+	}
+}
 
-func spec(cfgPath string, cfg config.Config) (service.Spec, error) {
+func spec(name, cfgPath string, cfg config.Config) (service.Spec, error) {
 	exe, err := service.Executable()
 	if err != nil {
 		return service.Spec{}, err
 	}
-	return service.Spec{Executable: exe, ConfigPath: cfgPath, Home: cfg.Home, Path: cfg.Path, Root: root()}, nil
+	return service.Spec{Executable: exe, Instance: name, ConfigPath: cfgPath, Home: cfg.Home, Path: cfg.Path, Root: root()}, nil
+}
+
+// resolveClaude finds the claude command: claude on PATH when cmd is empty, otherwise cmd, a name on PATH or a
+// path. It must be an executable file, e.g. a wrapper script that sets up one Claude Code setup.
+func resolveClaude(cmd string, lookPath func(string) (string, error)) (string, error) {
+	if cmd == "" {
+		p, err := lookPath("claude")
+		if err != nil {
+			return "", errors.New("claude is not on PATH: install Claude Code first, then run station install from the same shell, or pass --claude <command>")
+		}
+		return filepath.Abs(p)
+	}
+	p := expandHome(cmd)
+	if !strings.ContainsRune(p, filepath.Separator) {
+		found, err := lookPath(p)
+		if err != nil {
+			return "", fmt.Errorf("--claude %s: not found on PATH; %s", cmd, notAFile)
+		}
+		p = found
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
+		return "", fmt.Errorf("--claude %s is not an executable file; %s", abs, notAFile)
+	}
+	return abs, nil
+}
+
+const notAFile = "a shell alias or function can't be started by a service: put the command in a script " +
+	"(#!/bin/sh, then the command with \"$@\" at its end), make it executable with chmod +x, and pass its path"
+
+// resolveConfigDir is Claude Code's configuration folder for --claude-config-dir: ~/.claude when empty.
+func resolveConfigDir(dir, home string) (string, error) {
+	if dir == "" {
+		return filepath.Join(home, ".claude"), nil
+	}
+	return filepath.Abs(expandHome(dir))
+}
+
+// expandHome expands a leading ~/, which the shell leaves alone in --flag=~/…
+func expandHome(p string) string {
+	if p == "~" {
+		return home()
+	}
+	if strings.HasPrefix(p, "~/") {
+		return filepath.Join(home(), p[2:])
+	}
+	return p
 }
 
 func install(args []string, out io.Writer) error {
@@ -104,8 +177,13 @@ func install(args []string, out io.Writer) error {
 	startDir := fs.String("start-dir", "", "the folder new sessions start in; Claude Code must trust it")
 	doneAfter := fs.Duration("done-after", 2*time.Hour, "how long a session is idle, with nothing open, before it is done")
 	allowHTTP := fs.Bool("allow-http", false, "permit plain http to a Spanwire on the local network (private, loopback or link-local addresses), e.g. before TLS is set up; the token then travels unencrypted")
-	cfgPath := fs.String("config", defaultConfig(), "where to save the configuration")
+	claudeCmd := fs.String("claude", "", "the Claude Code command this station runs, a name on PATH or a path (default: claude on PATH)")
+	claudeConfigDir := fs.String("claude-config-dir", "", "Claude Code's configuration folder, which holds its sessions and transcripts (default ~/.claude); passed to claude as CLAUDE_CONFIG_DIR")
+	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := resolve(); err != nil {
 		return err
 	}
 	tok, err := readToken(*token, os.Getenv("STATION_TOKEN"), os.Stdin, out)
@@ -132,11 +210,17 @@ func install(args []string, out io.Writer) error {
 		URL: *url, Token: tok, StartDir: dir, AllowHTTP: *allowHTTP, DoneAfterMinutes: int(doneAfter.Minutes()), Home: home(),
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
 	}
-	claudePath, err := exec.LookPath("claude")
+	claudePath, err := resolveClaude(*claudeCmd, exec.LookPath)
 	if err != nil {
-		return errors.New("claude is not on PATH: install Claude Code first, then run station install from the same shell")
+		return err
 	}
 	cfg.Claude = claudePath
+	if cfg.ClaudeConfigDir, err = resolveConfigDir(*claudeConfigDir, cfg.Home); err != nil {
+		return err
+	}
+	if info, err := os.Stat(cfg.ClaudeConfigDir); err != nil || !info.IsDir() {
+		fmt.Fprintf(out, "note: %s is not a folder yet; the station sees sessions once Claude Code has created it\n", cfg.ClaudeConfigDir)
+	}
 	if !strings.Contains(":"+cfg.Path+":", ":"+filepath.Dir(claudePath)+":") {
 		cfg.Path = filepath.Dir(claudePath) + ":" + cfg.Path
 	}
@@ -154,7 +238,7 @@ func install(args []string, out io.Writer) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	if !trusted(cfg.Home, dir) {
+	if !trusted(claude.GlobalConfigFile(cfg.Home, cfg.ClaudeConfigDir), dir) {
 		fmt.Fprintf(out, "note: Claude Code does not trust %s yet. Run `claude` there once and accept the trust prompt, or starting sessions fails.\n", dir)
 	}
 	if cfg.Unencrypted() {
@@ -181,14 +265,14 @@ func install(args []string, out io.Writer) error {
 		fmt.Fprintf(out, "Spanwire has this station's %d sessions\n", len(snap.Sessions))
 	}
 
-	sp, err := spec(*cfgPath, cfg)
+	sp, err := spec(*name, *cfgPath, cfg)
 	if err != nil {
 		return err
 	}
 	if err := service.Install(sp); err != nil {
 		return fmt.Errorf("installing the service: %w", err)
 	}
-	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.Name, service.Status(sp))
+	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.Name(*name), service.Status(sp))
 	if !root() && isLinux() {
 		fmt.Fprintf(out, "note: so it keeps running after you log out: sudo loginctl enable-linger %s\n", os.Getenv("USER"))
 	}
@@ -197,19 +281,22 @@ func install(args []string, out io.Writer) error {
 
 func uninstall(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
-	cfgPath := fs.String("config", defaultConfig(), "the configuration file")
+	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
 	keep := fs.Bool("keep-config", false, "keep the configuration file (it holds the token)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	sp, err := spec(*cfgPath, config.Config{})
+	if err := resolve(); err != nil {
+		return err
+	}
+	sp, err := spec(*name, *cfgPath, config.Config{})
 	if err != nil {
 		return err
 	}
 	if err := service.Uninstall(sp); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "removed the service %s\n", service.Name)
+	fmt.Fprintf(out, "removed the service %s\n", service.Name(*name))
 	if !*keep {
 		if err := os.Remove(*cfgPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -221,8 +308,11 @@ func uninstall(args []string, out io.Writer) error {
 
 func status(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	cfgPath := fs.String("config", defaultConfig(), "the configuration file")
+	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := resolve(); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "version   %s\nconfig    %s\n", version, *cfgPath)
@@ -231,20 +321,24 @@ func status(args []string, out io.Writer) error {
 		fmt.Fprintf(out, "          %v\n", err)
 	} else {
 		r := cfg.Redacted()
-		fmt.Fprintf(out, "spanwire  %s\ntoken     %s\nstart dir %s\ndone after %d min\n", r.URL, r.Token, r.StartDir, r.DoneAfterMinutes)
+		fmt.Fprintf(out, "spanwire  %s\ntoken     %s\nstart dir %s\ndone after %d min\nclaude    %s\nclaude config %s\n",
+			r.URL, r.Token, r.StartDir, r.DoneAfterMinutes, r.Claude, r.ClaudeConfigDir)
 	}
-	sp, err := spec(*cfgPath, cfg)
+	sp, err := spec(*name, *cfgPath, cfg)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "service   %s: %s\n", service.Name, service.Status(sp))
+	fmt.Fprintf(out, "service   %s: %s\n", service.Name(*name), service.Status(sp))
 	return nil
 }
 
 func runCmd(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	cfgPath := fs.String("config", defaultConfig(), "the configuration file")
+	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := resolve(); err != nil {
 		return err
 	}
 	cfg, err := config.Load(*cfgPath, home())
@@ -252,11 +346,12 @@ func runCmd(args []string) error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	log.Info("station starting", "version", version, "spanwire", cfg.URL, "start_dir", cfg.StartDir)
+	log.Info("station starting", "version", version, "name", *name, "spanwire", cfg.URL, "start_dir", cfg.StartDir,
+		"claude", cfg.Claude, "claude_config_dir", cfg.ClaudeConfigDir)
 	if cfg.Unencrypted() {
 		log.Warn("Spanwire is reached over plain http (--allow-http): the station token travels unencrypted on the local network; switch to https", "spanwire", cfg.URL)
 	}
-	sp, err := spec(*cfgPath, cfg)
+	sp, err := spec(*name, *cfgPath, cfg)
 	if err != nil {
 		return err
 	}
@@ -265,9 +360,12 @@ func runCmd(args []string) error {
 
 func snapshotCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
-	cfgPath := fs.String("config", defaultConfig(), "the configuration file; without one, defaults and the flags below")
+	_, cfgPath, resolve := instanceFlags(fs, "the configuration file; without one, defaults and the flags below")
 	startDir := fs.String("start-dir", "", "the start folder, when there is no configuration")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := resolve(); err != nil {
 		return err
 	}
 	cfg, err := config.Load(*cfgPath, home())
@@ -310,10 +408,10 @@ func readToken(flagValue, env string, stdin io.Reader, out io.Writer) (string, e
 	return "", errors.New("no token: set STATION_TOKEN, or pass --token - and paste it (get one in Spanwire: Stations, Add station)")
 }
 
-// trusted reports whether Claude Code trusts dir: ~/.claude.json records an accepted trust prompt per folder.
-// Unknown means trusted, so a format change does not block installing.
-func trusted(home, dir string) bool {
-	data, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+// trusted reports whether Claude Code trusts dir: its global settings file (claude.GlobalConfigFile, ~/.claude.json)
+// records an accepted trust prompt per folder. Unknown means trusted, so a format change does not block installing.
+func trusted(globalConfig, dir string) bool {
+	data, err := os.ReadFile(globalConfig)
 	if err != nil {
 		return true
 	}

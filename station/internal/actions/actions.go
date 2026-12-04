@@ -223,7 +223,7 @@ func (a *Actions) stillDone(ctx context.Context, s wire.Session) bool {
 		if ag.Pid != s.Pid || ag.Status == "busy" {
 			return false
 		}
-		sf, err := claude.ReadSessionFile(claude.SessionsDir(a.Claude.Home), ag.Pid)
+		sf, err := claude.ReadSessionFile(claude.SessionsDir(a.Claude.ConfigDir), ag.Pid)
 		return err == nil && sf.Status == "idle" && snapshot.Timestamp(sf.StatusSince()) == s.StatusSince
 	}
 	return false

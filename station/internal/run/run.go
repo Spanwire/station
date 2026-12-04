@@ -7,17 +7,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"unicode/utf8"
 )
 
 // Cmd is one program with its arguments, run in Dir (the station's own directory when empty).
+// Env ("KEY=value") is added to the station's own environment; a key it names replaces the station's value.
 // With Combined, what it writes to stderr is returned with its stdout, in the order written.
 type Cmd struct {
 	Name     string
 	Args     []string
 	Dir      string
+	Env      []string
 	Combined bool
 }
 
@@ -53,6 +56,9 @@ type Exec struct{}
 func (Exec) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
 	cmd.Dir = c.Dir
+	if len(c.Env) > 0 {
+		cmd.Env = append(os.Environ(), c.Env...) // os/exec keeps the last value of a key
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if c.Combined {

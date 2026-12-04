@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -29,7 +31,7 @@ func TestReadToken(t *testing.T) {
 
 func TestTrusted(t *testing.T) {
 	home := t.TempDir()
-	if !trusted(home, "/srv") {
+	if !trusted(home+"/.claude.json", "/srv") {
 		t.Fatal("no ~/.claude.json: assume trusted")
 	}
 	write := func(s string) {
@@ -38,9 +40,60 @@ func TestTrusted(t *testing.T) {
 		}
 	}
 	write(`{"projects":{"/root/coordinator":{"hasTrustDialogAccepted":true},"/srv":{"hasTrustDialogAccepted":false}}}`)
-	if !trusted(home, "/root/coordinator/work") || trusted(home, "/srv") || trusted(home, "/elsewhere") {
+	f := home + "/.claude.json"
+	if !trusted(f, "/root/coordinator/work") || trusted(f, "/srv") || trusted(f, "/elsewhere") {
 		t.Fatal("trust lookup")
 	}
 }
 
 func writeFile(path, s string) error { return os.WriteFile(path, []byte(s), 0o600) }
+
+func TestResolveClaude(t *testing.T) {
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "work-claude")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec claude \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(plain, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	onPath := func(name string) (string, error) {
+		switch name {
+		case "claude":
+			return "/usr/local/bin/claude", nil
+		case "work-claude":
+			return wrapper, nil
+		}
+		return "", errors.New("not found")
+	}
+	if got, err := resolveClaude("", onPath); err != nil || got != "/usr/local/bin/claude" {
+		t.Fatalf("default: %q %v", got, err)
+	}
+	if _, err := resolveClaude("", func(string) (string, error) { return "", errors.New("no") }); err == nil || !strings.Contains(err.Error(), "not on PATH") {
+		t.Fatalf("default missing: %v", err)
+	}
+	if got, err := resolveClaude(wrapper, onPath); err != nil || got != wrapper {
+		t.Fatalf("path: %q %v", got, err)
+	}
+	if got, err := resolveClaude("work-claude", onPath); err != nil || got != wrapper {
+		t.Fatalf("name on PATH: %q %v", got, err)
+	}
+	for _, bad := range []string{plain, dir, filepath.Join(dir, "missing"), "an-alias"} {
+		if _, err := resolveClaude(bad, onPath); err == nil || !strings.Contains(err.Error(), "script") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
+func TestResolveConfigDir(t *testing.T) {
+	if got, _ := resolveConfigDir("", "/Users/you"); got != "/Users/you/.claude" {
+		t.Fatalf("default %s", got)
+	}
+	if got, _ := resolveConfigDir("/Users/you/.claude-work/", "/Users/you"); got != "/Users/you/.claude-work" {
+		t.Fatalf("absolute %s", got)
+	}
+	if got, _ := resolveConfigDir("~/.claude-work", "/Users/you"); got != filepath.Join(home(), ".claude-work") {
+		t.Fatalf("tilde %s", got)
+	}
+}
