@@ -1,7 +1,7 @@
 name: release
 # A tag v* builds and publishes every channel (ADR 0005): GoReleaser makes the GitHub release (archives, .deb) and
 # pushes the Homebrew cask to Spanwire/homebrew-tap; the apt job adds the .deb packages to Spanwire/apt
-# (https://spanwire.github.io/apt) and signs it. Each archive gets an SBOM, and every file in checksums.txt a build provenance attestation
+# (https://apt.spanwire.app) and signs it. Each archive gets an SBOM, and every file in checksums.txt a build provenance attestation
 # (gh attestation verify <file> --repo Spanwire/station). Prereleases (v1.2.3-rc.1) get the GitHub release only.
 on:
   push:

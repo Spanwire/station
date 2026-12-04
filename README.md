@@ -14,8 +14,8 @@ Underneath, it is a thin layer over Claude Code's own background sessions (`clau
 
      ```sh
      sudo install -d -m 755 /etc/apt/keyrings
-     curl -fsSL https://spanwire.github.io/apt/spanwire-archive-keyring.gpg | sudo tee /etc/apt/keyrings/spanwire.gpg >/dev/null
-     echo "deb [signed-by=/etc/apt/keyrings/spanwire.gpg] https://spanwire.github.io/apt stable main" | sudo tee /etc/apt/sources.list.d/spanwire.list
+     curl -fsSL https://apt.spanwire.app/spanwire-archive-keyring.gpg | sudo tee /etc/apt/keyrings/spanwire.gpg >/dev/null
+     echo "deb [signed-by=/etc/apt/keyrings/spanwire.gpg] https://apt.spanwire.app stable main" | sudo tee /etc/apt/sources.list.d/spanwire.list
      sudo apt update && sudo apt install spanwire-station
      ```
 
