@@ -1,6 +1,6 @@
 module github.com/Spanwire/station/station
 
-go 1.25
+go 1.26
 
 require (
 	github.com/fsnotify/fsnotify v1.10.1
