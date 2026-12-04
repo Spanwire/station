@@ -32,4 +32,10 @@ Go is not needed on the machine: `docker run --rm -v "$PWD":/src -w /src/station
 
 - Decisions: [docs/adr/](docs/adr/)
 
-Licence: all rights reserved, until Spanwire's licence is settled.
+## Licence
+
+Spanwire Station is free software under the [GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`), so you can read exactly what you install on your machines. You may change it and run your changed station as you like; whoever distributes a changed station must publish its source under the same licence.
+
+Spanwire, the hub stations connect to, is not covered by this licence.
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md); a pull request from outside needs the [contributor licence agreement](CLA.md). Vulnerabilities: [SECURITY.md](SECURITY.md).

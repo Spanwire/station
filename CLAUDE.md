@@ -14,5 +14,7 @@ Spanwire Station: the Go binary on each server that lets Spanwire start, wake, w
 - A station carries out only its fixed actions (`start`, `stop`, `wake`, `cleanup`, `kill_tmux`, `refresh`). Never add an action that takes a command or a path.
 - Every external command a station runs goes through `station/internal/run` as an argument vector, never a shell.
 - Code, identifiers, logs and docs are English.
+- Licence: GPL-3.0-only (ADR 0008). An outside pull request is merged only after its author accepted `CLA.md`; the `CLA` check says so.
+- Releases: tag `main` with a headline, `git tag -a vX.Y.Z -m "<what it brings>" && git push origin vX.Y.Z`; the release carries an SBOM per archive and a provenance attestation (`SECURITY.md`).
 - Specs and plans (`docs/superpowers/`, `.superpowers/`) are never committed. Decisions go to `docs/adr/`.
 - Merge only when Marcel says so, except Dependabot's patch and minor updates, which merge themselves once CI passes.
