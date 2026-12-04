@@ -8,7 +8,7 @@ decision-makers: Marcel Bruckner
 
 ## Context and Problem Statement
 
-Every session a station starts is to work on Spanwire as an agent from its first turn, without a browser sign-in (Spanwire/spanwire#205, Spanwire ADR 0051). Spanwire sends `start` an MCP address and a session token for that agent (protocol 3). The station must put them into the session's MCP configuration, and the token must not outlive the session in a file or a log. How does the station hand them to Claude Code?
+Every session a station starts is to work on Spanwire as an agent from its first turn, without a browser sign-in (Spanwire/spanwire#205, Spanwire ADR 0052). Spanwire sends `start` an MCP address and a session token for that agent (protocol 3). The station must put them into the session's MCP configuration, and the token must not outlive the session in a file or a log. How does the station hand them to Claude Code?
 
 ## Decision Drivers
 

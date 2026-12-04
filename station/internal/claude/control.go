@@ -90,7 +90,7 @@ func (m MCP) Config() (string, error) {
 // Start starts a background session in dir with Remote Control on, and returns its short id and name:
 // `claude --bg --permission-mode auto -n <name> [--mcp-config <json>] -- "<first request>"`. The first request is
 // optional and passed unchanged. With mcp, the session has Spanwire's MCP server in its configuration (Spanwire
-// ADR 0051): Claude Code keeps it with the session, for every resume, and deletes it with `claude rm`. The token is
+// ADR 0052): Claude Code keeps it with the session, for every resume, and deletes it with `claude rm`. The token is
 // in the arguments only (never a file of the station's), and is cut out of anything claude says back.
 // --mcp-config takes several values, so it comes before "--".
 func (c CLI) Start(ctx context.Context, dir, name, prompt string, mcp *MCP) (Backgrounded, error) {

@@ -6,7 +6,7 @@ import "encoding/json"
 
 // Protocol is the version of the wire this station speaks, sent with every request in the ProtocolHeader.
 // Protocol 2 adds the remove action and has cleanup remove stopped sessions that are done.
-// Protocol 3 adds MCP to start: the session works on Spanwire as an agent (Spanwire ADR 0051).
+// Protocol 3 adds MCP to start: the session works on Spanwire as an agent (Spanwire ADR 0052).
 const (
 	Protocol       = 3
 	ProtocolHeader = "Station-Protocol"

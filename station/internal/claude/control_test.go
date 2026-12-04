@@ -84,7 +84,7 @@ func TestStart_PassesTheConfigFolder(t *testing.T) {
 	}
 }
 
-// Spanwire ADR 0051: the session gets Spanwire's MCP server with its agent token, before "--", and the token
+// Spanwire ADR 0052: the session gets Spanwire's MCP server with its agent token, before "--", and the token
 // shows in nothing claude says back.
 func TestStart_WithSpanwiresMCPServer(t *testing.T) {
 	const token = "sw_AbC-123_xyzXYZxyzXYZxyzXYZ"
