@@ -182,10 +182,7 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.mu.Lock()
-	again := d.unanswered[e.SessionID]
-	delete(d.unanswered, e.SessionID)
-	d.mu.Unlock()
+	again := d.takeUnanswered(e.SessionID)
 	e, err = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
 		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey, e.LineSeq = false, "", nil, sess.ProcKey(), 0
 		e.Gen = max(e.Gen, 1) + 1
@@ -220,4 +217,13 @@ func (d *Driver) freshToken(ctx context.Context, sessionID string) (*wire.Sessio
 		}
 	}
 	return mcp, nil
+}
+
+// takeUnanswered is the prompt a session's process left unanswered when it ended, to send again on its resume.
+func (d *Driver) takeUnanswered(id string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	again := d.unanswered[id]
+	delete(d.unanswered, id)
+	return again
 }

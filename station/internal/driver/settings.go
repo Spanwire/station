@@ -43,27 +43,41 @@ func (d *Driver) filterNow() agent.Filter {
 // loadSettings reads the stored settings and keeps them within the limits, which the owner may have narrowed since.
 func (d *Driver) loadSettings() wire.StationSettings {
 	lim := d.limits()
-	if d.o.SettingsPath == "" {
+	s, ok := d.readSettings()
+	if !ok {
 		return lim
+	}
+	return within(s, lim)
+}
+
+// readSettings reads the stored settings; false when there are none, or they can't be read.
+func (d *Driver) readSettings() (wire.StationSettings, bool) {
+	var s wire.StationSettings
+	if d.o.SettingsPath == "" {
+		return s, false
 	}
 	data, err := os.ReadFile(d.o.SettingsPath)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			d.o.Log.Error("driven sessions: reading the settings; using the station's own", "error", err)
 		}
-		return lim
+		return s, false
 	}
-	var s wire.StationSettings
 	if err := json.Unmarshal(data, &s); err != nil {
 		d.o.Log.Error("driven sessions: the settings are damaged; using the station's own", "error", err)
-		return lim
+		return s, false
 	}
+	return s, true
+}
+
+// within holds settings to the limits: what goes beyond them falls back to the limits' own.
+func within(s, lim wire.StationSettings) wire.StationSettings {
 	s.AllowSlashCommands = s.AllowSlashCommands && lim.AllowSlashCommands
 	s.AllowBypass = s.AllowBypass && lim.AllowBypass
 	var roots []string
 	for _, r := range s.Roots {
-		if real, err := agent.CheckFolder(r, lim.Roots); err == nil {
-			roots = append(roots, real)
+		if dir, err := agent.CheckFolder(r, lim.Roots); err == nil {
+			roots = append(roots, dir)
 		}
 	}
 	if len(roots) == 0 {
@@ -80,60 +94,8 @@ func (d *Driver) loadSettings() wire.StationSettings {
 // asks for more than the machine's owner allows refuses the whole command, with the reasons, and changes nothing.
 // The result is what holds now.
 func (d *Driver) Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error) {
-	lim := d.limits()
 	d.setMu.Lock()
-	next := d.set
-	next.Roots = append([]string{}, d.set.Roots...)
-	var refused []string
-	no := func(field, format string, args ...any) {
-		refused = append(refused, field+": "+fmt.Sprintf(format, args...))
-	}
-	if a.AllowSlashCommands != nil {
-		if *a.AllowSlashCommands && !lim.AllowSlashCommands {
-			no("allowSlashCommands", "the machine's owner turned slash commands off on this station (station install --no-slash-commands)")
-		} else {
-			next.AllowSlashCommands = *a.AllowSlashCommands
-		}
-	}
-	if a.AllowBypass != nil {
-		if *a.AllowBypass && !lim.AllowBypass {
-			no("allowBypass", "the machine's owner does not allow %s on this station (station install --allow-bypass)", agent.BypassMode)
-		} else {
-			next.AllowBypass = *a.AllowBypass
-		}
-	}
-	if a.Roots != nil {
-		var roots []string
-		for _, r := range a.Roots {
-			real, err := agent.CheckFolder(r, lim.Roots)
-			if err != nil {
-				no("roots", "%s is not under a folder this machine allows (%s)", r, strings.Join(lim.Roots, ", "))
-				roots = nil
-				break
-			}
-			if !slices.Contains(roots, real) {
-				roots = append(roots, real)
-			}
-		}
-		if len(a.Roots) == 0 {
-			no("roots", "at least one folder")
-		} else if roots != nil {
-			next.Roots = roots
-		}
-	}
-	if a.DefaultMode != nil {
-		switch m := *a.DefaultMode; {
-		case !slices.Contains(agent.KnownModes, m):
-			no("defaultMode", "%q is not a permission mode (%v)", m, agent.KnownModes)
-		case m == agent.BypassMode && !next.AllowBypass:
-			no("defaultMode", "%s is not allowed on this station", agent.BypassMode)
-		default:
-			next.DefaultMode = m
-		}
-	}
-	if next.DefaultMode == agent.BypassMode && !next.AllowBypass {
-		next.DefaultMode = agent.DefaultMode
-	}
+	next, refused := settled(d.set, a, d.limits())
 	if len(refused) > 0 {
 		d.setMu.Unlock()
 		return wire.StationSettings{}, fmt.Errorf("%w: %s", agent.ErrRefused, strings.Join(refused, "; "))
@@ -145,18 +107,95 @@ func (d *Driver) Settings(ctx context.Context, a wire.SettingsArgs) (wire.Statio
 	bypassOff := d.set.AllowBypass && !next.AllowBypass
 	d.set = next
 	d.setMu.Unlock()
-	if bypassOff { // a running session in bypassPermissions stops, as one that switches to it would
-		d.mu.Lock()
-		for id, l := range d.live {
-			if l.mode == agent.BypassMode && l.why == "" {
-				l.why = "stopped: " + agent.BypassMode + " is no longer allowed on this station"
-				go d.halt(id, l)
-			}
-		}
-		d.mu.Unlock()
+	if bypassOff {
+		d.stopBypassed()
 	}
 	d.o.Changed()
 	return d.current(), nil
+}
+
+// settled is cur with the fields a names set, and the reasons for those that ask for more than lim allows.
+func settled(cur wire.StationSettings, a wire.SettingsArgs, lim wire.StationSettings) (wire.StationSettings, []string) {
+	next := cur
+	next.Roots = append([]string{}, cur.Roots...)
+	var refused []string
+	add := func(reason string) {
+		if reason != "" {
+			refused = append(refused, reason)
+		}
+	}
+	add(setFlag(&next.AllowSlashCommands, a.AllowSlashCommands, lim.AllowSlashCommands,
+		"allowSlashCommands: the machine's owner turned slash commands off on this station (station install --no-slash-commands)"))
+	add(setFlag(&next.AllowBypass, a.AllowBypass, lim.AllowBypass,
+		"allowBypass: the machine's owner does not allow "+agent.BypassMode+" on this station (station install --allow-bypass)"))
+	add(setRoots(&next, a.Roots, lim.Roots))
+	add(setDefaultMode(&next, a.DefaultMode))
+	if next.DefaultMode == agent.BypassMode && !next.AllowBypass {
+		next.DefaultMode = agent.DefaultMode
+	}
+	return next, refused
+}
+
+// setFlag sets *flag to want, unless want turns on what the limit leaves off: then it returns refused.
+func setFlag(flag *bool, want *bool, limit bool, refused string) string {
+	if want == nil {
+		return ""
+	}
+	if *want && !limit {
+		return refused
+	}
+	*flag = *want
+	return ""
+}
+
+// setRoots sets the roots, each of which must lie in one of the limit's; the reason when one doesn't.
+func setRoots(next *wire.StationSettings, want, limit []string) string {
+	if want == nil {
+		return ""
+	}
+	if len(want) == 0 {
+		return "roots: at least one folder"
+	}
+	var roots []string
+	for _, r := range want {
+		dir, err := agent.CheckFolder(r, limit)
+		if err != nil {
+			return fmt.Sprintf("roots: %s is not under a folder this machine allows (%s)", r, strings.Join(limit, ", "))
+		}
+		if !slices.Contains(roots, dir) {
+			roots = append(roots, dir)
+		}
+	}
+	next.Roots = roots
+	return ""
+}
+
+// setDefaultMode sets the mode of a start that names none: a known mode, bypassPermissions only where allowed.
+func setDefaultMode(next *wire.StationSettings, want *string) string {
+	if want == nil {
+		return ""
+	}
+	switch m := *want; {
+	case !slices.Contains(agent.KnownModes, m):
+		return fmt.Sprintf("defaultMode: %q is not a permission mode (%v)", m, agent.KnownModes)
+	case m == agent.BypassMode && !next.AllowBypass:
+		return "defaultMode: " + agent.BypassMode + " is not allowed on this station"
+	default:
+		next.DefaultMode = m
+		return ""
+	}
+}
+
+// stopBypassed stops the running sessions in bypassPermissions, as one that switches to it would be.
+func (d *Driver) stopBypassed() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, l := range d.live {
+		if l.mode == agent.BypassMode && l.why == "" {
+			l.why = "stopped: " + agent.BypassMode + " is no longer allowed on this station"
+			go d.halt(id, l)
+		}
+	}
 }
 
 // saveSettings keeps the settings in the station's data folder, readable by its user only. They hold no secret.

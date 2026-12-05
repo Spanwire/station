@@ -78,46 +78,67 @@ func (d *Driver) Sessions(ctx context.Context) []wire.Session {
 		d.o.Log.Error("driven sessions: reading the registry", "error", err)
 		return nil
 	}
-	pids := map[string]int{}
-	if d.o.Spawner != nil {
-		if infos, err := d.o.Spawner.List(ctx); err == nil {
-			for _, p := range infos {
-				if p.Running {
-					pids[p.Key] = p.Pid
-				}
-			}
-		}
-	}
+	pids := d.pids(ctx)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := []wire.Session{}
 	for _, e := range entries {
-		dr := &wire.Driven{Agent: e.Agent, Runner: e.Runner, Model: e.Model, Mode: e.Mode, Modes: modes(e.Modes), Requests: []wire.Request{},
-			Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason}
-		since := e.Created
-		if e.StoppedAt != nil {
-			since = *e.StoppedAt
-		}
-		s := wire.Session{SessionID: e.SessionID, ShortID: wire.Str(e.SessionID[:8]), Name: e.Name, Kind: "driven", Cwd: e.Folder,
-			StartedAt: stamp(e.Created), Status: "stopped", StatusSince: stamp(since), Clones: []wire.Clone{}, Driven: dr}
+		s := stoppedSession(e)
 		if l := d.live[e.SessionID]; l != nil {
-			s.Status, s.StatusSince, s.Pid = l.status, stamp(l.since), pids[l.sess.ProcKey()]
-			dr.Mode, dr.Model, dr.Usage, dr.LastSeq = l.mode, l.model, l.usage, l.seq
-			if m := l.sess.Modes(); len(m) > 0 {
-				dr.Modes = modes(m)
-			}
-			for _, r := range l.requests {
-				dr.Requests = append(dr.Requests, r.req)
-			}
-			sort.Slice(dr.Requests, func(i, j int) bool { return dr.Requests[i].At < dr.Requests[j].At })
-			for _, sa := range l.subs {
-				dr.Subagents = append(dr.Subagents, sa)
-			}
-			sort.Slice(dr.Subagents, func(i, j int) bool { return dr.Subagents[i].ID < dr.Subagents[j].ID })
+			liveSession(&s, l, pids)
 		}
 		out = append(out, s)
 	}
 	return out
+}
+
+// pids are the running agent processes' pids, by process key.
+func (d *Driver) pids(ctx context.Context) map[string]int {
+	pids := map[string]int{}
+	if d.o.Spawner == nil {
+		return pids
+	}
+	infos, err := d.o.Spawner.List(ctx)
+	if err != nil {
+		return pids
+	}
+	for _, p := range infos {
+		if p.Running {
+			pids[p.Key] = p.Pid
+		}
+	}
+	return pids
+}
+
+// stoppedSession is a session as the registry has it, stopped.
+func stoppedSession(e agent.Entry) wire.Session {
+	dr := &wire.Driven{Agent: e.Agent, Runner: e.Runner, Model: e.Model, Mode: e.Mode, Modes: modes(e.Modes), Requests: []wire.Request{},
+		Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason}
+	since := e.Created
+	if e.StoppedAt != nil {
+		since = *e.StoppedAt
+	}
+	return wire.Session{SessionID: e.SessionID, ShortID: wire.Str(e.SessionID[:8]), Name: e.Name, Kind: "driven", Cwd: e.Folder,
+		StartedAt: stamp(e.Created), Status: "stopped", StatusSince: stamp(since), Clones: []wire.Clone{}, Driven: dr}
+}
+
+// liveSession adds what a running session says of itself: its status, mode, model, use, open requests and
+// subagents. With d.mu held.
+func liveSession(s *wire.Session, l *live, pids map[string]int) {
+	dr := s.Driven
+	s.Status, s.StatusSince, s.Pid = l.status, stamp(l.since), pids[l.sess.ProcKey()]
+	dr.Mode, dr.Model, dr.Usage, dr.LastSeq = l.mode, l.model, l.usage, l.seq
+	if m := l.sess.Modes(); len(m) > 0 {
+		dr.Modes = modes(m)
+	}
+	for _, r := range l.requests {
+		dr.Requests = append(dr.Requests, r.req)
+	}
+	sort.Slice(dr.Requests, func(i, j int) bool { return dr.Requests[i].At < dr.Requests[j].At })
+	for _, sa := range l.subs {
+		dr.Subagents = append(dr.Subagents, sa)
+	}
+	sort.Slice(dr.Subagents, func(i, j int) bool { return dr.Subagents[i].ID < dr.Subagents[j].ID })
 }
 
 var modeNames = map[string]string{"default": "Default", "acceptEdits": "Accept edits", "plan": "Plan", "auto": "Auto", "dontAsk": "Don't ask", agent.BypassMode: "Bypass permissions"}
