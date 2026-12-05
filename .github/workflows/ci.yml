@@ -9,7 +9,10 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  station:
+  # The job names are the ones Teamscale's voting knows ("Included build jobs"); "Unit Tests" is also the coverage
+  # partition.
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -21,12 +24,61 @@ jobs:
           go-version-file: station/go.mod
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: GOOS=darwin go vet ./...
       - name: Build every platform
         run: |
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o "dist/station-${target%/*}-${target#*/}" ./cmd/station
           done
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    env:
+      # Empty on a fork's pull request: the upload is skipped then, not failed.
+      TEAMSCALE_ACCESS_KEY: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
+    defaults:
+      run:
+        working-directory: station
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: station/go.mod
+      # With coverage for Teamscale's Test Gap analysis.
+      - run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
+      # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale
+      # never sees. An upload error never fails the job; the job summary says how it went.
+      - name: Upload to Teamscale
+        id: upload
+        if: env.TEAMSCALE_ACCESS_KEY != ''
+        continue-on-error: true
+        uses: cqse/teamscale-upload-action@v2.11.2
+        with:
+          server: https://teamscale.herziis.de/
+          project: station
+          user: ${{ vars.TEAMSCALE_USER }}
+          accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
+          partition: Unit Tests
+          format: GOLANG_COVERAGE
+          files: station/coverage.out
+          revision: ${{ github.event.pull_request.head.sha || github.sha }}
+          message: Unit Tests coverage
+      - name: Report the upload
+        if: always()
+        env:
+          UPLOAD: ${{ steps.upload.outcome }}
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$TEAMSCALE_ACCESS_KEY" ]; then
+            line="skipped: no TEAMSCALE_ACCESS_KEY (a fork's pull request)"
+          elif [ "$UPLOAD" = "success" ]; then
+            line="uploaded for commit \`$REVISION\`"
+          else
+            line="failed: the upload did not go through ($UPLOAD), see the step \"Upload to Teamscale\""
+            echo "::warning title=Teamscale (Unit Tests)::$line"
+          fi
+          echo "### Teamscale coverage, Unit Tests" >> "$GITHUB_STEP_SUMMARY"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
   # The release, built but not published: a broken package or SBOM step shows here before a tag needs it.
   goreleaser:
     runs-on: ubuntu-latest
