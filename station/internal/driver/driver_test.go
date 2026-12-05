@@ -847,3 +847,52 @@ func TestSetModeRecordedOnSuccess(t *testing.T) {
 		t.Fatalf("registry mode %s", e.Mode)
 	}
 }
+
+// Spanwire drops what it hears of a driven session before a snapshot listed it, and a start's first turn can answer
+// before that snapshot went: the live check lost Claude's first answer so. The station holds a session's messages
+// until Listed says a snapshot with it reached Spanwire, then posts them all, from seq 1.
+func TestMessagesWaitForListing(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.AwaitListing = true })
+	id := f.start(t, "first words")
+	time.Sleep(3 * FlushEvery)
+	if n := len(f.post.items()); n != 0 {
+		t.Fatalf("%d messages posted before the session was listed", n)
+	}
+	other := f.start(t, "")
+	f.d.Listed([]string{other})
+	time.Sleep(3 * FlushEvery)
+	for _, it := range f.post.items() {
+		if it.SessionID == id {
+			t.Fatal("a message of the unlisted session went with the listed one's")
+		}
+	}
+	f.d.Listed([]string{id, other})
+	waitFor(t, "the first answer", func() bool { _, ok := f.post.find("echo: first words"); return ok })
+	var seqs []int64
+	for _, it := range f.post.items() {
+		if it.SessionID == id {
+			seqs = append(seqs, it.Seq)
+		}
+	}
+	for i, s := range seqs {
+		if s != int64(i+1) {
+			t.Fatalf("seqs %v", seqs)
+		}
+	}
+}
+
+// The newest page's seq is the last seq Spanwire took, not the last given: a message given its seq but not yet
+// posted would otherwise be in neither the page nor the stream after it.
+func TestHistorySeqIsPosted(t *testing.T) {
+	reg := &agent.Registry{Path: filepath.Join(t.TempDir(), "sessions.json")}
+	id := "6f1c2b9e-0a47-4c3e-9d0b-1f2e3a4b5c6d"
+	_ = reg.Put(agent.Entry{SessionID: id, Seq: 9})
+	d := New(Options{Registry: reg, Post: &poster{}, History: func(context.Context, string, string, *string, int) (wire.HistoryPage, error) {
+		return wire.HistoryPage{}, nil
+	}})
+	d.live[id] = &live{seq: 16, posted: 14}
+	page, err := d.History(context.Background(), wire.HistoryArgs{SessionID: id, Limit: 50})
+	if err != nil || page.Seq == nil || *page.Seq != 14 {
+		t.Fatalf("seq %v (%v)", page.Seq, err)
+	}
+}

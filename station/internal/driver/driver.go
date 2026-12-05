@@ -96,6 +96,9 @@ type Options struct {
 	Roots        []string
 	AllowBypass  bool
 	AllowHTTP    bool // a session token's MCP address may be plain http as config.CheckURL allows it
+	// AwaitListing holds a session's messages until Listed says a snapshot listing it reached Spanwire, which drops
+	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
+	AwaitListing bool
 	History      streamjson.History
 	Spawner      agent.Spawner // for the processes' pids
 	Post         Poster
@@ -119,6 +122,8 @@ type Driver struct {
 
 	unanswered map[string]string // a prompt whose turn the process's end cut off, by session
 	ready      chan struct{}     // the runner was chosen (UseRunner): take over the sessions that waited for it
+	listed     map[string]bool   // sessions a snapshot that reached Spanwire listed (AwaitListing)
+	queued     int64             // the count of queued entries
 	resuming   sync.Map          // session id → *sync.Mutex: one resume at a time per session
 }
 
@@ -127,6 +132,7 @@ type live struct {
 	sess     agent.Session
 	agent    agent.Agent
 	seq      int64 // the last seq given
+	posted   int64 // the last seq Spanwire took
 	lineSeq  int64 // the last process line handled whole
 	replayTo int64 // lines up to here came before the station took the process over: pinned, relayed already
 	gen      int64 // the process's generation: the prefix of the agent's request ids
@@ -165,6 +171,7 @@ func genID(gen int64, id json.RawMessage) json.RawMessage {
 // queued is a message waiting to be posted, or the mark that a process line is handled whole once what came
 // before it is posted.
 type queued struct {
+	n         int64 // the driver's own count, to take it off the queue once posted
 	sessionID string
 	item      *wire.ACPItem
 	size      int
@@ -185,7 +192,7 @@ func New(o Options) *Driver {
 	if o.Changed == nil {
 		o.Changed = func() {}
 	}
-	return &Driver{o: o, filter: agent.Filter{AllowBypass: o.AllowBypass}, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1)}
+	return &Driver{o: o, filter: agent.Filter{AllowBypass: o.AllowBypass}, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
 }
 
 // Station is what the snapshot says about driven sessions on this station.
@@ -331,7 +338,7 @@ func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) er
 
 // adopt follows a session with a process.
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
-	l := &live{sess: sess, agent: a, seq: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
+	l := &live{sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now()}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
@@ -397,7 +404,7 @@ func (d *Driver) handle(id string, l *live, it agent.Item) (pin int64) {
 	mark := func() {
 		if it.Last && it.Seq > 0 {
 			l.lineSeq = it.Seq
-			d.queue = append(d.queue, queued{sessionID: id, mark: true, lineSeq: it.Seq, seqAt: l.seq, gen: l.gen})
+			d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: it.Seq, seqAt: l.seq, gen: l.gen})
 		}
 	}
 	if m.JSONRPC == "" { // a line that says nothing to the client
@@ -450,7 +457,7 @@ func (d *Driver) enqueue(id string, l *live, m acp.Message) {
 	if len(l.ring) > KeepMessages {
 		l.ring = append([]wire.ACPItem(nil), l.ring[len(l.ring)-KeepMessages:]...)
 	}
-	d.queue = append(d.queue, queued{sessionID: id, item: &item, size: len(data)})
+	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, item: &item, size: len(data)})
 	d.bytes += len(data)
 	if len(d.queue) > MaxQueued {
 		drop := len(d.queue) - MaxQueued
@@ -600,7 +607,7 @@ func (d *Driver) sent(id string, l *live, m acp.Message, text string) {
 	l.prompts[acp.IDKey(m.ID)] = text
 	d.enqueue(id, l, chunk)
 	// the words count in the seq kept: a restart must not give the next message their seq
-	d.queue = append(d.queue, queued{sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen})
+	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen})
 	d.status(l)
 }
 
@@ -834,13 +841,15 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 	if !ok {
 		return wire.HistoryPage{}, ErrUnknown
 	}
-	// the seq before the transcript: a message relayed while it is read shows twice at worst, never not at all
+	// The last seq Spanwire took before the transcript is read: what it took is in its relay for the stream to go
+	// on from, and what it hasn't yet comes through the stream. Not the last seq given: a message given its seq but
+	// not yet posted, and not yet in the transcript, would be in neither the page nor the stream after it.
 	var seq *int64
 	if a.Before == nil {
 		n := e.Seq
 		d.mu.Lock()
 		if l := d.live[a.SessionID]; l != nil {
-			n = l.seq
+			n = l.posted
 		}
 		d.mu.Unlock()
 		seq = &n
@@ -1057,17 +1066,23 @@ func (d *Driver) flush(ctx context.Context) error {
 	for {
 		d.mu.Lock()
 		var batch []wire.ACPItem
-		size, n := 0, 0
-		for n < len(d.queue) && len(batch) < FlushMessages && size < FlushBytes {
-			if q := d.queue[n]; q.item != nil {
+		var taken []queued
+		size := 0
+		for _, q := range d.queue {
+			if len(batch) >= FlushMessages || size >= FlushBytes {
+				break
+			}
+			if d.o.AwaitListing && !d.listed[q.sessionID] {
+				continue // Spanwire drops what it hears of a session before a snapshot lists it
+			}
+			taken = append(taken, q)
+			if q.item != nil {
 				batch = append(batch, *q.item)
 				size += q.size
 			}
-			n++
 		}
-		taken := append([]queued(nil), d.queue[:n]...)
 		d.mu.Unlock()
-		if n == 0 {
+		if len(taken) == 0 {
 			return nil
 		}
 		if len(batch) > 0 {
@@ -1083,13 +1098,51 @@ func (d *Driver) flush(ctx context.Context) error {
 				d.o.Log.Error("Spanwire refused a batch of driven sessions' messages; dropped", "messages", len(batch), "error", err)
 			}
 		}
-		d.mu.Lock()
-		d.queue = append([]queued(nil), d.queue[n:]...)
+		done := map[int64]bool{}
 		for _, q := range taken {
-			d.bytes -= q.size
+			done[q.n] = true
+		}
+		d.mu.Lock()
+		kept := make([]queued, 0, len(d.queue))
+		for _, q := range d.queue {
+			if done[q.n] {
+				d.bytes -= q.size
+			} else {
+				kept = append(kept, q)
+			}
+		}
+		d.queue = kept
+		for _, it := range batch {
+			if l := d.live[it.SessionID]; l != nil && it.Seq > l.posted {
+				l.posted = it.Seq
+			}
 		}
 		d.mu.Unlock()
 		d.persist(taken)
+	}
+}
+
+// count numbers a queue entry. With d.mu held.
+func (d *Driver) count() int64 {
+	d.queued++
+	return d.queued
+}
+
+// Listed says which driven sessions a snapshot that reached Spanwire listed: their messages may go from now on.
+func (d *Driver) Listed(ids []string) {
+	d.mu.Lock()
+	fresh := false
+	for _, id := range ids {
+		if !d.listed[id] {
+			d.listed[id], fresh = true, true
+		}
+	}
+	d.mu.Unlock()
+	if fresh {
+		select {
+		case d.kick <- struct{}{}:
+		default:
+		}
 	}
 }
 

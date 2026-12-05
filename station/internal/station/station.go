@@ -84,6 +84,15 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	p.Actions.Log = log
 	d := Driver(ctx, cfg, version, client, l.Nudge, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
+	l.Posted = func(s wire.Snapshot) { // a driven session's messages go once Spanwire knows it
+		var ids []string
+		for _, x := range s.Sessions {
+			if x.Driven != nil {
+				ids = append(ids, x.SessionID)
+			}
+		}
+		d.Listed(ids)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -122,7 +131,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, AllowHTTP: cfg.AllowHTTP, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
-		Post: client, Tokens: client, Changed: changed, Log: log,
+		Post: client, Tokens: client, Changed: changed, Log: log, AwaitListing: true,
 	})
 	if chosen == driver.RunnerInstalling {
 		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json
@@ -166,6 +175,7 @@ type Loop struct {
 	Hub     Hub
 	Watch   func(ctx context.Context, notify func(fresh bool)) error // nil: no watching
 	Log     *slog.Logger
+	Posted  func(s wire.Snapshot) // called with each snapshot that reached Spanwire; nil: nothing to call
 
 	Every         time.Duration // a snapshot this often even when nothing changed, so "last seen" and timers stay right: 30 s
 	ResultTimeout time.Duration // how long posting one result may take: 20 s
@@ -265,6 +275,9 @@ func (l *Loop) Run(ctx context.Context) error {
 			continue
 		}
 		lastErr, last = "", &s
+		if l.Posted != nil {
+			l.Posted(s)
+		}
 	}
 }
 

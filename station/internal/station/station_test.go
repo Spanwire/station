@@ -319,3 +319,24 @@ func TestBuild_UsesTheClaudeConfigFolder(t *testing.T) {
 		t.Fatalf("default %+v", def.Builder.Claude)
 	}
 }
+
+func TestLoop_PostedOnlyAfterTheSnapshotArrived(t *testing.T) {
+	h := &fakeHub{results: map[string][]wire.Result{}, commands: make(chan wire.Command), failNext: 1}
+	var posted atomic.Int32
+	ready := make(chan struct{})
+	var notify func(bool)
+	l := &Loop{Builder: &fakeBuilder{reason: "a"}, Actions: &fakeActions{}, Hub: h, Every: time.Hour, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Posted: func(wire.Snapshot) { posted.Add(1) },
+		Watch:  func(ctx context.Context, n func(bool)) error { notify = n; close(ready); <-ctx.Done(); return nil }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = l.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	<-ready
+	time.Sleep(20 * time.Millisecond)
+	if n := posted.Load(); n != 0 {
+		t.Fatalf("Posted called %d times for a failed post", n)
+	}
+	notify(false)
+	eventually(t, "Posted after the resend", func() bool { return posted.Load() == 1 })
+}
