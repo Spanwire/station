@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -94,9 +95,98 @@ func (c CLI) Stop(ctx context.Context, shortID string) error {
 	return c.simple(ctx, "stop", shortID)
 }
 
-// Remove removes a background session from `claude agents`; its conversation is kept.
-func (c CLI) Remove(ctx context.Context, shortID string) error {
-	return c.simple(ctx, "rm", shortID)
+// Remove removes a stopped background session from `claude agents` and deletes its worktree; its conversation is
+// kept: `claude rm <short id>`. With discardUnpushed, the value a refusal reported, it passes
+// `--discard-unpushed <discardUnpushed>`, which also discards that worktree's unpushed commits; never otherwise.
+// When `claude rm` keeps the session, the error is a *Refusal.
+func (c CLI) Remove(ctx context.Context, shortID, discardUnpushed string) error {
+	if !shortIDRe.MatchString(shortID) {
+		return fmt.Errorf("%q is not a background session's id", shortID)
+	}
+	args := []string{"rm", shortID}
+	if discardUnpushed != "" {
+		if !ValidDiscardUnpushed(discardUnpushed) {
+			return fmt.Errorf("%q is not a value `claude rm` reports for --discard-unpushed", discardUnpushed)
+		}
+		args = append(args, "--discard-unpushed", discardUnpushed)
+	}
+	cmd := c.cmd(args...)
+	cmd.Combined = true
+	if _, err := c.Runner.Run(ctx, cmd); err != nil {
+		out := run.Output(err)
+		if r, ok := ParseRefusal(out); ok {
+			return r
+		}
+		return errors.New(out)
+	}
+	return nil
+}
+
+// What `claude rm` prints when it keeps a session (Claude Code 2.1.337), on stdout with exit status 1:
+//
+//	kept f6d8bfc1 — its worktree is still at “/srv/repo/.claude/worktrees/rmprobe”
+//	  3 unpushed commits on “worktree-rmprobe”: 2c4519f “probe 3” and 2 more. They exist on no remote, so deleting the worktree would lose them.
+//	  push them and run 'claude rm f6d8bfc1' again, or discard the worktree and its commits: claude rm f6d8bfc1 --discard-unpushed 2c4519f0…@de9e5f19…
+//
+// With uncommitted changes it says "The worktree has uncommitted changes. Deleting it would lose them." and offers
+// no value: those it does not discard. Other refusals may offer `--force-remove-worktree <worktree-id>`.
+var (
+	keptRe            = regexp.MustCompile(`(?m)^kept [0-9a-f]+\b`)
+	keptWorktreeRe    = regexp.MustCompile(`its worktree is still at [“"]([^”"]+)[”"]`)
+	discardFlagRe     = regexp.MustCompile(`--discard-unpushed (\S+)`)
+	unpushedCommitsRe = regexp.MustCompile(`\b(\d+) unpushed commits?\b`)
+	uncommittedRe     = regexp.MustCompile(`\b(\d+) uncommitted changes?\b`)
+	discardValueRe    = regexp.MustCompile(`^[0-9a-f]{4,64}@[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+)
+
+// ValidDiscardUnpushed reports whether v has the shape `claude rm` reports for --discard-unpushed,
+// <commit>@<worktree-id>, so it can never be read as a flag.
+func ValidDiscardUnpushed(v string) bool { return discardValueRe.MatchString(v) }
+
+// Refusal is `claude rm` keeping a session because deleting its worktree would lose work.
+type Refusal struct {
+	Text            string // everything it said
+	Reason          string // why, in its words, without the commands it suggests
+	DiscardUnpushed string // the value for --discard-unpushed; "" when it offered none
+	Worktree        string
+	Unpushed        int // commits
+	Dirty           int // files, when it said how many
+}
+
+func (r *Refusal) Error() string { return r.Text }
+
+// ParseRefusal reads what `claude rm` said; ok is false when it did not say it kept the session.
+func ParseRefusal(out string) (r *Refusal, ok bool) {
+	out = strings.TrimSpace(out)
+	if !keptRe.MatchString(out) {
+		return nil, false
+	}
+	r = &Refusal{Text: out}
+	if m := keptWorktreeRe.FindStringSubmatch(out); m != nil {
+		r.Worktree = m[1]
+	}
+	if m := discardFlagRe.FindStringSubmatch(out); m != nil && ValidDiscardUnpushed(m[1]) {
+		r.DiscardUnpushed = m[1]
+	}
+	if m := unpushedCommitsRe.FindStringSubmatch(out); m != nil {
+		r.Unpushed, _ = strconv.Atoi(m[1])
+	}
+	if m := uncommittedRe.FindStringSubmatch(out); m != nil {
+		r.Dirty, _ = strconv.Atoi(m[1])
+	}
+	var why []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || keptRe.MatchString(line) || strings.Contains(line, "claude rm") {
+			continue
+		}
+		why = append(why, line)
+	}
+	r.Reason = strings.Join(why, " ")
+	if r.Reason == "" {
+		r.Reason = out
+	}
+	return r, true
 }
 
 func (c CLI) simple(ctx context.Context, verb, shortID string) error {
@@ -258,7 +348,7 @@ func (c CLI) resume(ctx context.Context, dir, sessionID, name, message string) (
 				if err := c.Stop(ctx, id); err != nil {
 					return "", false, fmt.Errorf("%s, and stopping the copy failed: %w", msg, err)
 				}
-				if err := c.Remove(ctx, id); err != nil {
+				if err := c.Remove(ctx, id, ""); err != nil {
 					return "", false, fmt.Errorf("%s, and removing the copy failed: %w", msg, err)
 				}
 			}

@@ -44,6 +44,23 @@
       "remoteUrl": "https://claude.ai/code/session_01TestBackgroundTestTestTe",
       "tmux": null,
       "clones": []
+    },
+    {
+      "sessionId": "5c0e9a2d-7b31-4f6a-a8c2-91d4e0b7f356",
+      "shortId": "5c0e9a2d",
+      "name": "devbox-9b07",
+      "kind": "background",
+      "pid": 0,
+      "cwd": "/home/you/projects",
+      "startedAt": "2026-12-02T09:12:04.118Z",
+      "status": "idle",
+      "statusSince": "2026-12-02T15:40:51.902Z",
+      "state": "done",
+      "stateReason": "idle for 5 h, nothing unsaved",
+      "firstRequest": "Update the README of the backup scripts",
+      "remoteUrl": "https://claude.ai/code/session_01TestStoppedTestTestTestT",
+      "tmux": null,
+      "clones": []
     }
   ],
   "leftovers": [{ "name": "2", "created": "2026-12-02T16:41:48Z", "panes": 1 }],

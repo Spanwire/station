@@ -1,0 +1,3 @@
+kept f6d8bfc1 — its worktree is still at “/home/you/projects/.claude/worktrees/rmprobe”
+  2 unpushed commits on “worktree-rmprobe”: c367fc2 “probe 2” and 1 more. They exist on no remote, so deleting the worktree would lose them.
+  push them and run 'claude rm f6d8bfc1' again, or discard the worktree and its commits: claude rm f6d8bfc1 --discard-unpushed c367fc25d61d81abacf10dc30a18052ac3f18083@de9e5f19876895fca9ba02ecd2f8fbed

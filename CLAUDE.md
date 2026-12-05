@@ -11,7 +11,7 @@ Spanwire Station: the Go binary on each server that lets Spanwire start, wake, w
 
 - Sessions start with `claude --bg` and are listed with `claude agents --json`; never drive a terminal or tmux to run Claude (ADR 0003).
 - Spanwire owns the wire. Its fixtures pin it; until Spanwire carries them, the copy in `testdata/wire/` does. A wire change goes to Spanwire first (ADR 0004).
-- A station carries out only its fixed actions (`start`, `stop`, `wake`, `cleanup`, `kill_tmux`, `refresh`). Never add an action that takes a command or a path.
+- A station carries out only its fixed actions (`start`, `stop`, `wake`, `remove`, `cleanup`, `kill_tmux`, `refresh`). Never add an action that takes a command or a path.
 - Every external command a station runs goes through `station/internal/run` as an argument vector, never a shell.
 - Code, identifiers, logs and docs are English.
 - How to install and use the station is documented in `Spanwire/docs` (https://docs.spanwire.app/stations/), not here; the README keeps a two-line install. A pull request that changes how the station is used (commands, flags, install, packages) links its docs pull request there.
