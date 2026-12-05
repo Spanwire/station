@@ -156,6 +156,7 @@ func (s *server) serve(ctx context.Context, c net.Conn) {
 		proc, err = s.sp.Spawn(ctx, *first.Spec)
 		if err == nil {
 			s.log.Info("process started", "key", first.Spec.Key)
+			go s.logEnd(first.Spec.Key, proc)
 		}
 	case "attach":
 		proc, err = s.sp.Attach(ctx, first.Key, first.AfterSeq)
@@ -210,6 +211,16 @@ func (s *server) serve(ctx context.Context, c net.Conn) {
 		_ = send(reply{Exit: e})
 	default: // detached
 	}
+}
+
+// logEnd logs how a process ended, once it did.
+func (s *server) logEnd(key string, proc agent.Proc) {
+	<-proc.Done()
+	how := "exit status 0"
+	if err := proc.ExitErr(); err != nil {
+		how = agent.Redact(err.Error())
+	}
+	s.log.Info("process ended", "key", key, "exit", how)
 }
 
 func readRequest(in *bufio.Reader, r *request) error {

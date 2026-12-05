@@ -1,12 +1,16 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,6 +25,11 @@ func TestMain(m *testing.M) {
 
 func serve(t *testing.T) string {
 	t.Helper()
+	return serveLog(t, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func serveLog(t *testing.T, log *slog.Logger) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "sv")
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +37,7 @@ func serve(t *testing.T) string {
 	socket := filepath.Join(dir, "sessions.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, socket, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	go func() { done <- Serve(ctx, socket, log) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -143,5 +152,47 @@ func TestSocketMode0600(t *testing.T) {
 	}
 	if err := Serve(context.Background(), socket, slog.Default()); err == nil {
 		t.Fatal("a second supervisor took the socket")
+	}
+}
+
+// syncBuffer is a log that tests read while the supervisor writes it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// The supervisor logs a process's end, with how it ended, as it logs its start.
+func TestLogsProcessEnd(t *testing.T) {
+	out := &syncBuffer{}
+	socket := serveLog(t, slog.New(slog.NewTextHandler(out, nil)))
+	p, err := Dial(socket).Spawn(context.Background(), echo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Signal(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	<-p.Done()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), "process ended") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no end logged: %s", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(out.String(), "killed") {
+		t.Fatalf("the end says not how: %s", out.String())
 	}
 }
