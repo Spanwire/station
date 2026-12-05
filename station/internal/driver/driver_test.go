@@ -748,3 +748,17 @@ func TestFirstPromptAfterSetMode(t *testing.T) {
 		t.Fatalf("%d sessions", n)
 	}
 }
+
+// The agent's own title for the session (session_info_update) is relayed, and the snapshot keeps the name the
+// session was started with.
+func TestSnapshotKeepsNameOverAgentTitle(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{
+		"title": {{Update: json.RawMessage(`{"sessionUpdate":"session_info_update","title":"PONG reply test"}`)}, {Say: "done"}},
+	}}, false)
+	id := f.start(t, "")
+	f.send(t, id, prompt(id, "sw-1", "title"))
+	waitFor(t, "the title relayed", func() bool { _, ok := f.post.find(`"session_info_update"`, "PONG reply test"); return ok })
+	if s := f.session(t, id); s.Name != "devbox-1" {
+		t.Fatalf("name %q", s.Name)
+	}
+}
