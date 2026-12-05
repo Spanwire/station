@@ -44,8 +44,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: station/go.mod
-      # With coverage for Teamscale's Test Gap analysis.
-      - run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
+      # With coverage for Teamscale's Test Gap analysis, of every package a test runs (-coverpkg), not only its own.
+      - run: go test -race -coverprofile=coverage.out -covermode=atomic -coverpkg=./... ./...
       # The profile names files by import path (github.com/Spanwire/station/station/...); Teamscale knows them by
       # their path in the repository (station/...).
       - run: sed -i 's#^github.com/Spanwire/station/station/#station/#' coverage.out
