@@ -822,3 +822,28 @@ func TestStatusSince(t *testing.T) {
 		t.Fatalf("stopped since %s", s.StatusSince)
 	}
 }
+
+// A mode set from Spanwire counts once the agent says yes, even when it sends no current_mode_update (the adapter
+// doesn't after a client's set_mode): the snapshot and the registry, and so a resume, have it.
+func TestSetModeRecordedOnSuccess(t *testing.T) {
+	setMode := func(id, rid, mode string) acp.Message {
+		m, _ := acp.NewRequest(json.RawMessage(`"`+rid+`"`), agent.MethodSetMode, map[string]string{"sessionId": id, "modeId": mode})
+		return m
+	}
+	f := setup(t, fakeagent.Script{QuietSetMode: true}, false)
+	id := f.start(t, "")
+	f.send(t, id, setMode(id, "sw-m1", "plan"))
+	waitFor(t, "the mode in the snapshot", func() bool { return f.session(t, id).Mode == "plan" })
+	waitFor(t, "the mode in the registry", func() bool { e, _ := f.d.entry(id); return e.Mode == "plan" })
+
+	g := setup(t, fakeagent.Script{FailSetMode: true}, false)
+	gid := g.start(t, "")
+	g.send(t, gid, setMode(gid, "sw-m2", "plan"))
+	waitFor(t, "the refusal relayed", func() bool { _, ok := g.post.find(`"id":"sw-m2"`, `"error"`); return ok })
+	if s := g.session(t, gid); s.Mode != "auto" {
+		t.Fatalf("mode %s after a refused set_mode", s.Mode)
+	}
+	if e, _ := g.d.entry(gid); e.Mode != "auto" {
+		t.Fatalf("registry mode %s", e.Mode)
+	}
+}

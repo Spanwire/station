@@ -35,6 +35,8 @@ type Script struct {
 	Modes   []string          `json:"modes,omitempty"` // offered in session/new; Claude Code's when empty
 	// FailSetMode answers session/set_mode with an error.
 	FailSetMode bool `json:"failSetMode,omitempty"`
+	// QuietSetMode sends no current_mode_update after set_mode, as the adapter does for a client's set_mode.
+	QuietSetMode bool `json:"quietSetMode,omitempty"`
 }
 
 // Step is one thing the agent does during a turn; exactly one field is set.
@@ -258,7 +260,9 @@ func (a *agent) handle(line []byte) {
 			return
 		}
 		a.respond(m.ID, map[string]any{})
-		a.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": p.ModeID})
+		if !a.script.QuietSetMode {
+			a.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": p.ModeID})
+		}
 	case "session/set_config_option":
 		a.respond(m.ID, map[string]any{"configOptions": []any{}})
 	case "session/cancel":

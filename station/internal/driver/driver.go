@@ -133,6 +133,7 @@ type live struct {
 	ring     []wire.ACPItem
 	prompts  map[string]string        // open prompts by id: their text
 	requests map[string]*openRequest  // open agent requests by id
+	setModes map[string]string        // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
 	subs     map[string]wire.Subagent // running subagents
 	usage    *wire.Usage
 	mode     string
@@ -330,7 +331,7 @@ func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) er
 
 // adopt follows a session with a process.
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
-	l := &live{sess: sess, agent: a, seq: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{},
+	l := &live{sess: sess, agent: a, seq: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now()}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
@@ -472,6 +473,14 @@ func (d *Driver) track(id string, l *live, m acp.Message) {
 	switch {
 	case m.IsResponse():
 		delete(l.prompts, acp.IDKey(m.ID))
+		if mode, ok := l.setModes[acp.IDKey(m.ID)]; ok {
+			// the adapter sends no current_mode_update for a client's set_mode: its yes is the change
+			delete(l.setModes, acp.IDKey(m.ID))
+			if m.Error == nil && l.mode != mode {
+				l.mode = mode
+				go d.saveMode(id, mode)
+			}
+		}
 	case m.Method == agent.MethodRequestPermission || m.Method == agent.MethodElicitationCreate:
 		var p struct {
 			ToolCall struct {
@@ -507,8 +516,9 @@ func (d *Driver) track(id string, l *live, m acp.Message) {
 		_ = json.Unmarshal(m.Params, &p)
 		switch u := p.Update; u.Kind {
 		case "current_mode_update":
-			if u.CurrentModeID != "" {
+			if u.CurrentModeID != "" && u.CurrentModeID != l.mode {
 				l.mode = u.CurrentModeID
+				go d.saveMode(id, l.mode)
 			}
 			if u.CurrentModeID == agent.BypassMode && !d.o.AllowBypass && l.why == "" {
 				l.why = "stopped: the agent switched to " + agent.BypassMode + ", which this station does not allow"
@@ -549,6 +559,13 @@ func (d *Driver) status(l *live) {
 	if s != l.status {
 		l.status, l.since = s, d.o.Now()
 		go d.o.Changed()
+	}
+}
+
+// saveMode keeps a running session's mode in the registry, so a resume starts in it.
+func (d *Driver) saveMode(id, mode string) {
+	if _, err := d.o.Registry.Update(id, func(e *agent.Entry) { e.Mode = mode }); err != nil && !errors.Is(err, agent.ErrNoEntry) {
+		d.o.Log.Error("driven session: saving its mode", "session", id, "error", err)
 	}
 }
 
@@ -720,6 +737,12 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 		var p agent.PromptParams
 		_ = json.Unmarshal(checked.Params, &p)
 		d.sent(sessionID, l, checked, p.Text())
+	case checked.Method == agent.MethodSetMode:
+		var p struct{ ModeID string }
+		_ = json.Unmarshal(checked.Params, &p)
+		d.mu.Lock()
+		l.setModes[acp.IDKey(checked.ID)] = p.ModeID
+		d.mu.Unlock()
 	case checked.Method == agent.MethodSetConfigOption:
 		var p struct{ ConfigID, Value string }
 		_ = json.Unmarshal(checked.Params, &p)
