@@ -98,7 +98,11 @@ func TestProcessDeathMarksStopped(t *testing.T) {
 	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"die": {{Say: "bye"}, {Exit: &code}}}}, false)
 	id := f.start(t, "")
 	f.send(t, id, prompt(id, "sw-1", "die"))
-	waitFor(t, "stopped", func() bool { return f.session(t, id).Status == "stopped" })
+	// the snapshot says stopped once the session left the live ones, the reason once the registry has it
+	waitFor(t, "stopped", func() bool {
+		s := f.session(t, id)
+		return s.Status == "stopped" && s.StoppedReason != ""
+	})
 	s := f.session(t, id)
 	if !strings.Contains(s.StoppedReason, "3") || s.Pid != 0 {
 		t.Fatalf("%+v", s.Driven)
