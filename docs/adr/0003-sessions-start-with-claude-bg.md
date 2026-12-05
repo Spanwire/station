@@ -6,6 +6,8 @@ decision-makers: Marcel Bruckner
 
 # Sessions start with `claude --bg`, not inside tmux
 
+> Amended by [ADR 0012](0012-stations-relay-acp-for-driven-sessions.md) and [ADR 0013](0013-one-agent-interface-acp-first-stream-json-fallback-and-a-supervisor.md): sessions Spanwire drives are started by the station itself, through the ACP adapter or stream-json; `claude --bg` stays for every other session.
+
 ## Context and Problem Statement
 
 A station starts Claude Code sessions for Spanwire and reports what each one is doing. Claude Code can run inside a terminal multiplexer such as tmux, which the station would then have to drive, or as a background session that Claude Code itself manages. Claude Code already starts, lists, stops, removes and restarts its sessions on the machine it runs on. What it lacks is a way to reach them from a phone or a chat. How does a station start, list and stop sessions?
