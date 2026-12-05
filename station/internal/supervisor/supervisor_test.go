@@ -196,3 +196,34 @@ func TestLogsProcessEnd(t *testing.T) {
 		t.Fatalf("the end says not how: %s", out.String())
 	}
 }
+
+// A supervisor that stops ends its processes and logs each end before it returns.
+func TestLogsEndsOnShutdown(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "sessions.sock")
+	out := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, socket, slog.New(slog.NewTextHandler(out, nil))) }()
+	for !Available(context.Background(), socket) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i := 0; i < 2; i++ {
+		spec := echo(t)
+		spec.Key = fmt.Sprintf("%s-%d", spec.Key, i)
+		if _, err := Dial(socket).Spawn(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out.String(), "process ended"); n != 2 {
+		t.Fatalf("%d ends logged: %s", n, out.String())
+	}
+}

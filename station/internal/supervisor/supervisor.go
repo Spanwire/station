@@ -87,6 +87,7 @@ func Serve(ctx context.Context, socket string, log *slog.Logger) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				s.endAll()
+				s.ends.Wait() // each end is logged before the supervisor exits
 				return nil
 			}
 			return err
@@ -96,9 +97,10 @@ func Serve(ctx context.Context, socket string, log *slog.Logger) error {
 }
 
 type server struct {
-	sp  agent.Spawner
-	log *slog.Logger
-	mu  sync.Mutex
+	sp   agent.Spawner
+	log  *slog.Logger
+	mu   sync.Mutex
+	ends sync.WaitGroup // the processes whose end is still to be logged
 }
 
 // endAll ends every process when the supervisor stops: without it nobody could reach them.
@@ -156,6 +158,7 @@ func (s *server) serve(ctx context.Context, c net.Conn) {
 		proc, err = s.sp.Spawn(ctx, *first.Spec)
 		if err == nil {
 			s.log.Info("process started", "key", first.Spec.Key)
+			s.ends.Add(1)
 			go s.logEnd(first.Spec.Key, proc)
 		}
 	case "attach":
@@ -215,6 +218,7 @@ func (s *server) serve(ctx context.Context, c net.Conn) {
 
 // logEnd logs how a process ended, once it did.
 func (s *server) logEnd(key string, proc agent.Proc) {
+	defer s.ends.Done()
 	<-proc.Done()
 	how := "exit status 0"
 	if err := proc.ExitErr(); err != nil {
