@@ -544,14 +544,14 @@ func (d *Driver) ended(id string, l *live) {
 	if !closing && unanswered != "" {
 		d.unanswered[id] = unanswered // in memory only: the prompt goes again when the session is resumed
 	}
+	seq, mode, model := l.seq, l.mode, l.model
 	d.mu.Unlock()
-	if e, ok := d.entry(id); ok {
+	if _, err := d.o.Registry.Update(id, func(e *agent.Entry) {
 		e.Stopped, e.StoppedReason = true, reason
-		e.Seq, e.LineSeq, e.Mode, e.Model = l.seq, 0, l.mode, l.model
+		e.Seq, e.LineSeq, e.Mode, e.Model = seq, 0, mode, model
 		e.ProcKey = ""
-		if err := d.o.Registry.Put(e); err != nil {
-			d.o.Log.Error("driven session: saving its end", "session", id, "error", err)
-		}
+	}); err != nil && !errors.Is(err, agent.ErrNoEntry) {
+		d.o.Log.Error("driven session: saving its end", "session", id, "error", err)
 	}
 	d.o.Log.Info("driven session stopped", "session", id, "reason", reason)
 	d.o.Changed()
@@ -588,13 +588,15 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 			}
 			var p struct{ ModeID, ConfigID, Value string }
 			_ = json.Unmarshal(checked.Params, &p)
-			if p.ModeID != "" {
-				e.Mode = p.ModeID
-			}
-			if p.ConfigID == "model" {
-				e.Model = &p.Value
-			}
-			return d.o.Registry.Put(e)
+			_, err = d.o.Registry.Update(sessionID, func(e *agent.Entry) {
+				if p.ModeID != "" {
+					e.Mode = p.ModeID
+				}
+				if p.ConfigID == "model" {
+					e.Model = &p.Value
+				}
+			})
+			return err
 		case agent.MethodCancel:
 			return nil
 		default:
@@ -675,8 +677,10 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	again := d.unanswered[e.SessionID]
 	delete(d.unanswered, e.SessionID)
 	d.mu.Unlock()
-	e.Stopped, e.StoppedReason, e.ProcKey, e.LineSeq = false, "", sess.ProcKey(), 0
-	if err := d.o.Registry.Put(e); err != nil {
+	e, err = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
+		e.Stopped, e.StoppedReason, e.ProcKey, e.LineSeq = false, "", sess.ProcKey(), 0
+	})
+	if err != nil {
 		_ = sess.Close(ctx)
 		return nil, err
 	}
@@ -913,12 +917,12 @@ func (d *Driver) persist(taken []queued) {
 		}
 	}
 	for id, m := range marks {
-		e, ok := d.entry(id)
-		if !ok || e.Stopped {
-			continue
-		}
-		e.LineSeq, e.Seq = m.line, m.seq
-		if err := d.o.Registry.Put(e); err != nil {
+		_, err := d.o.Registry.Update(id, func(e *agent.Entry) {
+			if !e.Stopped {
+				e.LineSeq, e.Seq = m.line, m.seq
+			}
+		})
+		if err != nil && !errors.Is(err, agent.ErrNoEntry) {
 			d.o.Log.Error("driven session: saving where it stands", "session", id, "error", err)
 		}
 	}
@@ -954,8 +958,8 @@ func (d *Driver) recover(ctx context.Context) {
 			_, err = d.resume(ctx, e)
 		}
 		if err != nil {
-			e.Stopped, e.StoppedReason, e.ProcKey = true, "not resumed after the station restarted: "+agent.Redact(err.Error()), ""
-			_ = d.o.Registry.Put(e)
+			reason := "not resumed after the station restarted: " + agent.Redact(err.Error())
+			_, _ = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) { e.Stopped, e.StoppedReason, e.ProcKey = true, reason, "" })
 			d.o.Log.Warn("driven session not resumed", "session", e.SessionID, "error", agent.Redact(err.Error()))
 		}
 	}

@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -49,5 +51,38 @@ func TestRegistryNoToken(t *testing.T) {
 	info, _ := os.Stat(r.Path)
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", info.Mode())
+	}
+}
+
+// Update reads, changes and writes an entry in one step: concurrent updates of different fields all land.
+func TestRegistryUpdateAtomic(t *testing.T) {
+	r := &Registry{Path: filepath.Join(t.TempDir(), "sessions.json")}
+	id := "6f1c2b9e-0a47-4c3e-9d0b-1f2e3a4b5c6d"
+	if err := r.Put(Entry{SessionID: id}); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if _, err := r.Update(id, func(e *Entry) { e.Seq++ }); err != nil {
+				t.Error(err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := r.Update(id, func(e *Entry) { e.LineSeq++ }); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	entries, _ := r.Load()
+	if len(entries) != 1 || entries[0].Seq != 50 || entries[0].LineSeq != 50 {
+		t.Fatalf("%+v", entries)
+	}
+	if _, err := r.Update("00000000-0000-4000-8000-000000000000", func(*Entry) {}); !errors.Is(err, ErrNoEntry) {
+		t.Fatalf("updated a missing entry: %v", err)
 	}
 }

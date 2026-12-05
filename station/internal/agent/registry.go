@@ -83,6 +83,28 @@ func (r *Registry) Put(e Entry) error {
 	return r.save(entries)
 }
 
+// ErrNoEntry is Update for a session id the registry doesn't hold.
+var ErrNoEntry = errors.New("no such driven session in the registry")
+
+// Update changes the entry of a session id in one step, under the registry's lock, and returns it as written: so
+// two changes to different fields (where the relay stands, that the session stopped) never undo each other.
+func (r *Registry) Update(id string, change func(*Entry)) (Entry, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entries, err := r.load()
+	if err != nil {
+		return Entry{}, err
+	}
+	for i := range entries {
+		if entries[i].SessionID == id {
+			change(&entries[i])
+			entries[i].SessionID = id
+			return entries[i], r.save(entries)
+		}
+	}
+	return Entry{}, ErrNoEntry
+}
+
 // Delete removes the entry of a session id; a missing one is fine.
 func (r *Registry) Delete(id string) error {
 	r.mu.Lock()
