@@ -434,7 +434,7 @@ func TestBypassModeStopsSession(t *testing.T) {
 	}}, false)
 	id := f.start(t, "")
 	f.send(t, id, prompt(id, "sw-1", "go"))
-	waitFor(t, "stopped", func() bool { return f.session(t, id).Status == "stopped" })
+	waitFor(t, "stopped, with the reason", func() bool { s := f.session(t, id); return s.Status == "stopped" && s.StoppedReason != "" })
 	if s := f.session(t, id); !strings.Contains(s.StoppedReason, agent.BypassMode) {
 		t.Fatalf("reason %q", s.StoppedReason)
 	}
