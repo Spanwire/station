@@ -191,3 +191,35 @@ func sameJSON(a, b string) bool {
 	_ = json.Unmarshal([]byte(b), &y)
 	return reflect.DeepEqual(x, y)
 }
+
+type settingsDriven struct {
+	got []wire.SettingsArgs
+	Driven
+}
+
+func (f *settingsDriven) Settings(_ context.Context, a wire.SettingsArgs) (wire.StationSettings, error) {
+	f.got = append(f.got, a)
+	return wire.StationSettings{AllowSlashCommands: *a.AllowSlashCommands, DefaultMode: "default", Roots: []string{"/srv"}}, nil
+}
+
+// settings goes to the driver with its arguments, and its answer is the result; without a driver it fails.
+func TestSettings(t *testing.T) {
+	cmd := wire.Command{ID: "1", Action: wire.ActionSettings, Args: json.RawMessage(`{"allowSlashCommands":false}`)}
+	if r := newActions(&runtest.Fake{}).Do(context.Background(), cmd); r.OK || r.Error != errNotDriving.Error() {
+		t.Fatalf("without a driver: %+v", r)
+	}
+	fd := &settingsDriven{}
+	a := newActions(&runtest.Fake{})
+	a.Driven = fd
+	r := a.Do(context.Background(), cmd)
+	if !r.OK || len(fd.got) != 1 || fd.got[0].AllowSlashCommands == nil || *fd.got[0].AllowSlashCommands {
+		t.Fatalf("%s, driver got %+v", resultJSON(t, r), fd.got)
+	}
+	if !sameJSON(string(resultOf(t, r)), `{"allowSlashCommands":false,"allowBypass":false,"defaultMode":"default","roots":["/srv"]}`) {
+		t.Fatalf("%s", resultJSON(t, r))
+	}
+	cmd.Args = json.RawMessage(`{"roots":"not a list"}`)
+	if r := a.Do(context.Background(), cmd); r.OK || len(fd.got) != 1 {
+		t.Fatalf("bad arguments reached the driver: %+v", r)
+	}
+}
