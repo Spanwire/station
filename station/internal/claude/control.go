@@ -61,9 +61,39 @@ func ValidSessionID(id string) bool { return sessionIDRe.MatchString(id) }
 // ValidName reports whether a session name is safe to pass after -n.
 func ValidName(name string) bool { return nameRe.MatchString(name) }
 
+// MCPServerName is the name Spanwire's MCP server has in a started session's configuration.
+const MCPServerName = "spanwire"
+
+// MCP is an HTTP MCP server a session is started with, and the bearer token it sends there.
+type MCP struct {
+	URL   string
+	Token string
+}
+
+// tokenRe is what an agent token looks like: it goes into JSON and a header, so nothing else is let through.
+var tokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{8,200}$`)
+
+// Config is the --mcp-config value: one http server, MCPServerName, with the token in its Authorization header.
+func (m MCP) Config() (string, error) {
+	if !tokenRe.MatchString(m.Token) {
+		return "", errors.New("the session's agent token is not a token")
+	}
+	type server struct {
+		Type    string            `json:"type"`
+		URL     string            `json:"url"`
+		Headers map[string]string `json:"headers"`
+	}
+	b, err := json.Marshal(map[string]map[string]server{"mcpServers": {MCPServerName: {Type: "http", URL: m.URL, Headers: map[string]string{"Authorization": "Bearer " + m.Token}}}})
+	return string(b), err
+}
+
 // Start starts a background session in dir with Remote Control on, and returns its short id and name:
-// `claude --bg --permission-mode auto -n <name> -- "<first request>"`. The first request is optional and passed unchanged.
-func (c CLI) Start(ctx context.Context, dir, name, prompt string) (Backgrounded, error) {
+// `claude --bg --permission-mode auto -n <name> [--mcp-config <json>] -- "<first request>"`. The first request is
+// optional and passed unchanged. With mcp, the session has Spanwire's MCP server in its configuration (Spanwire
+// ADR 0054): Claude Code keeps it with the session, for every resume, and deletes it with `claude rm`. The token is
+// in the arguments only (never a file of the station's), and is cut out of anything claude says back.
+// --mcp-config takes several values, so it comes before "--".
+func (c CLI) Start(ctx context.Context, dir, name, prompt string, mcp *MCP) (Backgrounded, error) {
 	if err := run.CheckText("the first request", prompt); err != nil {
 		return Backgrounded{}, err
 	}
@@ -71,6 +101,15 @@ func (c CLI) Start(ctx context.Context, dir, name, prompt string) (Backgrounded,
 		return Backgrounded{}, fmt.Errorf("session name %q: use letters, digits, '.', '_', '-' and spaces, starting with a letter or digit, at most 80", name)
 	}
 	args := []string{"--bg", "--permission-mode", "auto", "-n", name}
+	hide := func(s string) string { return s }
+	if mcp != nil {
+		config, err := mcp.Config()
+		if err != nil {
+			return Backgrounded{}, err
+		}
+		args = append(args, "--mcp-config", config)
+		hide = func(s string) string { return strings.ReplaceAll(s, mcp.Token, "[token]") }
+	}
 	if prompt != "" {
 		args = append(args, "--", prompt)
 	}
@@ -78,11 +117,11 @@ func (c CLI) Start(ctx context.Context, dir, name, prompt string) (Backgrounded,
 	cmd.Dir, cmd.Combined = dir, true
 	out, err := c.Runner.Run(ctx, cmd)
 	if err != nil {
-		return Backgrounded{}, errors.New(run.Output(err))
+		return Backgrounded{}, errors.New(hide(run.Output(err)))
 	}
 	b, ok := ParseBackgrounded(string(out))
 	if !ok {
-		return b, fmt.Errorf("claude did not say it started the session: %s", strings.TrimSpace(string(out)))
+		return b, fmt.Errorf("claude did not say it started the session: %s", hide(strings.TrimSpace(string(out))))
 	}
 	if b.Name == "" {
 		b.Name = name

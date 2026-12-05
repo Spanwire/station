@@ -1,0 +1,9 @@
+{
+  "id": "3d5e8a71-2c94-4b0f-8e16-7a4c9f0b2d63",
+  "action": "start",
+  "args": {
+    "prompt": "Fix the flaky test in webapp: it says \"$(date)\" fails\nsee CI",
+    "name": "devbox-7c2e",
+    "mcp": { "url": "https://spanwire.example/mcp", "token": "sw_ExampleSessionTokenNotRealAAAAAAAAAAAAAAAAAAAAAAAA" }
+  }
+}

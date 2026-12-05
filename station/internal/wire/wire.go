@@ -6,8 +6,9 @@ import "encoding/json"
 
 // Protocol is the version of the wire this station speaks, sent with every request in the ProtocolHeader.
 // Protocol 2 adds the remove action and has cleanup remove stopped sessions that are done.
+// Protocol 3 adds MCP to start: the session works on Spanwire as an agent (Spanwire ADR 0054).
 const (
-	Protocol       = 2
+	Protocol       = 3
 	ProtocolHeader = "Station-Protocol"
 )
 
@@ -131,9 +132,20 @@ type Command struct {
 }
 
 type StartArgs struct {
-	Prompt string `json:"prompt,omitempty"`
-	Name   string `json:"name,omitempty"`
+	Prompt string      `json:"prompt,omitempty"`
+	Name   string      `json:"name,omitempty"`
+	MCP    *SessionMCP `json:"mcp,omitempty"` // protocol 3: Spanwire's MCP server for the session, as its agent
 }
+
+// SessionMCP is where a started session reaches Spanwire's MCP server, and the agent token it works with there.
+// The token goes only into the session's MCP configuration: never into a file or a log of the station's.
+type SessionMCP struct {
+	URL   string `json:"url"`
+	Token string `json:"token"`
+}
+
+// String never shows the token, so the args can't leak it into a log by accident.
+func (m SessionMCP) String() string { return "mcp " + m.URL }
 
 type StartResult struct {
 	ShortID string `json:"shortId"`

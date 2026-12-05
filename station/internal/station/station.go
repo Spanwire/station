@@ -48,7 +48,7 @@ func build(cfg config.Config, version string, runner run.Runner) *Parts {
 		},
 	}
 	a := &actions.Actions{
-		Claude: cli, Tmux: tm, Runner: runner, StartDir: cfg.StartDir, Hostname: hostname,
+		Claude: cli, Tmux: tm, Runner: runner, StartDir: cfg.StartDir, Hostname: hostname, AllowHTTP: cfg.AllowHTTP,
 		// cleanup derives the states again when it runs: always a fresh list of sessions
 		Snapshot: func(ctx context.Context) wire.Snapshot { return b.Build(ctx, true) },
 	}

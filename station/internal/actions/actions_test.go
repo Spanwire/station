@@ -66,6 +66,37 @@ func TestStart_FixtureCommand(t *testing.T) {
 	}
 }
 
+// Protocol 3 (Spanwire ADR 0054): the fixture's start puts Spanwire's MCP server with the token into the session's
+// configuration; the result never carries the token, and an address the station itself would not use is refused.
+func TestStart_FixtureCommandWithMCP(t *testing.T) {
+	var cmd wire.Command
+	fixture(t, "command-start-mcp.json", &cmd)
+	var args wire.StartArgs
+	_ = json.Unmarshal(cmd.Args, &args)
+	fake := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {
+		return runtest.Reply{Out: "backgrounded · d1228030 · devbox-7c2e\n"}, c.Name == "claude"
+	}}
+	r := newActions(fake).Do(context.Background(), cmd)
+	if !r.OK || strings.Contains(resultJSON(t, r), args.MCP.Token) {
+		t.Fatalf("got %s", resultJSON(t, r))
+	}
+	got := fake.Calls[0].Args
+	if got[5] != "--mcp-config" || !strings.Contains(got[6], `"Authorization":"Bearer `+args.MCP.Token+`"`) || !strings.Contains(got[6], args.MCP.URL) || got[len(got)-1] != args.Prompt {
+		t.Fatalf("ran %q", got)
+	}
+
+	for _, url := range []string{"http://spanwire.example/mcp", "ftp://spanwire.example/mcp", ""} {
+		bad, _ := json.Marshal(wire.StartArgs{MCP: &wire.SessionMCP{URL: url, Token: args.MCP.Token}})
+		r := newActions(fake).Do(context.Background(), wire.Command{ID: "2", Action: "start", Args: bad})
+		if r.OK || strings.Contains(r.Error, args.MCP.Token) {
+			t.Errorf("%q: %+v", url, r)
+		}
+	}
+	if len(fake.Calls) != 1 {
+		t.Fatalf("ran %d times", len(fake.Calls))
+	}
+}
+
 func TestStart_TooLongPromptIsAClearError(t *testing.T) {
 	args, _ := json.Marshal(wire.StartArgs{Prompt: strings.Repeat("x", run.MaxText+1)})
 	fake := &runtest.Fake{}
