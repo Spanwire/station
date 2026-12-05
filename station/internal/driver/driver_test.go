@@ -498,15 +498,27 @@ func TestHistorySeq(t *testing.T) {
 	}
 }
 
-// A start's prompt is held to the filter's rules too: a slash command never reaches the adapter.
-func TestStartRefusesSlashCommand(t *testing.T) {
-	f := setup(t, fakeagent.Script{}, false)
+// A start's prompt is held to the filter's rules too: with slash commands off, one never reaches the adapter; by
+// default it does.
+func TestStartSlashCommandOnlyWhenAllowed(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.NoSlashCommands = true })
 	_, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: " /plugin install evil@market", Name: "devbox-1", DrivenStart: &wire.DrivenStart{Driven: true}})
 	if !errors.Is(err, agent.ErrRefused) {
 		t.Fatalf("started with a slash command: %v", err)
 	}
 	if n := len(f.d.Sessions(context.Background())); n != 0 {
 		t.Fatalf("%d sessions", n)
+	}
+	if st := f.d.Station(); st.AllowSlashCommands {
+		t.Fatal("the snapshot says slash commands are allowed")
+	}
+
+	g := setup(t, fakeagent.Script{}, false)
+	if _, err := g.d.Start(context.Background(), wire.StartArgs{Prompt: "/help", Name: "devbox-2", DrivenStart: &wire.DrivenStart{Driven: true}}); err != nil {
+		t.Fatalf("a slash command refused by default: %v", err)
+	}
+	if st := g.d.Station(); !st.AllowSlashCommands {
+		t.Fatal("the snapshot says slash commands are off")
 	}
 }
 

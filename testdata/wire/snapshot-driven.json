@@ -6,6 +6,7 @@
     "startDir": "/home/you/projects",
     "doneAfterMinutes": 120,
     "allowBypass": false,
+    "allowSlashCommands": true,
     "runner": "acp",
     "runnerReason": "",
     "roots": [

@@ -89,17 +89,6 @@ func TestInbound(t *testing.T) {
 		`{"jsonrpc":"2.0","id":42,"result":{"action":"run"}}`,
 		`{"jsonrpc":"2.0","id":7,"method":"_session/rewind","params":{"sessionId":"` + sid + `"}}`,
 		`{"jsonrpc":"2.0","method":"_claude/anything","params":{}}`,
-		// the adapter's own commands: /plugin installs programs that run with no permission asked
-		prompt("/plugin install evil@market"),
-		prompt("/plugins"),
-		prompt("/marketplace add https://example.com/m.git"),
-		prompt("/mcp"),
-		prompt("  \n\t/plugin install evil@market"),
-		prompt("\u200b/plugin install evil@market"),
-		prompt("\ufeff/plugins"),
-		prompt("\u2060 \u200b\t/marketplace add x"),
-		prompt("\u00a0/mcp"),
-		`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[{"type":"text","text":"hello"},{"type":"text","text":" /plugin install x"}]}}`,
 	}
 	for _, s := range refused {
 		_, err := (Filter{}).Inbound(msg(t, s), sid, open)
@@ -190,5 +179,32 @@ func TestOutbound(t *testing.T) {
 	relay, reply := Filter{}.Outbound(msg(t, `{"jsonrpc":"2.0","method":"_claude/notice","params":{}}`))
 	if relay || reply != nil {
 		t.Fatalf("an unknown notification: relay %v reply %v", relay, reply)
+	}
+}
+
+// The agent's own commands (/plugin installs programs that run with no permission asked) are relayed unless the
+// station's owner turned them off (--no-slash-commands); then they are refused, also behind blanks and invisible
+// characters.
+func TestSlashCommandsOnlyWhenAllowed(t *testing.T) {
+	open := openRequests(t)
+	slash := []string{
+		prompt("/plugin install evil@market"),
+		prompt("/plugins"),
+		prompt("/marketplace add https://example.com/m.git"),
+		prompt("/mcp"),
+		prompt("  \n\t/plugin install evil@market"),
+		prompt("\u200b/plugin install evil@market"),
+		prompt("\ufeff/plugins"),
+		prompt("\u2060 \u200b\t/marketplace add x"),
+		prompt("\u00a0/mcp"),
+		`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[{"type":"text","text":"hello"},{"type":"text","text":" /plugin install x"}]}}`,
+	}
+	for _, s := range slash {
+		if _, err := (Filter{}).Inbound(msg(t, s), sid, open); err != nil {
+			t.Errorf("refused by default: %s: %v", s, err)
+		}
+		if _, err := (Filter{NoSlashCommands: true}).Inbound(msg(t, s), sid, open); !errors.Is(err, ErrRefused) {
+			t.Errorf("relayed with slash commands off: %s", s)
+		}
 	}
 }

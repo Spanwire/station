@@ -40,7 +40,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
 
   STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
         [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
-        [--root <folder>]... [--allow-bypass] [--runner acp|stream-json] [--node <command>]
+        [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; the token comes from STATION_TOKEN, or from stdin with --token -
   station uninstall [--name <name>] [--keep-config]
@@ -188,6 +188,7 @@ func install(args []string, out io.Writer) error {
 	var roots stringList
 	fs.Var(&roots, "root", "a folder driven sessions may work in, or below; repeat for several (default: --start-dir)")
 	allowBypass := fs.Bool("allow-bypass", false, "permit driven sessions in the permission mode bypassPermissions")
+	noSlash := fs.Bool("no-slash-commands", false, "refuse driven sessions' prompts that start with \"/\" (Claude Code's own commands, /plugin among them, which can install programs); by default whoever may direct the station may run them")
 	runnerFlag := fs.String("runner", "", "how driven sessions run Claude Code: acp or stream-json (default: acp when Node.js 22 or newer is installed, else stream-json)")
 	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
@@ -222,6 +223,10 @@ func install(args []string, out io.Writer) error {
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
 	}
 	cfg.AllowBypass, cfg.Runner, cfg.DataDir = *allowBypass, *runnerFlag, config.DataDirFor(root(), home(), *name)
+	if *noSlash {
+		off := false
+		cfg.AllowSlashCommands = &off
+	}
 	for _, r := range roots {
 		abs, err := filepath.Abs(expandHome(r))
 		if err != nil {

@@ -40,9 +40,11 @@ type Config struct {
 	// Driven sessions (protocol 4, ADR 0012).
 	Roots       []string `json:"roots,omitempty"`       // folders a driven session may work in, or below; default [StartDir]
 	AllowBypass bool     `json:"allowBypass,omitempty"` // permit the permission mode bypassPermissions
-	Runner      string   `json:"runner,omitempty"`      // "" (ACP when it can run), "acp" or "stream-json"
-	Node        string   `json:"node,omitempty"`        // node, for the ACP adapter; found at install
-	DataDir     string   `json:"dataDir,omitempty"`     // the registry of driven sessions, the adapter, the supervisor's socket
+	// AllowSlashCommands lets driven sessions' prompts run the agent's own commands ("/…"); nil means yes.
+	AllowSlashCommands *bool  `json:"allowSlashCommands,omitempty"`
+	Runner             string `json:"runner,omitempty"`  // "" (ACP when it can run), "acp" or "stream-json"
+	Node               string `json:"node,omitempty"`    // node, for the ACP adapter; found at install
+	DataDir            string `json:"dataDir,omitempty"` // the registry of driven sessions, the adapter, the supervisor's socket
 }
 
 // Redacted is the configuration with the token cut to its prefix, for printing.
@@ -292,3 +294,6 @@ func Save(path string, c Config) error {
 	}
 	return os.Rename(tmp.Name(), path)
 }
+
+// SlashCommands says whether driven sessions' prompts may run the agent's own commands: yes unless turned off.
+func (c Config) SlashCommands() bool { return c.AllowSlashCommands == nil || *c.AllowSlashCommands }

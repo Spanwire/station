@@ -95,7 +95,9 @@ type Options struct {
 	RunnerReason string                 // why it is not ACP
 	Roots        []string
 	AllowBypass  bool
-	AllowHTTP    bool // a session token's MCP address may be plain http as config.CheckURL allows it
+	// NoSlashCommands refuses prompts that start with "/" (the station's allowSlashCommands is false).
+	NoSlashCommands bool
+	AllowHTTP       bool // a session token's MCP address may be plain http as config.CheckURL allows it
 	// AwaitListing holds a session's messages until Listed says a snapshot listing it reached Spanwire, which drops
 	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
 	AwaitListing bool
@@ -192,14 +194,14 @@ func New(o Options) *Driver {
 	if o.Changed == nil {
 		o.Changed = func() {}
 	}
-	return &Driver{o: o, filter: agent.Filter{AllowBypass: o.AllowBypass}, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
+	return &Driver{o: o, filter: agent.Filter{AllowBypass: o.AllowBypass, NoSlashCommands: o.NoSlashCommands}, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
 }
 
 // Station is what the snapshot says about driven sessions on this station.
 func (d *Driver) Station() *wire.DrivenStation {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return &wire.DrivenStation{AllowBypass: d.o.AllowBypass, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: append([]string{}, d.o.Roots...)}
+	return &wire.DrivenStation{AllowBypass: d.o.AllowBypass, AllowSlashCommands: !d.o.NoSlashCommands, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: append([]string{}, d.o.Roots...)}
 }
 
 // UseRunner ends "installing": new sessions start with name from now on (with a, when it is a runner the driver
@@ -273,7 +275,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if n := len([]rune(a.Prompt)); n > run.MaxText {
 		return wire.StartResult{}, fmt.Errorf("%w: the prompt has %d characters; the most a station passes on is %d", agent.ErrRefused, n, run.MaxText)
 	}
-	if err := agent.CheckPromptText(a.Prompt); err != nil {
+	if err := d.filter.CheckPromptText(a.Prompt); err != nil {
 		return wire.StartResult{}, err
 	}
 	mode := a.Mode

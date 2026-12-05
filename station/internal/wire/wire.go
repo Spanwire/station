@@ -72,10 +72,12 @@ type Station struct {
 
 // DrivenStation is what a protocol 4 station says about its driven sessions.
 type DrivenStation struct {
-	AllowBypass  bool     `json:"allowBypass"`
-	Runner       string   `json:"runner"`       // "acp" or "stream-json"
-	RunnerReason string   `json:"runnerReason"` // why it fell back to stream-json; "" otherwise
-	Roots        []string `json:"roots"`        // the folders a driven session may start in, or below
+	AllowBypass bool `json:"allowBypass"`
+	// AllowSlashCommands: prompts that start with "/" (the agent's own commands) reach the agent.
+	AllowSlashCommands bool     `json:"allowSlashCommands"`
+	Runner             string   `json:"runner"`       // "acp" or "stream-json"
+	RunnerReason       string   `json:"runnerReason"` // why it fell back to stream-json; "" otherwise
+	Roots              []string `json:"roots"`        // the folders a driven session may start in, or below
 }
 
 type Session struct {

@@ -64,6 +64,8 @@ var KnownModes = []string{"default", "acceptEdits", "plan", "auto", "dontAsk", B
 // Filter decides what a driven session may receive and send.
 type Filter struct {
 	AllowBypass bool
+	// NoSlashCommands refuses a prompt that starts with "/": the station's owner turned the agent's own commands off.
+	NoSlashCommands bool
 	// Modes are the modes the agent offers (from session/new); KnownModes when nil or empty.
 	Modes func() []string
 }
@@ -127,7 +129,7 @@ func (f Filter) Inbound(m acp.Message, sessionID string, pending PendingRequests
 		if !m.IsRequest() {
 			return acp.Message{}, refuse("%s must be a request", m.Method)
 		}
-		text, err := promptText(p.Prompt)
+		text, err := f.promptText(p.Prompt)
 		if err != nil {
 			return acp.Message{}, err
 		}
@@ -203,12 +205,13 @@ func (p PromptParams) Text() string {
 	return strings.Join(parts, "\n")
 }
 
-// CheckPromptText refuses a prompt text that starts with "/", leading white space and invisible characters aside: the agent would take it as one of
-// its own commands, and some of them install programs that run without a permission asked (the adapter's /plugin,
-// /marketplace). No command is allowed from Spanwire; the station sets Remote Control itself, not through here.
-func CheckPromptText(text string) error {
-	if strings.HasPrefix(strings.TrimLeftFunc(text, blank), "/") {
-		return refuse("a prompt may not start with \"/\": the agent's own commands are not run from Spanwire")
+// CheckPromptText refuses a prompt text that starts with "/", leading white space and invisible characters aside,
+// when the station's owner turned slash commands off: the agent would take it as one of its own commands, and some
+// of them install programs that run without a permission asked (the adapter's /plugin, /marketplace). By default
+// they run: whoever may direct the station may run them (ADR 0012).
+func (f Filter) CheckPromptText(text string) error {
+	if f.NoSlashCommands && strings.HasPrefix(strings.TrimLeftFunc(text, blank), "/") {
+		return refuse("a prompt may not start with \"/\": the agent's own commands are off on this station")
 	}
 	return nil
 }
@@ -217,7 +220,7 @@ func CheckPromptText(text string) error {
 // may skip before a command.
 func blank(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }
 
-func promptText(blocks []contentBlock) ([]contentBlock, error) {
+func (f Filter) promptText(blocks []contentBlock) ([]contentBlock, error) {
 	if len(blocks) == 0 {
 		return nil, refuse("an empty prompt")
 	}
@@ -227,7 +230,7 @@ func promptText(blocks []contentBlock) ([]contentBlock, error) {
 		if b.Type != "text" {
 			return nil, refuse("a prompt may hold only text, not %q", b.Type)
 		}
-		if err := CheckPromptText(b.Text); err != nil {
+		if err := f.CheckPromptText(b.Text); err != nil {
 			return nil, err
 		}
 		n += utf8.RuneCountInString(b.Text)
