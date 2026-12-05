@@ -1,0 +1,126 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Registry is the list of the station's driven sessions, a JSON file in its data directory (mode 0600). It holds
+// no token: a session's MCP configuration lives in memory only (ADR 0011), and is asked of Spanwire again on resume.
+type Registry struct {
+	Path string
+	mu   sync.Mutex
+}
+
+// Entry is one driven session.
+type Entry struct {
+	SessionID     string    `json:"sessionId"`
+	Name          string    `json:"name"`
+	Folder        string    `json:"folder"`
+	Agent         string    `json:"agent"`  // "claude-code"
+	Runner        string    `json:"runner"` // "acp" or "stream-json"
+	Mode          string    `json:"mode"`
+	Model         *string   `json:"model"`
+	Created       time.Time `json:"created"`
+	Stopped       bool      `json:"stopped"`
+	StoppedReason string    `json:"stoppedReason,omitempty"`
+	RemoteControl bool      `json:"remoteControl"`
+}
+
+type registryFile struct {
+	Sessions []Entry `json:"sessions"`
+}
+
+// Load reads every entry, in the order they were first put; none when the file doesn't exist.
+func (r *Registry) Load() ([]Entry, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.load()
+}
+
+func (r *Registry) load() ([]Entry, error) {
+	data, err := os.ReadFile(r.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f registryFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, err
+	}
+	return f.Sessions, nil
+}
+
+// Put adds an entry, or replaces the one with its session id in place.
+func (r *Registry) Put(e Entry) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entries, err := r.load()
+	if err != nil {
+		return err
+	}
+	replaced := false
+	for i := range entries {
+		if entries[i].SessionID == e.SessionID {
+			entries[i], replaced = e, true
+		}
+	}
+	if !replaced {
+		entries = append(entries, e)
+	}
+	return r.save(entries)
+}
+
+// Delete removes the entry of a session id; a missing one is fine.
+func (r *Registry) Delete(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entries, err := r.load()
+	if err != nil {
+		return err
+	}
+	kept := entries[:0]
+	for _, e := range entries {
+		if e.SessionID != id {
+			kept = append(kept, e)
+		}
+	}
+	return r.save(kept)
+}
+
+// save replaces the file in one step, mode 0600 in a directory of mode 0700.
+func (r *Registry) save(entries []Entry) error {
+	if entries == nil {
+		entries = []Entry{}
+	}
+	data, err := json.MarshalIndent(registryFile{Sessions: entries}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(r.Path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(r.Path), ".sessions-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), r.Path)
+}

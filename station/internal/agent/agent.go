@@ -1,0 +1,61 @@
+// Package agent runs driven sessions: an agent process per session, spoken to in the Agent Client Protocol (ACP)
+// whatever the tool speaks underneath, its messages filtered both ways (filter.go) and relayed to Spanwire.
+// Runners (acprunner, streamjson) implement Agent; the process layer (proc.go) is what the supervisor holds.
+package agent
+
+import (
+	"context"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// StartSpec is a new driven session. Folder is checked against the station's roots already.
+type StartSpec struct {
+	Name          string
+	Folder        string
+	Mode          string
+	Model         *string
+	Prompt        string
+	MCP           *wire.SessionMCP // Spanwire's MCP server with the session token: in memory only
+	RemoteControl bool
+}
+
+// ResumeSpec continues a session whose process ended: its folder, mode and Remote Control as they were.
+type ResumeSpec struct {
+	SessionID     string
+	Folder        string
+	Mode          string
+	Model         *string
+	MCP           *wire.SessionMCP
+	RemoteControl bool
+}
+
+// Agent runs driven sessions of one tool and speaks ACP to the station, whatever it speaks underneath.
+type Agent interface {
+	// Start starts a new session and sends its first prompt, if any.
+	Start(ctx context.Context, spec StartSpec) (Session, error)
+	// Resume continues a session whose process ended (session/resume: no replay).
+	Resume(ctx context.Context, spec ResumeSpec) (Session, error)
+	// Attach takes a session over whose process a supervisor still holds, from the line after afterSeq.
+	Attach(ctx context.Context, sessionID string, afterSeq int64) (Session, error)
+	Name() string // "acp" or "stream-json"
+}
+
+// Session is one running driven session.
+type Session interface {
+	ID() string
+	Modes() []string                               // the modes the agent offers
+	Send(ctx context.Context, m acp.Message) error // client→agent, filtered already
+	Messages() <-chan Item                         // agent→client, in order; closed when the process ended
+	Done() <-chan struct{}
+	Err() error                      // why the process ended, after Done
+	Close(ctx context.Context) error // SIGTERM to its process group, SIGKILL after KillAfter
+	Detach()                         // stop following; the process runs on (a station that shuts down)
+}
+
+// Item is one agent→client message, with the seq of the process line it came from.
+type Item struct {
+	Seq     int64
+	Message acp.Message
+}
