@@ -489,3 +489,36 @@ func TestRequestIDsDifferAcrossResume(t *testing.T) {
 		t.Fatalf("posted %d requests; the agent got: %s", posted, data)
 	}
 }
+
+// Two answers to one request at once: the first wins, the other is refused, and the agent gets one.
+func TestFirstAnswerWins(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"ask": {{Permission: "git push"}}}}, false)
+	id := f.start(t, "")
+	// both answers pass the filter before either goes on
+	var gate sync.WaitGroup
+	afterFilter = func() { gate.Done(); gate.Wait() }
+	defer func() { afterFilter = func() {} }()
+	for round := 0; round < 20; round++ {
+		f.send(t, id, prompt(id, fmt.Sprintf("sw-%d", round), "ask"))
+		waitFor(t, "waiting", func() bool { return f.session(t, id).Status == "waiting" })
+		r := f.session(t, id).Requests[0]
+		raw, _ := acp.Response(r.ID, json.RawMessage(`{"outcome":{"outcome":"selected","optionId":"allow-once"}}`)).Marshal()
+		errs := make(chan error, 2)
+		gate.Add(2)
+		for i := 0; i < 2; i++ {
+			go func() { errs <- f.d.Send(context.Background(), id, raw) }()
+		}
+		e1, e2 := <-errs, <-errs
+		if (e1 == nil) == (e2 == nil) {
+			t.Fatalf("round %d: %v, %v", round, e1, e2)
+		}
+		if err := errors.Join(e1, e2); !errors.Is(err, agent.ErrRefused) {
+			t.Fatalf("not a refusal: %v", err)
+		}
+		waitFor(t, "idle", func() bool { return f.session(t, id).Status == "idle" })
+	}
+	data, _ := os.ReadFile(f.log)
+	if n := strings.Count(string(data), `"result":{"outcome"`); n != 20 {
+		t.Fatalf("the agent got %d answers to 20 requests", n)
+	}
+}

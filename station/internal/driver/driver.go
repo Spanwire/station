@@ -640,15 +640,22 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 	if err != nil {
 		return err
 	}
+	if checked.IsResponse() {
+		afterFilter()
+	}
 	switch {
 	case checked.IsResponse():
 		d.mu.Lock()
 		r := l.requests[acp.IDKey(checked.ID)]
+		if r == nil { // another answer came first
+			d.mu.Unlock()
+			return fmt.Errorf("%w: the request %s was answered already", agent.ErrRefused, acp.IDKey(checked.ID))
+		}
 		delete(l.requests, acp.IDKey(checked.ID))
 		d.status(l)
-		release := r != nil && r.line > 0 && !l.holds(r.line)
+		release := r.line > 0 && !l.holds(r.line)
 		d.mu.Unlock()
-		if r != nil && r.orig != nil {
+		if r.orig != nil {
 			checked.ID = r.orig // the agent's own id, without the generation
 		}
 		if err := l.sess.Send(ctx, checked); err != nil {
@@ -674,6 +681,9 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 	}
 	return l.sess.Send(ctx, checked)
 }
+
+// afterFilter runs between the filter and passing an answer on: a test's hook.
+var afterFilter = func() {}
 
 type pending map[string]acp.Message
 
