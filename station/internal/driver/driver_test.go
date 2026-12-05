@@ -66,9 +66,11 @@ func (p *poster) find(parts ...string) (wire.ACPItem, bool) {
 type tokens struct {
 	mu    sync.Mutex
 	calls int
+	delay time.Duration
 }
 
 func (t *tokens) SessionToken(context.Context, string) (*wire.SessionMCP, error) {
+	time.Sleep(t.delay)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.calls++
@@ -520,5 +522,37 @@ func TestFirstAnswerWins(t *testing.T) {
 	data, _ := os.ReadFile(f.log)
 	if n := strings.Count(string(data), `"result":{"outcome"`); n != 20 {
 		t.Fatalf("the agent got %d answers to 20 requests", n)
+	}
+}
+
+// Two prompts to a stopped session at once resume it once, with one token, and both reach the agent.
+func TestConcurrentPromptsResumeOnce(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	f.tokens.delay = 300 * time.Millisecond
+	id := f.start(t, "")
+	if err := f.d.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 2)
+	for _, text := range []string{"one", "two"} {
+		raw, _ := prompt(id, "sw-"+text, text).Marshal()
+		go func() { errs <- f.d.Send(context.Background(), id, raw) }()
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "both echoes", func() bool {
+		_, one := f.post.find("echo: one")
+		_, two := f.post.find("echo: two")
+		return one && two
+	})
+	f.tokens.mu.Lock()
+	calls := f.tokens.calls
+	f.tokens.mu.Unlock()
+	data, _ := os.ReadFile(f.log)
+	if calls != 1 || strings.Count(string(data), `"session/resume"`) != 1 {
+		t.Fatalf("%d token calls, %d resumes", calls, strings.Count(string(data), `"session/resume"`))
 	}
 }

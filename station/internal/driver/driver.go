@@ -115,6 +115,7 @@ type Driver struct {
 	next  int64 // the driver's own request ids
 
 	unanswered map[string]string // a prompt whose turn the process's end cut off, by session
+	resuming   sync.Map          // session id → *sync.Mutex: one resume at a time per session
 }
 
 // live is a session with a process.
@@ -600,7 +601,7 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 			if _, err := d.filter.Inbound(m, sessionID, pending(nil)); err != nil {
 				return err
 			}
-			if l, err = d.resume(ctx, e); err != nil {
+			if l, err = d.resumeOnce(ctx, e); err != nil {
 				return err
 			}
 		case agent.MethodSetMode, agent.MethodSetConfigOption:
@@ -690,6 +691,24 @@ type pending map[string]acp.Message
 func (p pending) Lookup(id json.RawMessage) (acp.Message, bool) {
 	m, ok := p[acp.IDKey(id)]
 	return m, ok
+}
+
+// resumeOnce resumes a stopped session unless another call did meanwhile: two prompts at once start one process
+// and ask one token.
+func (d *Driver) resumeOnce(ctx context.Context, e agent.Entry) (*live, error) {
+	mu, _ := d.resuming.LoadOrStore(e.SessionID, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	d.mu.Lock()
+	l := d.live[e.SessionID]
+	d.mu.Unlock()
+	if l != nil {
+		return l, nil
+	}
+	if fresh, ok := d.entry(e.SessionID); ok {
+		e = fresh
+	}
+	return d.resume(ctx, e)
 }
 
 // resume starts a stopped session's process again with a fresh token, and sends the prompt it was working on when
@@ -992,7 +1011,7 @@ func (d *Driver) recover(ctx context.Context) {
 			}
 		}
 		if err == nil {
-			_, err = d.resume(ctx, e)
+			_, err = d.resumeOnce(ctx, e)
 		}
 		if err != nil {
 			reason := "not resumed after the station restarted: " + agent.Redact(err.Error())
