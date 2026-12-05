@@ -24,42 +24,50 @@ func TestRecorded(t *testing.T) {
 		t.Fatal("no recordings")
 	}
 	for _, f := range files {
-		t.Run(filepath.Base(f), func(t *testing.T) {
-			data, err := os.ReadFile(f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tr := NewTranslator("8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84")
-			tr.prompts = append(tr.prompts, queuedPrompt{id: json.RawMessage(`"sw-1"`)}, queuedPrompt{id: json.RawMessage(`"sw-2"`)}, queuedPrompt{id: json.RawMessage(`"sw-3"`)})
-			var out []json.RawMessage
-			sc := bufio.NewScanner(bytes.NewReader(data))
-			sc.Buffer(nil, 16<<20)
-			for sc.Scan() {
-				msgs, _, err := tr.ToACP(sc.Bytes())
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, m := range msgs {
-					b, _ := m.Marshal()
-					out = append(out, b)
-				}
-			}
-			got, _ := json.MarshalIndent(out, "", "  ")
-			golden := strings.TrimSuffix(f, ".jsonl") + ".acp.json"
-			if *update {
-				if err := os.WriteFile(golden, append(got, '\n'), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			want, err := os.ReadFile(golden)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(bytes.TrimSpace(want)) != string(got) {
-				t.Fatalf("%s differs from %s (run with -update and review the diff)", f, golden)
-			}
-		})
+		t.Run(filepath.Base(f), func(t *testing.T) { checkRecording(t, f) })
 	}
+}
+
+// checkRecording translates one recording and compares it with its golden file, which -update writes.
+func checkRecording(t *testing.T, f string) {
+	got, _ := json.MarshalIndent(translateRecording(t, f), "", "  ")
+	golden := strings.TrimSuffix(f, ".jsonl") + ".acp.json"
+	if *update {
+		if err := os.WriteFile(golden, append(got, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(bytes.TrimSpace(want)) != string(got) {
+		t.Fatalf("%s differs from %s (run with -update and review the diff)", f, golden)
+	}
+}
+
+// translateRecording is what the translator makes of every line of a recording, three prompts waiting.
+func translateRecording(t *testing.T, f string) []json.RawMessage {
+	data, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := NewTranslator("8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84")
+	tr.prompts = append(tr.prompts, queuedPrompt{id: json.RawMessage(`"sw-1"`)}, queuedPrompt{id: json.RawMessage(`"sw-2"`)}, queuedPrompt{id: json.RawMessage(`"sw-3"`)})
+	var out []json.RawMessage
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(nil, 16<<20)
+	for sc.Scan() {
+		msgs, _, err := tr.ToACP(sc.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range msgs {
+			b, _ := m.Marshal()
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 func TestPermissionRoundTrip(t *testing.T) {
