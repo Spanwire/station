@@ -36,6 +36,14 @@ import (
 // version is set at build time: -ldflags "-X main.version=v0.1.0".
 var version = "dev"
 
+// The service manager (systemd, launchd) as install, uninstall, status and sessions reach it; tests replace it.
+var (
+	installService   = service.Install
+	uninstallService = service.Uninstall
+	serviceStatus    = service.Status
+	runService       = service.Run
+)
+
 const usage = `station connects this machine's Claude Code sessions to Spanwire.
 
   STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
@@ -287,14 +295,14 @@ func install(args []string, out io.Writer) error {
 	}
 	sessions := sp
 	sessions.Sessions = true
-	if err := service.Install(sessions); err != nil {
+	if err := installService(sessions); err != nil {
 		return fmt.Errorf("installing the service for driven sessions: %w", err)
 	}
-	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.SessionsName(*name), service.Status(sessions))
-	if err := service.Install(sp); err != nil {
+	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.SessionsName(*name), serviceStatus(sessions))
+	if err := installService(sp); err != nil {
 		return fmt.Errorf("installing the service: %w", err)
 	}
-	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.Name(*name), service.Status(sp))
+	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.Name(*name), serviceStatus(sp))
 	if !root() && isLinux() {
 		fmt.Fprintf(out, "note: so it keeps running after you log out: sudo loginctl enable-linger %s\n", os.Getenv("USER"))
 	}
@@ -315,13 +323,13 @@ func uninstall(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := service.Uninstall(sp); err != nil {
+	if err := uninstallService(sp); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "removed the service %s\n", service.Name(*name))
 	sessions := sp
 	sessions.Sessions = true
-	if err := service.Uninstall(sessions); err != nil {
+	if err := uninstallService(sessions); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "removed the service %s, which ended the driven sessions\n", service.SessionsName(*name))
@@ -356,10 +364,10 @@ func status(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "service   %s: %s\n", service.Name(*name), service.Status(sp))
+	fmt.Fprintf(out, "service   %s: %s\n", service.Name(*name), serviceStatus(sp))
 	sessions := sp
 	sessions.Sessions = true
-	fmt.Fprintf(out, "service   %s: %s\n", service.SessionsName(*name), service.Status(sessions))
+	fmt.Fprintf(out, "service   %s: %s\n", service.SessionsName(*name), serviceStatus(sessions))
 	return nil
 }
 
@@ -437,7 +445,7 @@ func sessionsCmd(args []string) error {
 		return err
 	}
 	sp.Sessions = true
-	return service.Run(sp, func(ctx context.Context) error { return supervisor.Serve(ctx, station.SocketPath(cfg), log) })
+	return runService(sp, func(ctx context.Context) error { return supervisor.Serve(ctx, station.SocketPath(cfg), log) })
 }
 
 func snapshotCmd(args []string, out io.Writer) error {
