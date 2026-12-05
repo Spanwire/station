@@ -40,7 +40,10 @@ func useFakeServices(t *testing.T) *fakeServices {
 		f.installed = append(f.installed, sp)
 		return nil
 	}
-	uninstallService = func(sp service.Spec) error { f.removed = append(f.removed, sp); return nil }
+	uninstallService = func(sp service.Spec) error {
+		f.removed = append(f.removed, sp)
+		return nil
+	}
 	serviceStatus = func(sp service.Spec) string {
 		if f.status != nil {
 			return f.status(sp)
