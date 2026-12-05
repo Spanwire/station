@@ -21,7 +21,7 @@ import (
 // The environment of the helper process.
 const (
 	EnvRun     = "SPANWIRE_FAKEAGENT"         // set: run the fake instead of the tests
-	EnvMode    = "SPANWIRE_FAKEAGENT_MODE"    // acp (default), echo, lines, longline, ignoreterm
+	EnvMode    = "SPANWIRE_FAKEAGENT_MODE"    // acp (default), echo, lines, longline, ignoreterm, streamjson
 	EnvSize    = "SPANWIRE_FAKEAGENT_SIZE"    // lines: how many; longline: how many characters
 	EnvScript  = "SPANWIRE_FAKEAGENT_SCRIPT"  // acp: a Script as JSON
 	EnvLog     = "SPANWIRE_FAKEAGENT_LOG"     // a file every received line is appended to
@@ -82,6 +82,8 @@ func RunIfAsked() {
 		for {
 			time.Sleep(time.Hour) // not select{}: with nothing else running, Go would end it as a deadlock
 		}
+	case "streamjson":
+		streamJSON(out)
 	default:
 		(&agent{out: out, waiting: map[string]chan json.RawMessage{}}).run()
 	}
@@ -334,4 +336,54 @@ func (a *agent) turn(ctx context.Context, text string) string {
 		}
 	}
 	return "end_turn"
+}
+
+// streamJSON stands in for claude -p in stream-json: it answers each user line with an echo and a result, each
+// control request with success, and asks for permission when the prompt is "ask".
+func streamJSON(out *bufio.Writer) {
+	session := os.Getenv(EnvSession)
+	emit := func(v any) {
+		data, _ := json.Marshal(v)
+		out.Write(append(data, '\n'))
+		out.Flush()
+	}
+	in := bufio.NewReaderSize(os.Stdin, 1<<20)
+	for {
+		line, err := in.ReadBytes('\n')
+		if len(line) > 0 {
+			record(line)
+			var m struct {
+				Type      string `json:"type"`
+				RequestID string `json:"request_id"`
+				Message   struct {
+					Content string `json:"content"`
+				} `json:"message"`
+				Response struct {
+					Response struct {
+						Behavior string `json:"behavior"`
+					} `json:"response"`
+				} `json:"response"`
+			}
+			_ = json.Unmarshal(line, &m)
+			switch m.Type {
+			case "user":
+				emit(map[string]any{"type": "system", "subtype": "init", "session_id": session, "permissionMode": "auto"})
+				emit(map[string]any{"type": "user", "isReplay": true, "session_id": session, "parent_tool_use_id": nil, "message": map[string]any{"role": "user", "content": m.Message.Content}})
+				if m.Message.Content == "ask" {
+					emit(map[string]any{"type": "control_request", "request_id": "perm-1", "request": map[string]any{"subtype": "can_use_tool", "tool_name": "Bash", "input": map[string]string{"command": "ls"}, "tool_use_id": "toolu_1"}})
+					continue
+				}
+				emit(map[string]any{"type": "assistant", "session_id": session, "parent_tool_use_id": nil, "message": map[string]any{"role": "assistant", "content": []any{map[string]string{"type": "text", "text": "echo: " + m.Message.Content}}}})
+				emit(map[string]any{"type": "result", "subtype": "success", "stop_reason": "end_turn", "session_id": session})
+			case "control_request":
+				emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": m.RequestID}})
+			case "control_response":
+				emit(map[string]any{"type": "assistant", "session_id": session, "parent_tool_use_id": nil, "message": map[string]any{"role": "assistant", "content": []any{map[string]string{"type": "text", "text": "permission: " + m.Response.Response.Behavior}}}})
+				emit(map[string]any{"type": "result", "subtype": "success", "stop_reason": "end_turn", "session_id": session})
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }

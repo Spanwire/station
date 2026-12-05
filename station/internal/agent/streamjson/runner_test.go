@@ -1,0 +1,115 @@
+package streamjson
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+func TestMain(m *testing.M) {
+	fakeagent.RunIfAsked()
+	os.Exit(m.Run())
+}
+
+func setup(t *testing.T) (agent.Agent, string, string) {
+	t.Helper()
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	log := filepath.Join(t.TempDir(), "received.jsonl")
+	exe, _ := os.Executable()
+	r := New(Config{Claude: exe, Roots: []string{root}, Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvMode + "=streamjson", fakeagent.EnvLog + "=" + log}}, agent.Direct())
+	return r, root, log
+}
+
+// next waits for the next message that is not only a handled line.
+func next(t *testing.T, ctx context.Context, s agent.Session) agent.Item {
+	t.Helper()
+	for {
+		select {
+		case it, ok := <-s.Messages():
+			if !ok {
+				t.Fatalf("ended: %v", s.Err())
+			}
+			if it.Message.JSONRPC != "" {
+				return it
+			}
+		case <-ctx.Done():
+			t.Fatal("no message")
+		}
+	}
+}
+
+func TestStreamJSONPromptAndPermission(t *testing.T) {
+	r, root, log := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s, err := r.Start(ctx, agent.StartSpec{Folder: root, RemoteControl: true, MCP: &wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: "sw_ExampleTokenNotReal"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	if !agent.ValidSessionID(s.ID()) {
+		t.Fatalf("id %q", s.ID())
+	}
+	p, _ := acp.NewRequest(json.RawMessage(`"sw-1"`), agent.MethodPrompt, agent.TextPrompt(s.ID(), "hello"))
+	if err := s.Send(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	var said string
+	for {
+		it := next(t, ctx, s)
+		if it.Message.IsResponse() {
+			if acp.IDKey(it.Message.ID) != `"sw-1"` {
+				t.Fatalf("answer %+v", it.Message)
+			}
+			break
+		}
+		if strings.Contains(string(it.Message.Params), "agent_message_chunk") {
+			said = string(it.Message.Params)
+		}
+	}
+	if !strings.Contains(said, "echo: hello") {
+		t.Fatalf("said %s", said)
+	}
+	p, _ = acp.NewRequest(json.RawMessage(`"sw-2"`), agent.MethodPrompt, agent.TextPrompt(s.ID(), "ask"))
+	_ = s.Send(ctx, p)
+	var ask agent.Item
+	for ask.Message.Method != agent.MethodRequestPermission {
+		ask = next(t, ctx, s)
+	}
+	_ = s.Send(ctx, acp.Response(ask.Message.ID, json.RawMessage(`{"outcome":{"outcome":"selected","optionId":"allow-once"}}`)))
+	for {
+		it := next(t, ctx, s)
+		if strings.Contains(string(it.Message.Params), "permission: allow") {
+			break
+		}
+	}
+	data, _ := os.ReadFile(log)
+	if !strings.Contains(string(data), `"enabled":true,"subtype":"remote_control"`) || strings.Contains(string(data), "sw_ExampleTokenNotReal") {
+		t.Fatalf("sent %s", data)
+	}
+}
+
+func TestStreamJSONRefusesOutsideRoots(t *testing.T) {
+	r, _, _ := setup(t)
+	if _, err := r.Start(context.Background(), agent.StartSpec{Folder: "/etc"}); err == nil {
+		t.Fatal("started in /etc")
+	}
+}
+
+func TestLongLine(t *testing.T) {
+	text := strings.Repeat("x", 3<<20)
+	line, _ := json.Marshal(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{"role": "assistant", "content": []any{map[string]string{"type": "text", "text": text}}}})
+	msgs, _, err := NewTranslator("s").ToACP(line)
+	if err != nil || len(msgs) != 1 || !strings.Contains(string(msgs[0].Params), text) {
+		t.Fatalf("%d messages, %v", len(msgs), err)
+	}
+}
