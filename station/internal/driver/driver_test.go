@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -409,5 +410,17 @@ func TestHistorySeq(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(older); strings.Contains(string(raw), `"seq"`) {
 		t.Fatalf("an older page names a seq: %s", raw)
+	}
+}
+
+// A start's prompt is held to the filter's rules too: a slash command never reaches the adapter.
+func TestStartRefusesSlashCommand(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	_, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: " /plugin install evil@market", Name: "devbox-1", DrivenStart: &wire.DrivenStart{Driven: true}})
+	if !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("started with a slash command: %v", err)
+	}
+	if n := len(f.d.Sessions(context.Background())); n != 0 {
+		t.Fatalf("%d sessions", n)
 	}
 }

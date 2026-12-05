@@ -209,6 +209,9 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if n := len([]rune(a.Prompt)); n > run.MaxText {
 		return wire.StartResult{}, fmt.Errorf("%w: the prompt has %d characters; the most a station passes on is %d", agent.ErrRefused, n, run.MaxText)
 	}
+	if err := agent.CheckPromptText(a.Prompt); err != nil {
+		return wire.StartResult{}, err
+	}
 	mode := a.Mode
 	if mode == "" {
 		mode = agent.DefaultMode
