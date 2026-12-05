@@ -3,14 +3,11 @@ package agent
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -82,170 +79,8 @@ var KillAfter = 10 * time.Second
 // ErrUnknownProc is Attach for a key the spawner doesn't hold.
 var ErrUnknownProc = errors.New("no such agent process")
 
-// Buffer keeps the last lines of a process, and the pinned ones however old, and hands them to followers.
-type Buffer struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	lines  []Line
-	bytes  int
-	last   int64
-	closed bool
-	pinned map[int64]Line
-}
-
-// NewBuffer is an empty buffer.
-func NewBuffer() *Buffer {
-	b := &Buffer{pinned: map[int64]Line{}}
-	b.cond = sync.NewCond(&b.mu)
-	return b
-}
-
 // ErrNotKept is Pin for a line the buffer no longer holds.
 var ErrNotKept = errors.New("the line is no longer kept")
-
-// Pin keeps the line seq until Unpin, and hands it to every follower that starts after it.
-func (b *Buffer) Pin(seq int64) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if _, ok := b.pinned[seq]; ok {
-		return nil
-	}
-	i, ok := slices.BinarySearchFunc(b.lines, seq, func(l Line, s int64) int { return cmp.Compare(l.Seq, s) })
-	if !ok {
-		return ErrNotKept
-	}
-	b.pinned[seq] = b.lines[i]
-	if len(b.pinned) > MaxPinned {
-		delete(b.pinned, slices.Min(slices.Collect(maps.Keys(b.pinned))))
-	}
-	return nil
-}
-
-// Unpin lets a pinned line go.
-func (b *Buffer) Unpin(seq int64) {
-	b.mu.Lock()
-	delete(b.pinned, seq)
-	b.mu.Unlock()
-}
-
-// pinnedUpTo is the pinned lines up to seq, oldest first. With b.mu held.
-func (b *Buffer) pinnedUpTo(seq int64) []Line {
-	var out []Line
-	for s, l := range b.pinned {
-		if s <= seq {
-			out = append(out, l)
-		}
-	}
-	slices.SortFunc(out, func(x, y Line) int { return cmp.Compare(x.Seq, y.Seq) })
-	return out
-}
-
-// Append adds a line and returns its seq.
-func (b *Buffer) Append(data []byte) int64 {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.last++
-	b.lines = append(b.lines, Line{Seq: b.last, Data: data})
-	b.bytes += len(data)
-	for len(b.lines) > 1 && (len(b.lines) > KeepLines || b.bytes > KeepBytes) {
-		b.bytes -= len(b.lines[0].Data)
-		b.lines[0] = Line{}
-		b.lines = b.lines[1:]
-	}
-	b.cond.Broadcast()
-	return b.last
-}
-
-// Close says no line will follow.
-func (b *Buffer) Close() {
-	b.mu.Lock()
-	b.closed = true
-	b.cond.Broadcast()
-	b.mu.Unlock()
-}
-
-// Last is the seq of the newest line.
-func (b *Buffer) Last() int64 {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.last
-}
-
-// Follow delivers the pinned lines up to afterSeq, then the lines after afterSeq and every new one, until the buffer
-// is closed and drained or stop is called. A follower that falls more than the buffer behind continues at the
-// oldest line kept, after the pinned lines it skipped.
-func (b *Buffer) Follow(afterSeq int64) (lines <-chan Line, stop func()) {
-	ch := make(chan Line, 64)
-	quit := make(chan struct{})
-	var once sync.Once
-	stop = func() {
-		once.Do(func() {
-			close(quit)
-			b.mu.Lock()
-			b.cond.Broadcast()
-			b.mu.Unlock()
-		})
-	}
-	go func() {
-		defer close(ch)
-		cursor := afterSeq
-		b.mu.Lock()
-		early := b.pinnedUpTo(afterSeq)
-		b.mu.Unlock()
-		for _, l := range early {
-			select {
-			case ch <- l:
-			case <-quit:
-				return
-			}
-		}
-		for {
-			b.mu.Lock()
-			for b.last <= cursor && !b.closed && !stopped(quit) {
-				b.cond.Wait()
-			}
-			if stopped(quit) || (b.last <= cursor && b.closed) {
-				b.mu.Unlock()
-				return
-			}
-			var batch []Line
-			for _, l := range b.pinnedUpTo(b.lines[0].Seq - 1) { // pinned lines the buffer no longer reaches
-				if l.Seq > cursor {
-					batch = append(batch, l)
-				}
-			}
-			for _, l := range b.lines {
-				if l.Seq > cursor {
-					batch = append(batch, l)
-				}
-			}
-			b.mu.Unlock()
-			for _, l := range batch {
-				select {
-				case ch <- l:
-					cursor = l.Seq
-				case <-quit:
-					return
-				}
-			}
-			if len(batch) == 0 { // everything after the cursor fell out of the buffer
-				b.mu.Lock()
-				cursor = b.last
-				b.mu.Unlock()
-			}
-		}
-	}()
-	return ch, stop
-}
-
-func stopped(c chan struct{}) bool {
-	select {
-	case <-c:
-		return true
-	default:
-		return false
-	}
-}
 
 // Child is a running agent process: its stdout goes line by line into a Buffer.
 type Child struct {
@@ -271,23 +106,32 @@ func StartChild(p ProcSpec) (*Child, error) {
 		return nil, err
 	}
 	c := &Child{Key: p.Key, proc: proc, buf: NewBuffer(), done: make(chan struct{})}
+	go c.watch()
+	return c, nil
+}
+
+// watch reads the child's output until it ends, then notes how it ended and closes its buffer and done.
+func (c *Child) watch() {
 	var readers sync.WaitGroup
 	readers.Add(2)
-	go func() { defer readers.Done(); readLines(proc.Stdout, c.buf.Append) }()
-	go func() { defer readers.Done(); c.readStderr(proc.Stderr) }()
 	go func() {
-		readers.Wait()
-		err := proc.Wait()
-		c.mu.Lock()
-		if err != nil {
-			c.exitErr = &ExitError{Err: err, Stderr: strings.TrimSpace(string(c.stderr))}
-		}
-		c.endedAt = time.Now()
-		c.mu.Unlock()
-		c.buf.Close()
-		close(c.done)
+		defer readers.Done()
+		readLines(c.proc.Stdout, c.buf.Append)
 	}()
-	return c, nil
+	go func() {
+		defer readers.Done()
+		c.readStderr(c.proc.Stderr)
+	}()
+	readers.Wait()
+	err := c.proc.Wait()
+	c.mu.Lock()
+	if err != nil {
+		c.exitErr = &ExitError{Err: err, Stderr: strings.TrimSpace(string(c.stderr))}
+	}
+	c.endedAt = time.Now()
+	c.mu.Unlock()
+	c.buf.Close()
+	close(c.done)
 }
 
 // readLines calls add for every complete, non-empty line of r, without its newline. A line over MaxLine is
@@ -417,7 +261,11 @@ func (v *view) Done() <-chan struct{}           { return v.c.Done() }
 func (v *view) ExitErr() error                  { return v.c.ExitErr() }
 func (v *view) Detach()                         { v.stop() }
 func (v *view) Pin(seq int64) error             { return v.c.buf.Pin(seq) }
-func (v *view) Unpin(seq int64) error           { v.c.buf.Unpin(seq); return nil }
+
+func (v *view) Unpin(seq int64) error {
+	v.c.buf.Unpin(seq)
+	return nil
+}
 
 // ExitError is a process that ended with an error, with the end of what it wrote to stderr.
 type ExitError struct {
@@ -479,51 +327,4 @@ func Terminate(p Proc, grace time.Duration) error {
 	case <-time.After(10 * time.Second):
 		return errors.New("the agent process did not end after SIGKILL")
 	}
-}
-
-// Direct holds agent processes in the station's own process: used when no supervisor runs, and in tests.
-func Direct() Spawner { return &direct{children: map[string]*Child{}} }
-
-type direct struct {
-	mu       sync.Mutex
-	children map[string]*Child
-}
-
-func (d *direct) Spawn(_ context.Context, p ProcSpec) (Proc, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if c, ok := d.children[p.Key]; ok && c.Running() {
-		return nil, fmt.Errorf("an agent process for %s runs already", p.Key)
-	}
-	for k, c := range d.children {
-		if c.Stale(time.Now()) {
-			delete(d.children, k)
-		}
-	}
-	c, err := StartChild(p)
-	if err != nil {
-		return nil, err
-	}
-	d.children[p.Key] = c
-	return c.Follow(0), nil
-}
-
-func (d *direct) Attach(_ context.Context, key string, afterSeq int64) (Proc, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	c, ok := d.children[key]
-	if !ok {
-		return nil, ErrUnknownProc
-	}
-	return c.Follow(afterSeq), nil
-}
-
-func (d *direct) List(context.Context) ([]ProcInfo, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	var out []ProcInfo
-	for _, c := range d.children {
-		out = append(out, c.Info())
-	}
-	return out, nil
 }

@@ -54,6 +54,11 @@ type Session interface {
 	Err() error                      // why the process ended, after Done
 	Close(ctx context.Context) error // SIGTERM to its process group, SIGKILL after KillAfter
 	Detach()                         // stop following; the process runs on (a station that shuts down)
+	Pinner
+}
+
+// Pinner keeps process lines for a later Attach.
+type Pinner interface {
 	// Pin keeps the process line lineSeq for a later Attach, which hands it over first: it holds a request the
 	// agent waits on, so a restarted station knows it again. Unpin once it is answered.
 	Pin(lineSeq int64) error

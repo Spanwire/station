@@ -15,11 +15,11 @@ func CheckFolder(folder string, roots []string) (string, error) {
 	if folder == "" || !filepath.IsAbs(folder) {
 		return "", fmt.Errorf("%w: the folder %q is not an absolute path", ErrRefused, folder)
 	}
-	real, err := filepath.EvalSymlinks(filepath.Clean(folder))
+	dir, err := filepath.EvalSymlinks(filepath.Clean(folder))
 	if err != nil {
 		return "", fmt.Errorf("the folder %s: %w", folder, err)
 	}
-	if info, err := os.Stat(real); err != nil || !info.IsDir() {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return "", fmt.Errorf("%s is not a folder", folder)
 	}
 	for _, root := range roots {
@@ -27,8 +27,8 @@ func CheckFolder(folder string, roots []string) (string, error) {
 		if err != nil {
 			continue
 		}
-		if real == r || strings.HasPrefix(real, strings.TrimSuffix(r, string(filepath.Separator))+string(filepath.Separator)) {
-			return real, nil
+		if dir == r || strings.HasPrefix(dir, strings.TrimSuffix(r, string(filepath.Separator))+string(filepath.Separator)) {
+			return dir, nil
 		}
 	}
 	return "", fmt.Errorf("%w: %s is not in one of the station's folders (%s)", ErrRefused, folder, strings.Join(roots, ", "))

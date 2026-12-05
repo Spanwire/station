@@ -199,7 +199,6 @@ func (s *server) serve(ctx context.Context, c net.Conn) {
 		}
 	}()
 	for l := range proc.Lines() {
-		l := l
 		if send(reply{Line: &l}) != nil {
 			proc.Detach()
 			return

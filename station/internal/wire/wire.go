@@ -18,7 +18,7 @@ const (
 	PathCommands = "/station/v1/commands" // GET: a text/event-stream of `command` events
 	PathSnapshot = "/station/v1/snapshot" // POST a Snapshot: 204
 	PathResults  = "/station/v1/results/" // POST a Result to PathResults + <command id>: 204
-	// protocol 4
+	// Protocol 4 adds these.
 	PathACP          = "/station/v1/acp"           // POST an ACPBatch: 204
 	PathSessionToken = "/station/v1/session-token" // POST a SessionTokenRequest: a SessionTokenResult
 )

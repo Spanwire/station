@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,23 +96,10 @@ func (f Filter) Inbound(m acp.Message, sessionID string, pending PendingRequests
 	if m.IsResponse() {
 		return f.answer(m, pending)
 	}
-	if m.IsRequest() && m.StationID() {
-		return acp.Message{}, refuse("ids starting with %q are the station's own", acp.StationPrefix)
+	if err := relayable(m); err != nil {
+		return acp.Message{}, err
 	}
-	switch {
-	case slices.Contains(stationOnly, m.Method):
-		return acp.Message{}, refuse("%s is done by the station, never relayed", m.Method)
-	case strings.HasPrefix(m.Method, "_"):
-		return acp.Message{}, refuse("extension methods (%s) are not relayed", m.Method)
-	}
-	var p struct {
-		SessionID string          `json:"sessionId"`
-		Prompt    []contentBlock  `json:"prompt"`
-		ModeID    string          `json:"modeId"`
-		ConfigID  string          `json:"configId"`
-		Type      string          `json:"type"`
-		Value     json.RawMessage `json:"value"`
-	}
+	var p inboundParams
 	if len(m.Params) > 0 {
 		if err := json.Unmarshal(m.Params, &p); err != nil {
 			return acp.Message{}, refuse("%s: params: %v", m.Method, err)
@@ -122,61 +108,99 @@ func (f Filter) Inbound(m acp.Message, sessionID string, pending PendingRequests
 	if p.SessionID != "" && p.SessionID != sessionID {
 		return acp.Message{}, refuse("%s names another session", m.Method)
 	}
-	out := acp.Message{JSONRPC: acp.Version, ID: m.ID, Method: m.Method}
-	var params any
-	switch m.Method {
-	case MethodPrompt:
-		if !m.IsRequest() {
-			return acp.Message{}, refuse("%s must be a request", m.Method)
-		}
-		text, err := f.promptText(p.Prompt)
-		if err != nil {
-			return acp.Message{}, err
-		}
-		params = PromptParams{SessionID: sessionID, Prompt: text}
-	case MethodCancel:
-		if !m.IsNotification() {
-			return acp.Message{}, refuse("%s must be a notification", m.Method)
-		}
-		params = struct {
-			SessionID string `json:"sessionId"`
-		}{sessionID}
-	case MethodSetMode:
-		if !m.IsRequest() {
-			return acp.Message{}, refuse("%s must be a request", m.Method)
-		}
-		if err := f.CheckMode(p.ModeID); err != nil {
-			return acp.Message{}, err
-		}
-		params = struct {
-			SessionID string `json:"sessionId"`
-			ModeID    string `json:"modeId"`
-		}{sessionID, p.ModeID}
-	case MethodSetConfigOption:
-		if !m.IsRequest() {
-			return acp.Message{}, refuse("%s must be a request", m.Method)
-		}
-		if !slices.Contains(ConfigOptions, p.ConfigID) {
-			return acp.Message{}, refuse("the setting %q can't be changed from Spanwire (only %s)", p.ConfigID, strings.Join(ConfigOptions, ", "))
-		}
-		var value string
-		if p.Type != "" || json.Unmarshal(p.Value, &value) != nil || value == "" || len(value) > 200 {
-			return acp.Message{}, refuse("%s %s: the value must be a short string", m.Method, p.ConfigID)
-		}
-		params = struct {
-			SessionID string `json:"sessionId"`
-			ConfigID  string `json:"configId"`
-			Value     string `json:"value"`
-		}{sessionID, p.ConfigID, value}
-	default:
-		return acp.Message{}, refuse("%s is not relayed to a session", m.Method)
+	params, err := f.inboundParams(m, p, sessionID)
+	if err != nil {
+		return acp.Message{}, err
 	}
 	data, err := json.Marshal(params)
 	if err != nil {
 		return acp.Message{}, err
 	}
-	out.Params = data
-	return out, nil
+	return acp.Message{JSONRPC: acp.Version, ID: m.ID, Method: m.Method, Params: data}, nil
+}
+
+// relayable refuses what a client may never send: the station's own ids and methods, and extensions.
+func relayable(m acp.Message) error {
+	switch {
+	case m.IsRequest() && m.StationID():
+		return refuse("ids starting with %q are the station's own", acp.StationPrefix)
+	case slices.Contains(stationOnly, m.Method):
+		return refuse("%s is done by the station, never relayed", m.Method)
+	case strings.HasPrefix(m.Method, "_"):
+		return refuse("extension methods (%s) are not relayed", m.Method)
+	}
+	return nil
+}
+
+// inboundParams are the params of every method a client may send a session.
+type inboundParams struct {
+	SessionID string          `json:"sessionId"`
+	Prompt    []contentBlock  `json:"prompt"`
+	ModeID    string          `json:"modeId"`
+	ConfigID  string          `json:"configId"`
+	Type      string          `json:"type"`
+	Value     json.RawMessage `json:"value"`
+}
+
+// inboundParams are the params relayed for m: only what the method allows, checked, for this session.
+func (f Filter) inboundParams(m acp.Message, p inboundParams, sessionID string) (any, error) {
+	type session struct {
+		SessionID string `json:"sessionId"`
+	}
+	switch m.Method {
+	case MethodPrompt:
+		if !m.IsRequest() {
+			return nil, refuse("%s must be a request", m.Method)
+		}
+		text, err := f.promptText(p.Prompt)
+		if err != nil {
+			return nil, err
+		}
+		return PromptParams{SessionID: sessionID, Prompt: text}, nil
+	case MethodCancel:
+		if !m.IsNotification() {
+			return nil, refuse("%s must be a notification", m.Method)
+		}
+		return session{sessionID}, nil
+	case MethodSetMode:
+		return f.setModeParams(m, p, sessionID)
+	case MethodSetConfigOption:
+		return setConfigParams(m, p, sessionID)
+	}
+	return nil, refuse("%s is not relayed to a session", m.Method)
+}
+
+// setModeParams are a set_mode's params: a mode the station allows.
+func (f Filter) setModeParams(m acp.Message, p inboundParams, sessionID string) (any, error) {
+	if !m.IsRequest() {
+		return nil, refuse("%s must be a request", m.Method)
+	}
+	if err := f.CheckMode(p.ModeID); err != nil {
+		return nil, err
+	}
+	return struct {
+		SessionID string `json:"sessionId"`
+		ModeID    string `json:"modeId"`
+	}{sessionID, p.ModeID}, nil
+}
+
+// setConfigParams are a set_config_option's params: one of ConfigOptions, set to a short string.
+func setConfigParams(m acp.Message, p inboundParams, sessionID string) (any, error) {
+	if !m.IsRequest() {
+		return nil, refuse("%s must be a request", m.Method)
+	}
+	if !slices.Contains(ConfigOptions, p.ConfigID) {
+		return nil, refuse("the setting %q can't be changed from Spanwire (only %s)", p.ConfigID, strings.Join(ConfigOptions, ", "))
+	}
+	var value string
+	if p.Type != "" || json.Unmarshal(p.Value, &value) != nil || value == "" || len(value) > 200 {
+		return nil, refuse("%s %s: the value must be a short string", m.Method, p.ConfigID)
+	}
+	return struct {
+		SessionID string `json:"sessionId"`
+		ConfigID  string `json:"configId"`
+		Value     string `json:"value"`
+	}{sessionID, p.ConfigID, value}, nil
 }
 
 // contentBlock is a block of a prompt; only text blocks are relayed (attachments are not in this step).
@@ -243,129 +267,6 @@ func (f Filter) promptText(blocks []contentBlock) ([]contentBlock, error) {
 		return nil, refuse("an empty prompt")
 	}
 	return out, nil
-}
-
-// answer checks a response to one of the agent's requests: it must answer a request the station saw and still
-// waits on, with one of the options it offered or form values of plain types.
-func (f Filter) answer(m acp.Message, pending PendingRequests) (acp.Message, error) {
-	if m.StationID() {
-		return acp.Message{}, refuse("ids starting with %q are the station's own", acp.StationPrefix)
-	}
-	var req acp.Message
-	ok := false
-	if pending != nil {
-		req, ok = pending.Lookup(m.ID)
-	}
-	if !ok {
-		return acp.Message{}, refuse("no open request %s to answer (answered already, or never asked)", acp.IDKey(m.ID))
-	}
-	out := acp.Message{JSONRPC: acp.Version, ID: m.ID}
-	if m.Error != nil {
-		out.Error = &acp.Error{Code: m.Error.Code, Message: truncateRunes(m.Error.Message, 1000)}
-		return out, nil
-	}
-	var result any
-	switch req.Method {
-	case MethodRequestPermission:
-		var r struct {
-			Outcome struct {
-				Outcome  string `json:"outcome"`
-				OptionID string `json:"optionId"`
-			} `json:"outcome"`
-		}
-		if err := json.Unmarshal(m.Result, &r); err != nil {
-			return acp.Message{}, refuse("an answer to a permission request: %v", err)
-		}
-		switch r.Outcome.Outcome {
-		case "cancelled":
-			result = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
-		case "selected":
-			if !slices.Contains(permissionOptions(req), r.Outcome.OptionID) {
-				return acp.Message{}, refuse("the permission request offered no option %q", r.Outcome.OptionID)
-			}
-			if slices.Contains(BypassOptions, r.Outcome.OptionID) && !f.AllowBypass {
-				return acp.Message{}, refuse("leaving plan mode for %s is off on this station; its owner can allow it with --allow-bypass", BypassMode)
-			}
-			result = map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": r.Outcome.OptionID}}
-		default:
-			return acp.Message{}, refuse("an answer to a permission request must be selected or cancelled")
-		}
-	case MethodElicitationCreate:
-		var r struct {
-			Action  string                     `json:"action"`
-			Content map[string]json.RawMessage `json:"content"`
-		}
-		if err := json.Unmarshal(m.Result, &r); err != nil {
-			return acp.Message{}, refuse("an answer to a question: %v", err)
-		}
-		switch r.Action {
-		case "decline", "cancel":
-			result = map[string]string{"action": r.Action}
-		case "accept":
-			content := map[string]json.RawMessage{}
-			for k, v := range r.Content {
-				if !plainValue(v) {
-					return acp.Message{}, refuse("the answer to %q is not a string, number, boolean or list of strings", k)
-				}
-				content[k] = v
-			}
-			result = map[string]any{"action": "accept", "content": content}
-		default:
-			return acp.Message{}, refuse("an answer to a question must accept, decline or cancel")
-		}
-	default:
-		return acp.Message{}, refuse("the request %s can't be answered from Spanwire", req.Method)
-	}
-	data, err := json.Marshal(result)
-	if err != nil {
-		return acp.Message{}, err
-	}
-	out.Result = data
-	return out, nil
-}
-
-func permissionOptions(req acp.Message) []string {
-	var p struct {
-		Options []struct {
-			OptionID string `json:"optionId"`
-		} `json:"options"`
-	}
-	_ = json.Unmarshal(req.Params, &p)
-	ids := make([]string, len(p.Options))
-	for i, o := range p.Options {
-		ids[i] = o.OptionID
-	}
-	return ids
-}
-
-// plainValue accepts what an ACP form may hold: a string, number or boolean, or a list of strings (multi-select).
-func plainValue(v json.RawMessage) bool {
-	v = bytes.TrimSpace(v)
-	if len(v) == 0 {
-		return false
-	}
-	switch v[0] {
-	case '"':
-		var s string
-		return json.Unmarshal(v, &s) == nil && utf8.RuneCountInString(s) <= run.MaxText
-	case 't', 'f':
-		var b bool
-		return json.Unmarshal(v, &b) == nil
-	case '[':
-		var l []string
-		return json.Unmarshal(v, &l) == nil && len(l) <= 100
-	case '{', 'n':
-		return false
-	}
-	var n json.Number
-	return json.Unmarshal(v, &n) == nil
-}
-
-func truncateRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
 }
 
 // Outbound decides on one agent→client message: relay it to Spanwire, or not. A request that isn't relayed is
