@@ -619,8 +619,9 @@ func (d *Driver) ended(id string, l *live) {
 	}
 	seq, mode, model := l.seq, l.mode, l.model
 	d.mu.Unlock()
+	stoppedAt := d.o.Now().UTC()
 	if _, err := d.o.Registry.Update(id, func(e *agent.Entry) {
-		e.Stopped, e.StoppedReason = true, reason
+		e.Stopped, e.StoppedReason, e.StoppedAt = true, reason, &stoppedAt
 		e.Seq, e.LineSeq, e.Mode, e.Model = seq, 0, mode, model
 		e.ProcKey = ""
 	}); err != nil && !errors.Is(err, agent.ErrNoEntry) {
@@ -787,7 +788,7 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	delete(d.unanswered, e.SessionID)
 	d.mu.Unlock()
 	e, err = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
-		e.Stopped, e.StoppedReason, e.ProcKey, e.LineSeq = false, "", sess.ProcKey(), 0
+		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey, e.LineSeq = false, "", nil, sess.ProcKey(), 0
 		e.Gen = max(e.Gen, 1) + 1
 	})
 	if err != nil {
@@ -955,8 +956,12 @@ func (d *Driver) Sessions(ctx context.Context) []wire.Session {
 	for _, e := range entries {
 		dr := &wire.Driven{Agent: e.Agent, Runner: e.Runner, Model: e.Model, Mode: e.Mode, Modes: modes(e.Modes), Requests: []wire.Request{},
 			Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason}
+		since := e.Created
+		if e.StoppedAt != nil {
+			since = *e.StoppedAt
+		}
 		s := wire.Session{SessionID: e.SessionID, ShortID: wire.Str(e.SessionID[:8]), Name: e.Name, Kind: "driven", Cwd: e.Folder,
-			StartedAt: stamp(e.Created), Status: "stopped", StatusSince: stamp(e.Created), Clones: []wire.Clone{}, Driven: dr}
+			StartedAt: stamp(e.Created), Status: "stopped", StatusSince: stamp(since), Clones: []wire.Clone{}, Driven: dr}
 		if l := d.live[e.SessionID]; l != nil {
 			s.Status, s.StatusSince, s.Pid = l.status, stamp(l.since), pids[l.sess.ProcKey()]
 			dr.Mode, dr.Model, dr.Usage, dr.LastSeq = l.mode, l.model, l.usage, l.seq
@@ -1120,7 +1125,8 @@ func (d *Driver) recover(ctx context.Context) {
 		}
 		if err != nil {
 			reason := "not resumed after the station restarted: " + agent.Redact(err.Error())
-			_, _ = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) { e.Stopped, e.StoppedReason, e.ProcKey = true, reason, "" })
+			at := d.o.Now().UTC()
+			_, _ = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) { e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey = true, reason, &at, "" })
 			d.o.Log.Warn("driven session not resumed", "session", e.SessionID, "error", agent.Redact(err.Error()))
 		}
 	}

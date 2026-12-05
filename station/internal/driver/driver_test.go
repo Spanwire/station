@@ -92,7 +92,7 @@ type fixture struct {
 	sp     agent.Spawner
 }
 
-func setup(t *testing.T, script fakeagent.Script, allowBypass bool) *fixture {
+func setup(t *testing.T, script fakeagent.Script, allowBypass bool, opts ...func(*Options)) *fixture {
 	t.Helper()
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	f := &fixture{post: &poster{}, tokens: &tokens{}, root: filepath.Join(base, "projects"), log: filepath.Join(base, "received.jsonl"),
@@ -102,8 +102,12 @@ func setup(t *testing.T, script fakeagent.Script, allowBypass bool) *fixture {
 	sc, _ := json.Marshal(script)
 	runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{f.root}, AllowBypass: allowBypass,
 		Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log, fakeagent.EnvScript + "=" + string(sc)}}, f.sp)
-	f.d = New(Options{Registry: f.reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{f.root},
-		AllowBypass: allowBypass, History: streamjson.TranscriptHistory(base), Spawner: f.sp, Post: f.post, Tokens: f.tokens})
+	o := Options{Registry: f.reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{f.root},
+		AllowBypass: allowBypass, History: streamjson.TranscriptHistory(base), Spawner: f.sp, Post: f.post, Tokens: f.tokens}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	f.d = New(o)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = f.d.Run(ctx); close(done) }()
@@ -760,5 +764,61 @@ func TestSnapshotKeepsNameOverAgentTitle(t *testing.T) {
 	waitFor(t, "the title relayed", func() bool { _, ok := f.post.find(`"session_info_update"`, "PONG reply test"); return ok })
 	if s := f.session(t, id); s.Name != "devbox-1" {
 		t.Fatalf("name %q", s.Name)
+	}
+}
+
+// A stopped session says since when it is stopped, a running one since its status last changed; right after a stop
+// the snapshot says stopped, and the driver asks for one once it does.
+func TestStatusSince(t *testing.T) {
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	var clock sync.Mutex
+	tick := func(d time.Duration) { clock.Lock(); now = now.Add(d); clock.Unlock() }
+	var changes []string
+	var mu sync.Mutex
+	var id string
+	var f *fixture
+	f = setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"slow": {{Sleep: 300}, {Say: "slept"}}}}, false, func(o *Options) {
+		o.Now = func() time.Time { clock.Lock(); defer clock.Unlock(); return now }
+		o.Changed = func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if id == "" {
+				return
+			}
+			e, _ := f.d.entry(id)
+			changes = append(changes, fmt.Sprint(e.Stopped))
+		}
+	})
+	sid := f.start(t, "")
+	mu.Lock()
+	id = sid
+	mu.Unlock()
+	created := f.session(t, id).StartedAt
+	tick(time.Minute)
+	f.send(t, id, prompt(id, "sw-1", "slow"))
+	if s := f.session(t, id); s.Status != "working" || s.StatusSince != "2026-12-05T09:01:00.000Z" {
+		t.Fatalf("working since %s", s.StatusSince)
+	}
+	waitFor(t, "idle", func() bool { return f.session(t, id).Status == "idle" })
+	tick(time.Minute)
+	if err := f.d.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	s := f.session(t, id)
+	if s.Status != "stopped" || s.StatusSince != "2026-12-05T09:02:00.000Z" || s.StatusSince == created {
+		t.Fatalf("stopped since %s (started %s)", s.StatusSince, created)
+	}
+	mu.Lock()
+	last := ""
+	if len(changes) > 0 {
+		last = changes[len(changes)-1]
+	}
+	mu.Unlock()
+	if last != "true" {
+		t.Fatalf("no snapshot asked once stopped: %v", changes)
+	}
+	tick(time.Hour)
+	if s := f.session(t, id); s.StatusSince != "2026-12-05T09:02:00.000Z" {
+		t.Fatalf("stopped since %s", s.StatusSince)
 	}
 }

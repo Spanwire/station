@@ -18,18 +18,19 @@ type Registry struct {
 
 // Entry is one driven session.
 type Entry struct {
-	SessionID     string    `json:"sessionId"`
-	Name          string    `json:"name"`
-	Folder        string    `json:"folder"`
-	Agent         string    `json:"agent"`  // "claude-code"
-	Runner        string    `json:"runner"` // "acp" or "stream-json"
-	Mode          string    `json:"mode"`
-	Model         *string   `json:"model"`
-	Created       time.Time `json:"created"`
-	Stopped       bool      `json:"stopped"`
-	StoppedReason string    `json:"stoppedReason,omitempty"`
-	RemoteControl bool      `json:"remoteControl"`
-	Modes         []string  `json:"modes,omitempty"` // the modes the agent offered
+	SessionID     string     `json:"sessionId"`
+	Name          string     `json:"name"`
+	Folder        string     `json:"folder"`
+	Agent         string     `json:"agent"`  // "claude-code"
+	Runner        string     `json:"runner"` // "acp" or "stream-json"
+	Mode          string     `json:"mode"`
+	Model         *string    `json:"model"`
+	Created       time.Time  `json:"created"`
+	Stopped       bool       `json:"stopped"`
+	StoppedReason string     `json:"stoppedReason,omitempty"`
+	StoppedAt     *time.Time `json:"stoppedAt,omitempty"` // when it stopped, for the snapshot's statusSince
+	RemoteControl bool       `json:"remoteControl"`
+	Modes         []string   `json:"modes,omitempty"` // the modes the agent offered
 	// Where the relay stands, so a restarted station attaches to the supervisor's process where it left off:
 	// the process (ProcKey), the last line handled whole (LineSeq) and the last seq posted to Spanwire (Seq).
 	ProcKey string `json:"procKey,omitempty"`
