@@ -33,6 +33,8 @@ type Script struct {
 	Prompts map[string][]Step `json:"prompts,omitempty"`
 	Default []Step            `json:"default,omitempty"`
 	Modes   []string          `json:"modes,omitempty"` // offered in session/new; Claude Code's when empty
+	// FailSetMode answers session/set_mode with an error.
+	FailSetMode bool `json:"failSetMode,omitempty"`
 }
 
 // Step is one thing the agent does during a turn; exactly one field is set.
@@ -251,6 +253,10 @@ func (a *agent) handle(line []byte) {
 		a.session = p.SessionID
 		a.respond(m.ID, map[string]any{"modes": a.modeState("auto")})
 	case "session/set_mode":
+		if a.script.FailSetMode {
+			a.send(message{JSONRPC: "2.0", ID: m.ID, Error: json.RawMessage(`{"code":-32603,"message":"fakeagent: the mode can't be set"}`)})
+			return
+		}
 		a.respond(m.ID, map[string]any{})
 		a.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": p.ModeID})
 	case "session/set_config_option":

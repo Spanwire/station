@@ -717,3 +717,34 @@ func TestSentChunkPersistsSeq(t *testing.T) {
 	})
 	waitFor(t, "their seq kept", func() bool { e, _ := f.d.entry(id); return e.Seq == chunk.Seq })
 }
+
+// A start's first prompt goes to the agent only once its mode is set, and not at all when setting it fails: the
+// adapter starts Claude Code in a mode of its own.
+func TestFirstPromptAfterSetMode(t *testing.T) {
+	start := func(f *fixture) error {
+		_, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: "first words", Name: "devbox-1", DrivenStart: &wire.DrivenStart{Driven: true, Mode: "plan"}})
+		return err
+	}
+	f := setup(t, fakeagent.Script{}, false)
+	if err := start(f); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the prompt", func() bool { data, _ := os.ReadFile(f.log); return strings.Contains(string(data), "first words") })
+	data, _ := os.ReadFile(f.log)
+	setMode, first := strings.Index(string(data), `"session/set_mode"`), strings.Index(string(data), "first words")
+	if setMode < 0 || first < setMode {
+		t.Fatalf("set_mode at %d, the prompt at %d", setMode, first)
+	}
+
+	g := setup(t, fakeagent.Script{FailSetMode: true}, false)
+	if err := start(g); err == nil {
+		t.Fatal("started although the mode could not be set")
+	}
+	data, _ = os.ReadFile(g.log)
+	if strings.Contains(string(data), "first words") {
+		t.Fatal("the prompt went to an agent in the wrong mode")
+	}
+	if n := len(g.d.Sessions(context.Background())); n != 0 {
+		t.Fatalf("%d sessions", n)
+	}
+}
