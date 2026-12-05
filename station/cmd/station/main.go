@@ -42,6 +42,9 @@ var (
 	uninstallService = service.Uninstall
 	serviceStatus    = service.Status
 	runService       = service.Run
+	interactive      = service.Interactive
+	// supervisorWait is how long run waits for the supervisor it has just installed to answer.
+	supervisorWait = 10 * time.Second
 )
 
 const usage = `station connects this machine's Claude Code sessions to Spanwire.
@@ -371,32 +374,6 @@ func status(args []string, out io.Writer) error {
 	return nil
 }
 
-func runCmd(args []string) error {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if err := resolve(); err != nil {
-		return err
-	}
-	cfg, err := config.Load(*cfgPath, home())
-	if err != nil {
-		return err
-	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	log.Info("station starting", "version", version, "name", *name, "spanwire", cfg.URL, "start_dir", cfg.StartDir,
-		"claude", cfg.Claude, "claude_config_dir", cfg.ClaudeConfigDir)
-	if cfg.Unencrypted() {
-		log.Warn("Spanwire is reached over plain http (--allow-http): the station token travels unencrypted on the local network; switch to https", "spanwire", cfg.URL)
-	}
-	sp, err := spec(*name, *cfgPath, cfg)
-	if err != nil {
-		return err
-	}
-	return service.Run(sp, func(ctx context.Context) error { return station.Run(ctx, cfg, version, log) })
-}
-
 // drivenConfig sets what driven sessions get from install's flags: slash commands off with noSlash, the roots
 // (absolute, each a folder), and node found on PATH, or a note why sessions run through stream-json.
 func drivenConfig(cfg *config.Config, roots []string, noSlash bool, node string, lookPath func(string) (string, error), out io.Writer) error {
@@ -435,7 +412,7 @@ func sessionsCmd(args []string) error {
 	if err := resolve(); err != nil {
 		return err
 	}
-	cfg, err := config.Load(*cfgPath, home())
+	cfg, err := loadInstance(*cfgPath, *name)
 	if err != nil {
 		return err
 	}

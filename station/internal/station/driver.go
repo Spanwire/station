@@ -52,7 +52,8 @@ func spawner(ctx context.Context, cfg config.Config, log *slog.Logger) agent.Spa
 		log.Info("driven sessions are held by the supervisor", "socket", socket)
 		return supervisor.Dial(socket)
 	}
-	log.Warn("no supervisor answers; driven sessions end when the station stops", "socket", socket)
+	log.Warn("no supervisor answers; driven sessions end when the station stops", "socket", socket,
+		"fix", "station status shows whether the service spanwire-station-sessions runs; station install again installs it (the token from the config with --token -)")
 	return agent.Direct()
 }
 
