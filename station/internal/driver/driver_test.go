@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -378,5 +379,35 @@ func TestRefusedBatchDropped(t *testing.T) {
 	d.bytes = 2
 	if err := d.flush(context.Background()); err != nil || len(d.queue) != 0 || p.calls != 1 {
 		t.Fatalf("%v, %d queued, %d calls", err, len(d.queue), p.calls)
+	}
+}
+
+// The newest history page says up to which relayed seq it goes, so the live stream continues exactly after it;
+// an older page doesn't.
+func TestHistorySeq(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	cursor := "1234"
+	f.d.o.History = func(_ context.Context, _, _ string, before *string, _ int) (wire.HistoryPage, error) {
+		return wire.HistoryPage{Before: &cursor}, nil
+	}
+	id := f.start(t, "one")
+	waitFor(t, "the echo", func() bool { _, ok := f.post.find("echo: one"); return ok })
+	waitFor(t, "idle", func() bool { return f.session(t, id).Status == "idle" })
+	items := f.post.items()
+	last := items[len(items)-1].Seq
+	page, err := f.d.History(context.Background(), wire.HistoryArgs{SessionID: id, Limit: 50})
+	if err != nil || page.Seq == nil || *page.Seq != last {
+		t.Fatalf("newest page: seq %v, want %d (%v)", page.Seq, last, err)
+	}
+	raw, _ := json.Marshal(page)
+	if !strings.Contains(string(raw), fmt.Sprintf(`"seq":%d`, last)) {
+		t.Fatalf("%s", raw)
+	}
+	older, err := f.d.History(context.Background(), wire.HistoryArgs{SessionID: id, Before: &cursor, Limit: 50})
+	if err != nil || older.Seq != nil {
+		t.Fatalf("older page: seq %v (%v)", older.Seq, err)
+	}
+	if raw, _ := json.Marshal(older); strings.Contains(string(raw), `"seq"`) {
+		t.Fatalf("an older page names a seq: %s", raw)
 	}
 }

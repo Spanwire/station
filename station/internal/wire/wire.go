@@ -241,6 +241,8 @@ type HistoryArgs struct {
 type HistoryPage struct {
 	Entries []HistoryEntry `json:"entries"`
 	Before  *string        `json:"before"`
+	// Seq is the last relayed seq the page covers, on the newest page only: the live stream goes on after it.
+	Seq *int64 `json:"seq,omitempty"`
 }
 
 type HistoryEntry struct {

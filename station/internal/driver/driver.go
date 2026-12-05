@@ -664,7 +664,23 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 	if !ok {
 		return wire.HistoryPage{}, ErrUnknown
 	}
-	return d.o.History(ctx, a.SessionID, e.Folder, a.Before, a.Limit)
+	// the seq before the transcript: a message relayed while it is read shows twice at worst, never not at all
+	var seq *int64
+	if a.Before == nil {
+		n := e.Seq
+		d.mu.Lock()
+		if l := d.live[a.SessionID]; l != nil {
+			n = l.seq
+		}
+		d.mu.Unlock()
+		seq = &n
+	}
+	page, err := d.o.History(ctx, a.SessionID, e.Folder, a.Before, a.Limit)
+	if err != nil {
+		return wire.HistoryPage{}, err
+	}
+	page.Seq = seq
+	return page, nil
 }
 
 // Replay posts again what the session said after afterSeq, as far as the station still keeps it.
