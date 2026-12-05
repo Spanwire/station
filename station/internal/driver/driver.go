@@ -123,6 +123,7 @@ type live struct {
 	agent    agent.Agent
 	seq      int64 // the last seq given
 	lineSeq  int64 // the last process line handled whole
+	replayTo int64 // lines up to here came before the station took the process over: pinned, relayed already
 	ring     []wire.ACPItem
 	prompts  map[string]string        // open prompts by id: their text
 	requests map[string]*openRequest  // open agent requests by id
@@ -137,8 +138,9 @@ type live struct {
 }
 
 type openRequest struct {
-	msg acp.Message
-	req wire.Request
+	msg  acp.Message
+	req  wire.Request
+	line int64 // the process line it came in, pinned while it is open
 }
 
 // queued is a message waiting to be posted, or the mark that a process line is handled whole once what came
@@ -263,7 +265,7 @@ func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) er
 
 // adopt follows a session with a process.
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
-	l := &live{sess: sess, agent: a, seq: e.Seq, lineSeq: e.LineSeq, prompts: map[string]string{}, requests: map[string]*openRequest{},
+	l := &live{sess: sess, agent: a, seq: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, prompts: map[string]string{}, requests: map[string]*openRequest{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now()}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
@@ -278,16 +280,51 @@ func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 // pump relays what the agent says until its process ends.
 func (d *Driver) pump(id string, l *live) {
 	for it := range l.sess.Messages() {
-		d.handle(id, l, it)
+		if line := d.handle(id, l, it); line > 0 {
+			d.pin(id, l, line)
+		}
 	}
 	<-l.sess.Done()
 	d.ended(id, l)
 }
 
-func (d *Driver) handle(id string, l *live, it agent.Item) {
+// pin keeps the line of an open request in the process's buffer, so a station that restarts gets it again; and
+// lets it go at once if the request was answered in the meantime.
+func (d *Driver) pin(id string, l *live, line int64) {
+	if err := l.sess.Pin(line); err != nil {
+		d.o.Log.Warn("driven session: keeping an open request for a restart", "session", id, "error", err)
+	}
+	d.mu.Lock()
+	open := l.holds(line)
+	d.mu.Unlock()
+	if !open {
+		_ = l.sess.Unpin(line)
+	}
+}
+
+// holds reports whether an open request came in the process line. With d.mu held.
+func (l *live) holds(line int64) bool {
+	for _, r := range l.requests {
+		if r.line == line {
+			return true
+		}
+	}
+	return false
+}
+
+// handle relays one message; it returns the process line to pin when the message is a request now open.
+func (d *Driver) handle(id string, l *live, it agent.Item) (pin int64) {
 	m := it.Message
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if it.Seq > 0 && it.Seq <= l.replayTo {
+		// a pinned line, handed over again after a restart: its request is open, and Spanwire has it already
+		if m.IsRequest() && (m.Method == agent.MethodRequestPermission || m.Method == agent.MethodElicitationCreate) {
+			d.track(l, m)
+			l.requests[acp.IDKey(m.ID)].line = it.Seq
+		}
+		return 0
+	}
 	mark := func() {
 		if it.Last && it.Seq > 0 {
 			l.lineSeq = it.Seq
@@ -315,6 +352,11 @@ func (d *Driver) handle(id string, l *live, it agent.Item) {
 	d.track(l, m)
 	d.enqueue(id, l, m)
 	mark()
+	if r := l.requests[acp.IDKey(m.ID)]; m.IsRequest() && r != nil && it.Seq > 0 {
+		r.line = it.Seq
+		return it.Seq
+	}
+	return 0
 }
 
 // enqueue gives a message the session's next seq and queues it for Spanwire. With d.mu held.
@@ -544,9 +586,18 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 	switch {
 	case checked.IsResponse():
 		d.mu.Lock()
+		r := l.requests[acp.IDKey(checked.ID)]
 		delete(l.requests, acp.IDKey(checked.ID))
 		d.status(l)
+		release := r != nil && r.line > 0 && !l.holds(r.line)
 		d.mu.Unlock()
+		if err := l.sess.Send(ctx, checked); err != nil {
+			return err
+		}
+		if release {
+			_ = l.sess.Unpin(r.line)
+		}
+		return nil
 	case checked.Method == agent.MethodPrompt:
 		var p agent.PromptParams
 		_ = json.Unmarshal(checked.Params, &p)

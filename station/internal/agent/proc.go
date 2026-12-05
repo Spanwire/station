@@ -3,11 +3,14 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -50,6 +53,10 @@ type Proc interface {
 	Done() <-chan struct{} // closed when the process ended
 	ExitErr() error        // after Done: nil for exit status 0
 	Detach()               // stop receiving lines; the process runs on
+	// Pin keeps the line seq past the buffer's reach and hands it to every later Attach, even one from after it:
+	// the line holds a request the agent still waits on (ADR 0012). Unpin lets it go once it is answered.
+	Pin(seq int64) error
+	Unpin(seq int64) error
 }
 
 // Spawner starts and holds agent processes.
@@ -65,6 +72,7 @@ const (
 	MaxLine     = 16 << 20 // a longer line is dropped whole: never cut, never a reason to stop reading
 	KeepLines   = 1000     // lines kept per process for Attach
 	KeepBytes   = 64 << 20 // and at most this many bytes of them (the newest line is always kept)
+	MaxPinned   = 100      // pinned lines per process; past it the oldest pin goes
 	stderrBytes = 8 << 10  // the end of stderr kept for the reason a process ended
 )
 
@@ -74,7 +82,7 @@ var KillAfter = 10 * time.Second
 // ErrUnknownProc is Attach for a key the spawner doesn't hold.
 var ErrUnknownProc = errors.New("no such agent process")
 
-// Buffer keeps the last lines of a process and hands them to followers.
+// Buffer keeps the last lines of a process, and the pinned ones however old, and hands them to followers.
 type Buffer struct {
 	mu     sync.Mutex
 	cond   *sync.Cond
@@ -82,13 +90,54 @@ type Buffer struct {
 	bytes  int
 	last   int64
 	closed bool
+	pinned map[int64]Line
 }
 
 // NewBuffer is an empty buffer.
 func NewBuffer() *Buffer {
-	b := &Buffer{}
+	b := &Buffer{pinned: map[int64]Line{}}
 	b.cond = sync.NewCond(&b.mu)
 	return b
+}
+
+// ErrNotKept is Pin for a line the buffer no longer holds.
+var ErrNotKept = errors.New("the line is no longer kept")
+
+// Pin keeps the line seq until Unpin, and hands it to every follower that starts after it.
+func (b *Buffer) Pin(seq int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.pinned[seq]; ok {
+		return nil
+	}
+	i, ok := slices.BinarySearchFunc(b.lines, seq, func(l Line, s int64) int { return cmp.Compare(l.Seq, s) })
+	if !ok {
+		return ErrNotKept
+	}
+	b.pinned[seq] = b.lines[i]
+	if len(b.pinned) > MaxPinned {
+		delete(b.pinned, slices.Min(slices.Collect(maps.Keys(b.pinned))))
+	}
+	return nil
+}
+
+// Unpin lets a pinned line go.
+func (b *Buffer) Unpin(seq int64) {
+	b.mu.Lock()
+	delete(b.pinned, seq)
+	b.mu.Unlock()
+}
+
+// pinnedUpTo is the pinned lines up to seq, oldest first. With b.mu held.
+func (b *Buffer) pinnedUpTo(seq int64) []Line {
+	var out []Line
+	for s, l := range b.pinned {
+		if s <= seq {
+			out = append(out, l)
+		}
+	}
+	slices.SortFunc(out, func(x, y Line) int { return cmp.Compare(x.Seq, y.Seq) })
+	return out
 }
 
 // Append adds a line and returns its seq.
@@ -122,8 +171,9 @@ func (b *Buffer) Last() int64 {
 	return b.last
 }
 
-// Follow delivers the lines after afterSeq, then every new one, until the buffer is closed and drained or stop is
-// called. A follower that falls more than the buffer behind continues at the oldest line kept.
+// Follow delivers the pinned lines up to afterSeq, then the lines after afterSeq and every new one, until the buffer
+// is closed and drained or stop is called. A follower that falls more than the buffer behind continues at the
+// oldest line kept, after the pinned lines it skipped.
 func (b *Buffer) Follow(afterSeq int64) (lines <-chan Line, stop func()) {
 	ch := make(chan Line, 64)
 	quit := make(chan struct{})
@@ -139,6 +189,16 @@ func (b *Buffer) Follow(afterSeq int64) (lines <-chan Line, stop func()) {
 	go func() {
 		defer close(ch)
 		cursor := afterSeq
+		b.mu.Lock()
+		early := b.pinnedUpTo(afterSeq)
+		b.mu.Unlock()
+		for _, l := range early {
+			select {
+			case ch <- l:
+			case <-quit:
+				return
+			}
+		}
 		for {
 			b.mu.Lock()
 			for b.last <= cursor && !b.closed && !stopped(quit) {
@@ -149,6 +209,11 @@ func (b *Buffer) Follow(afterSeq int64) (lines <-chan Line, stop func()) {
 				return
 			}
 			var batch []Line
+			for _, l := range b.pinnedUpTo(b.lines[0].Seq - 1) { // pinned lines the buffer no longer reaches
+				if l.Seq > cursor {
+					batch = append(batch, l)
+				}
+			}
 			for _, l := range b.lines {
 				if l.Seq > cursor {
 					batch = append(batch, l)
@@ -351,6 +416,8 @@ func (v *view) Signal(sig syscall.Signal) error { return v.c.Signal(sig) }
 func (v *view) Done() <-chan struct{}           { return v.c.Done() }
 func (v *view) ExitErr() error                  { return v.c.ExitErr() }
 func (v *view) Detach()                         { v.stop() }
+func (v *view) Pin(seq int64) error             { return v.c.buf.Pin(seq) }
+func (v *view) Unpin(seq int64) error           { v.c.buf.Unpin(seq); return nil }
 
 // ExitError is a process that ended with an error, with the end of what it wrote to stderr.
 type ExitError struct {

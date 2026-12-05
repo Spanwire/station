@@ -37,8 +37,8 @@ type Agent interface {
 	Start(ctx context.Context, spec StartSpec) (Session, error)
 	// Resume continues a session whose process ended (session/resume: no replay).
 	Resume(ctx context.Context, spec ResumeSpec) (Session, error)
-	// Attach takes a session over whose process (procKey) a supervisor still holds, from the line after afterSeq:
-	// after the station restarted.
+	// Attach takes a session over whose process (procKey) a supervisor still holds, after the station restarted:
+	// the pinned lines up to afterSeq first (open requests, already relayed), then the lines after afterSeq.
 	Attach(ctx context.Context, procKey, sessionID string, afterSeq int64) (Session, error)
 	Name() string // "acp" or "stream-json"
 }
@@ -54,6 +54,10 @@ type Session interface {
 	Err() error                      // why the process ended, after Done
 	Close(ctx context.Context) error // SIGTERM to its process group, SIGKILL after KillAfter
 	Detach()                         // stop following; the process runs on (a station that shuts down)
+	// Pin keeps the process line lineSeq for a later Attach, which hands it over first: it holds a request the
+	// agent waits on, so a restarted station knows it again. Unpin once it is answered.
+	Pin(lineSeq int64) error
+	Unpin(lineSeq int64) error
 }
 
 // Item is one agent→client message, with the seq of the process line it came from; Last marks the last message

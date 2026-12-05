@@ -107,8 +107,8 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 	return r.open(ctx, spec.SessionID, true, spec.Folder, spec.Mode, spec.Model, m, spec.RemoteControl)
 }
 
-// Attach takes a process over after a station restart. The translator starts afresh: a permission request or
-// question asked before afterSeq can no longer be answered, and Claude Code waits for it until the session stops.
+// Attach takes a process over after a station restart. The translator starts afresh; the lines the driver pinned
+// (an open permission request or question) come first, so it knows them again and their answers reach Claude Code.
 func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq int64) (agent.Session, error) {
 	proc, err := r.sp.Attach(ctx, procKey, afterSeq)
 	if err != nil {
@@ -218,6 +218,9 @@ func (s *session) Close(context.Context) error {
 	}
 	return err
 }
+
+func (s *session) Pin(lineSeq int64) error   { return s.proc.Pin(lineSeq) }
+func (s *session) Unpin(lineSeq int64) error { return s.proc.Unpin(lineSeq) }
 
 func (s *session) Detach() {
 	s.mu.Lock()

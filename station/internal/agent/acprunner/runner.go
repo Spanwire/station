@@ -398,6 +398,9 @@ func (s *session) Close(context.Context) error {
 	return err
 }
 
+func (s *session) Pin(lineSeq int64) error   { return s.proc.Pin(lineSeq) }
+func (s *session) Unpin(lineSeq int64) error { return s.proc.Unpin(lineSeq) }
+
 func (s *session) Detach() {
 	s.mu.Lock()
 	s.detached = true

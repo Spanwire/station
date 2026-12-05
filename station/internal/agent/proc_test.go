@@ -135,3 +135,44 @@ func TestCloseSIGTERMThenKill(t *testing.T) {
 		t.Fatalf("exit %v", p.ExitErr())
 	}
 }
+
+func TestBufferPinOutlivesTheBuffer(t *testing.T) {
+	b := NewBuffer()
+	for i := 0; i < 3; i++ {
+		b.Append([]byte("early"))
+	}
+	if err := b.Pin(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Pin(3); err != nil {
+		t.Fatal(err)
+	}
+	b.Unpin(3)
+	for i := 0; i < KeepLines+5; i++ {
+		b.Append([]byte("late"))
+	}
+	if err := b.Pin(1); err == nil {
+		t.Fatal("pinned a line the buffer no longer holds")
+	}
+	b.Close()
+	// a follower from after the pinned line gets it first, then what follows afterSeq
+	lines, stop := b.Follow(b.Last() - 1)
+	defer stop()
+	var got []int64
+	for l := range lines {
+		got = append(got, l.Seq)
+	}
+	if len(got) != 2 || got[0] != 2 || got[1] != b.Last() {
+		t.Fatalf("followed %v", got)
+	}
+	// one from before the buffer's reach gets the pinned line once, in order
+	lines, stop2 := b.Follow(0)
+	defer stop2()
+	got = nil
+	for l := range lines {
+		got = append(got, l.Seq)
+	}
+	if len(got) != KeepLines+1 || got[0] != 2 || got[1] != b.Last()-KeepLines+1 {
+		t.Fatalf("followed %d lines from %v", len(got), got[:3])
+	}
+}

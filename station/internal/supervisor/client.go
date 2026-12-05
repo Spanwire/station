@@ -158,6 +158,10 @@ func (p *remote) Signal(sig syscall.Signal) error {
 
 func (p *remote) Done() <-chan struct{} { return p.done }
 
+// Pin and Unpin are sent without an answer: a line the supervisor no longer holds is logged there.
+func (p *remote) Pin(seq int64) error   { return p.send(request{Op: "pin", Seq: seq}) }
+func (p *remote) Unpin(seq int64) error { return p.send(request{Op: "unpin", Seq: seq}) }
+
 func (p *remote) ExitErr() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

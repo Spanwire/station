@@ -5,6 +5,7 @@
 //	→ {"op":"spawn","spec":{…}}               ← {"ok":true}, then the process's lines, as attach
 //	→ {"op":"attach","key":"…","afterSeq":n}  ← {"ok":true}, then {"line":{"seq":…,"data":…}}… and {"exit":{…}}
 //	→ {"op":"write","data":…} / {"op":"signal","signal":15}   on a spawn or attach connection
+//	→ {"op":"pin","seq":n} / {"op":"unpin","seq":n}         the same: keep a line with an open request for attach
 //	→ {"op":"list"}                           ← {"procs":[…]}
 //
 // What the processes get (argv, environment) stays in memory, never in a file.
@@ -35,6 +36,7 @@ type request struct {
 	AfterSeq int64           `json:"afterSeq,omitempty"`
 	Data     []byte          `json:"data,omitempty"`
 	Signal   int             `json:"signal,omitempty"`
+	Seq      int64           `json:"seq,omitempty"`
 }
 
 // reply is what the supervisor sends.
@@ -115,6 +117,7 @@ func (s *server) endAll() {
 		go func() {
 			defer wg.Done()
 			_ = agent.Terminate(proc, agent.KillAfter)
+			proc.Detach()
 		}()
 	}
 	wg.Wait()
@@ -181,6 +184,10 @@ func (s *server) serve(ctx context.Context, c net.Conn) {
 				err = proc.Write(r.Data)
 			case "signal":
 				err = proc.Signal(syscall.Signal(r.Signal))
+			case "pin":
+				err = proc.Pin(r.Seq)
+			case "unpin":
+				err = proc.Unpin(r.Seq)
 			}
 			if err != nil {
 				s.log.Warn("process", "op", r.Op, "error", err)

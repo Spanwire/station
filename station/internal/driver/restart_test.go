@@ -1,0 +1,110 @@
+package driver
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/acprunner"
+	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/supervisor"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// A permission request asked before the station restarts is still open after it: the snapshot lists it, and the
+// answer reaches the agent (ADR 0012: what needs the person survives a restart).
+func TestOpenRequestSurvivesRestart(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sv") // short: a unix socket's path is limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "sessions.sock")
+	svCtx, svStop := context.WithCancel(context.Background())
+	svDone := make(chan struct{})
+	go func() {
+		_ = supervisor.Serve(svCtx, socket, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		close(svDone)
+	}()
+	t.Cleanup(func() { svStop(); <-svDone; os.RemoveAll(dir) })
+	waitFor(t, "the supervisor", func() bool { return supervisor.Available(context.Background(), socket) })
+
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	root, logFile := filepath.Join(base, "projects"), filepath.Join(base, "received.jsonl")
+	_ = os.MkdirAll(root, 0o755)
+	reg := &agent.Registry{Path: filepath.Join(base, "data", "sessions.json")}
+	exe, _ := os.Executable()
+	sc, _ := json.Marshal(fakeagent.Script{Prompts: map[string][]fakeagent.Step{"ask": {{Say: "about to push"}, {Permission: "git push -u origin fix-login"}}}})
+	station := func(post *poster) (*Driver, func()) {
+		sp := supervisor.Dial(socket)
+		runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{root},
+			Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + logFile, fakeagent.EnvScript + "=" + string(sc)}}, sp)
+		d := New(Options{Registry: reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{root},
+			History: streamjson.TranscriptHistory(base), Spawner: sp, Post: post, Tokens: &tokens{}})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { _ = d.Run(ctx); close(done) }()
+		return d, func() { cancel(); <-done }
+	}
+
+	before := &poster{}
+	d, restart := station(before)
+	f := &fixture{d: d, post: before}
+	id := f.start(t, "")
+	f.send(t, id, prompt(id, "sw-1", "ask"))
+	waitFor(t, "waiting", func() bool { return f.session(t, id).Status == "waiting" })
+	var asked wire.ACPItem
+	waitFor(t, "the request posted", func() bool {
+		var ok bool
+		asked, ok = before.find(`"session/request_permission"`)
+		return ok
+	})
+	// the station notes the request's line as handled once it is posted: wait for that, as a restart would find it
+	waitFor(t, "the request's line noted", func() bool {
+		procs, _ := supervisor.Dial(socket).List(context.Background())
+		e, _ := d.entry(id)
+		return len(procs) == 1 && e.LineSeq == procs[0].LastSeq
+	})
+	restart()
+
+	after := &poster{}
+	d2, stop := station(after)
+	g := &fixture{d: d2, post: after}
+	t.Cleanup(func() { _ = d2.Stop(context.Background(), id); stop() })
+	waitFor(t, "the session taken over, waiting", func() bool {
+		for _, s := range d2.Sessions(context.Background()) {
+			if s.SessionID == id && s.Status == "waiting" {
+				return true
+			}
+		}
+		return false
+	})
+	s := g.session(t, id)
+	if len(s.Requests) != 1 || s.Requests[0].Title != "git push -u origin fix-login" || string(s.Requests[0].ID) != string(acpID(t, asked.Message)) {
+		t.Fatalf("requests after the restart: %+v", s.Requests)
+	}
+	g.send(t, id, acp.Response(s.Requests[0].ID, json.RawMessage(`{"outcome":{"outcome":"selected","optionId":"allow-once"}}`)))
+	waitFor(t, "the agent's answer", func() bool { _, ok := after.find("permission: ", "allow-once"); return ok })
+	waitFor(t, "idle", func() bool { return g.session(t, id).Status == "idle" })
+	if _, again := after.find(`"session/request_permission"`); again {
+		t.Fatal("the request was posted to Spanwire again")
+	}
+	if items := after.items(); len(items) == 0 || items[0].Seq <= asked.Seq {
+		t.Fatalf("seqs after the restart don't continue: %+v", items)
+	}
+}
+
+func acpID(t *testing.T, raw json.RawMessage) json.RawMessage {
+	t.Helper()
+	m, err := acp.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.ID
+}
