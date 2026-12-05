@@ -648,3 +648,18 @@ func TestResumeChecksTokenURL(t *testing.T) {
 		t.Fatal("the agent was resumed")
 	}
 }
+
+// The person's words the station adds count in the seq it keeps: once posted, the registry has their seq, so a
+// restart doesn't number the next message the same.
+func TestSentChunkPersistsSeq(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"slow": {{Sleep: 5000}}}}, false)
+	id := f.start(t, "")
+	f.send(t, id, prompt(id, "sw-1", "slow"))
+	var chunk wire.ACPItem
+	waitFor(t, "the person's words posted", func() bool {
+		var ok bool
+		chunk, ok = f.post.find(`"user_message_chunk"`, `"slow"`)
+		return ok
+	})
+	waitFor(t, "their seq kept", func() bool { e, _ := f.d.entry(id); return e.Seq == chunk.Seq })
+}

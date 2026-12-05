@@ -166,7 +166,8 @@ type queued struct {
 	sessionID string
 	item      *wire.ACPItem
 	size      int
-	lineSeq   int64 // > 0: line handled whole, at seq seqAt
+	mark      bool  // a mark, not a message: once what came before is posted, the session stands at lineSeq, seqAt
+	lineSeq   int64 // the last process line handled whole
 	seqAt     int64
 	gen       int64 // of the process the line came from
 }
@@ -352,7 +353,7 @@ func (d *Driver) handle(id string, l *live, it agent.Item) (pin int64) {
 	mark := func() {
 		if it.Last && it.Seq > 0 {
 			l.lineSeq = it.Seq
-			d.queue = append(d.queue, queued{sessionID: id, lineSeq: it.Seq, seqAt: l.seq, gen: l.gen})
+			d.queue = append(d.queue, queued{sessionID: id, mark: true, lineSeq: it.Seq, seqAt: l.seq, gen: l.gen})
 		}
 	}
 	if m.JSONRPC == "" { // a line that says nothing to the client
@@ -538,6 +539,8 @@ func (d *Driver) sent(id string, l *live, m acp.Message, text string) {
 	defer d.mu.Unlock()
 	l.prompts[acp.IDKey(m.ID)] = text
 	d.enqueue(id, l, chunk)
+	// the words count in the seq kept: a restart must not give the next message their seq
+	d.queue = append(d.queue, queued{sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen})
 	d.status(l)
 }
 
@@ -1022,7 +1025,7 @@ func (d *Driver) persist(taken []queued) {
 	type mark struct{ line, seq, gen int64 }
 	marks := map[string]mark{}
 	for _, q := range taken {
-		if q.lineSeq > 0 {
+		if q.mark {
 			marks[q.sessionID] = mark{q.lineSeq, q.seqAt, q.gen}
 		}
 	}
