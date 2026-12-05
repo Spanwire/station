@@ -25,6 +25,7 @@ const (
 	EnvSize    = "SPANWIRE_FAKEAGENT_SIZE"    // lines: how many; longline: how many characters
 	EnvScript  = "SPANWIRE_FAKEAGENT_SCRIPT"  // acp: a Script as JSON
 	EnvLog     = "SPANWIRE_FAKEAGENT_LOG"     // a file every received line is appended to
+	ProcSuffix = ".proc"                      // EnvLog with it: the process's argv and environment
 	EnvSession = "SPANWIRE_FAKEAGENT_SESSION" // acp: the id session/new answers with
 )
 
@@ -55,6 +56,10 @@ type Step struct {
 func RunIfAsked() {
 	if os.Getenv(EnvRun) == "" {
 		return
+	}
+	if path := os.Getenv(EnvLog); path != "" { // what other users could read of the process: its argv and environment
+		data, _ := json.Marshal(map[string][]string{"argv": os.Args, "env": os.Environ()})
+		_ = os.WriteFile(path+ProcSuffix, data, 0o600)
 	}
 	size, _ := strconv.Atoi(os.Getenv(EnvSize))
 	out := bufio.NewWriterSize(os.Stdout, 1<<20)

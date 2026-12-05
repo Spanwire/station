@@ -3,6 +3,7 @@ package streamjson
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -46,13 +47,28 @@ func (r *runner) argv(sessionID string, resume bool, mode string, model *string,
 		args = append(args, "--model", *model)
 	}
 	if mcp != nil {
-		config, err := mcp.Config()
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, "--mcp-config", config)
+		// the MCP servers, with the session token, come over stdin in the initialize request (initialize): in
+		// --mcp-config other users of the machine could read the token in the process list (issue 18, ADR 0013)
+		args = append(args, "--await-initialize")
 	}
 	return args, nil
+}
+
+// initialize is the first line to a Claude Code started with --await-initialize: Spanwire's MCP server, with the
+// session token in its Authorization header. Needs Claude Code 2.1.326 or newer.
+func initialize(mcp *claude.MCP) ([]byte, error) {
+	config, err := mcp.Config()
+	if err != nil {
+		return nil, err
+	}
+	var c struct {
+		MCPServers json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(config), &c); err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"type": "control_request", "request_id": "st-initialize",
+		"request": map[string]any{"subtype": "initialize", "mcpServers": c.MCPServers}})
 }
 
 func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode string, model *string, m *claude.MCP, remoteControl bool) (agent.Session, error) {
@@ -73,11 +89,23 @@ func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode 
 	if err != nil {
 		return nil, err
 	}
+	var init []byte
+	if m != nil {
+		if init, err = initialize(m); err != nil {
+			return nil, err
+		}
+	}
 	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: id, Argv: argv, Dir: dir, Env: r.cfg.Env})
 	if err != nil {
 		return nil, err
 	}
 	s := newSession(proc, id)
+	if init != nil {
+		if err := proc.Write(init); err != nil {
+			_ = s.Close(context.WithoutCancel(ctx))
+			return nil, err
+		}
+	}
 	if remoteControl {
 		// -p starts with Remote Control off; only switching it on needs saying.
 		if err := proc.Write(s.tr.RemoteControl(true)); err != nil {

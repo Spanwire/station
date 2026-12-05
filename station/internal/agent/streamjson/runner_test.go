@@ -93,8 +93,17 @@ func TestStreamJSONPromptAndPermission(t *testing.T) {
 		}
 	}
 	data, _ := os.ReadFile(log)
-	if !strings.Contains(string(data), `"enabled":true,"subtype":"remote_control"`) || strings.Contains(string(data), "sw_ExampleTokenNotReal") {
+	if !strings.Contains(string(data), `"enabled":true,"subtype":"remote_control"`) {
 		t.Fatalf("sent %s", data)
+	}
+	// the token goes over stdin, in the initialize request, never in argv or the environment (issue 18)
+	first, _, _ := strings.Cut(string(data), "\n")
+	if !strings.Contains(first, `"subtype":"initialize"`) || !strings.Contains(first, `"mcpServers":{"spanwire":`) || !strings.Contains(first, "sw_ExampleTokenNotReal") {
+		t.Fatalf("first line %s", first)
+	}
+	proc, err := os.ReadFile(log + fakeagent.ProcSuffix)
+	if err != nil || strings.Contains(string(proc), "sw_ExampleTokenNotReal") || !strings.Contains(string(proc), "--await-initialize") || strings.Contains(string(proc), "--mcp-config") {
+		t.Fatalf("argv and environment %s (%v)", proc, err)
 	}
 }
 

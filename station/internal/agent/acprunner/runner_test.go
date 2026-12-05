@@ -120,6 +120,9 @@ func TestStartHandshake(t *testing.T) {
 	if string(caps["elicitation"]) != `{"form":{}}` || string(caps["subagents"]) != `{}` || string(caps["terminal"]) != "false" || string(caps["fs"]) != `{"readTextFile":false,"writeTextFile":false}` {
 		t.Fatalf("capabilities %s", init[0].Params)
 	}
+	if proc, err := os.ReadFile(f.log + fakeagent.ProcSuffix); err != nil || strings.Contains(string(proc), token) {
+		t.Fatalf("the token in the adapter's argv or environment: %s (%v)", proc, err)
+	}
 	nw := method(got, "session/new")
 	if len(nw) != 1 {
 		t.Fatalf("session/new %+v", nw)
