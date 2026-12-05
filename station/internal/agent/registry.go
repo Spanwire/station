@@ -29,6 +29,12 @@ type Entry struct {
 	Stopped       bool      `json:"stopped"`
 	StoppedReason string    `json:"stoppedReason,omitempty"`
 	RemoteControl bool      `json:"remoteControl"`
+	Modes         []string  `json:"modes,omitempty"` // the modes the agent offered
+	// Where the relay stands, so a restarted station attaches to the supervisor's process where it left off:
+	// the process (ProcKey), the last line handled whole (LineSeq) and the last seq posted to Spanwire (Seq).
+	ProcKey string `json:"procKey,omitempty"`
+	LineSeq int64  `json:"lineSeq,omitempty"`
+	Seq     int64  `json:"seq,omitempty"`
 }
 
 type registryFile struct {

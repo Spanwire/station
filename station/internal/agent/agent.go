@@ -37,14 +37,16 @@ type Agent interface {
 	Start(ctx context.Context, spec StartSpec) (Session, error)
 	// Resume continues a session whose process ended (session/resume: no replay).
 	Resume(ctx context.Context, spec ResumeSpec) (Session, error)
-	// Attach takes a session over whose process a supervisor still holds, from the line after afterSeq.
-	Attach(ctx context.Context, sessionID string, afterSeq int64) (Session, error)
+	// Attach takes a session over whose process (procKey) a supervisor still holds, from the line after afterSeq:
+	// after the station restarted.
+	Attach(ctx context.Context, procKey, sessionID string, afterSeq int64) (Session, error)
 	Name() string // "acp" or "stream-json"
 }
 
 // Session is one running driven session.
 type Session interface {
 	ID() string
+	ProcKey() string                               // the key its process has in the spawner
 	Modes() []string                               // the modes the agent offers
 	Send(ctx context.Context, m acp.Message) error // client→agent, filtered already
 	Messages() <-chan Item                         // agent→client, in order; closed when the process ended
@@ -54,8 +56,10 @@ type Session interface {
 	Detach()                         // stop following; the process runs on (a station that shuts down)
 }
 
-// Item is one agent→client message, with the seq of the process line it came from.
+// Item is one agent→client message, with the seq of the process line it came from; Last marks the last message
+// of that line (a stream-json line may become several), so the driver knows up to which line it has handled all.
 type Item struct {
 	Seq     int64
+	Last    bool
 	Message acp.Message
 }
