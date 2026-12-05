@@ -42,6 +42,9 @@ var (
 	uninstallService = service.Uninstall
 	serviceStatus    = service.Status
 	runService       = service.Run
+	interactive      = service.Interactive
+	// supervisorWait is how long run waits for the supervisor it has just installed to answer.
+	supervisorWait = 10 * time.Second
 )
 
 const usage = `station connects this machine's Claude Code sessions to Spanwire.
@@ -380,7 +383,7 @@ func runCmd(args []string) error {
 	if err := resolve(); err != nil {
 		return err
 	}
-	cfg, err := config.Load(*cfgPath, home())
+	cfg, err := loadInstance(*cfgPath, *name)
 	if err != nil {
 		return err
 	}
@@ -394,7 +397,59 @@ func runCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	return service.Run(sp, func(ctx context.Context) error { return station.Run(ctx, cfg, version, log) })
+	if !interactive() {
+		ensureSessionsService(sp, station.SocketPath(cfg), log)
+	}
+	return runService(sp, func(ctx context.Context) error { return station.Run(ctx, cfg, version, log) })
+}
+
+// loadInstance loads the instance's configuration and fills what one from before 0.3.0 lacks (config.ForInstance).
+func loadInstance(cfgPath, name string) (config.Config, error) {
+	cfg, err := config.Load(cfgPath, home())
+	if err != nil {
+		return cfg, err
+	}
+	return cfg.ForInstance(root(), name), nil
+}
+
+// ensureSessionsService installs and starts the service of the supervisor when it is not installed, and waits for it
+// to answer on socket: a station updated from before 0.3.0 by its package and restarted has only its own service.
+// When that fails, the station runs anyway, holding driven sessions itself, and says how to fix it.
+func ensureSessionsService(sp service.Spec, socket string, log *slog.Logger) {
+	sessions := sp
+	sessions.Sessions = true
+	if serviceStatus(sessions) != "not installed" {
+		return
+	}
+	name := service.SessionsName(sp.Instance)
+	if err := installService(sessions); err != nil {
+		log.Warn("the service for driven sessions is not installed, and installing it failed", "service", name, "err", err,
+			"fix", installAgainFix(sp))
+		return
+	}
+	log.Info("installed and started the service for driven sessions, which this station's version needs", "service", name)
+	ctx, cancel := context.WithTimeout(context.Background(), supervisorWait)
+	defer cancel()
+	for !supervisor.Available(ctx, socket) {
+		select {
+		case <-ctx.Done():
+			log.Warn("the service for driven sessions does not answer yet", "service", name, "socket", socket)
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// installAgainFix says how to install the services again with the existing configuration's token.
+func installAgainFix(sp service.Spec) string {
+	cmd := "station install"
+	if sp.Root {
+		cmd = "sudo station install"
+	}
+	if sp.Instance != "" {
+		cmd += " --name " + sp.Instance
+	}
+	return "run " + cmd + " again with your flags and --token -, and paste the token from " + sp.ConfigPath
 }
 
 // drivenConfig sets what driven sessions get from install's flags: slash commands off with noSlash, the roots
@@ -435,7 +490,7 @@ func sessionsCmd(args []string) error {
 	if err := resolve(); err != nil {
 		return err
 	}
-	cfg, err := config.Load(*cfgPath, home())
+	cfg, err := loadInstance(*cfgPath, *name)
 	if err != nil {
 		return err
 	}
