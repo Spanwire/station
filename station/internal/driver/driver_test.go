@@ -67,6 +67,7 @@ type tokens struct {
 	mu    sync.Mutex
 	calls int
 	delay time.Duration
+	url   string
 }
 
 func (t *tokens) SessionToken(context.Context, string) (*wire.SessionMCP, error) {
@@ -74,7 +75,11 @@ func (t *tokens) SessionToken(context.Context, string) (*wire.SessionMCP, error)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.calls++
-	return &wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: "sw_FreshTokenNotReal"}, nil
+	url := "https://spanwire.example/mcp"
+	if t.url != "" {
+		url = t.url
+	}
+	return &wire.SessionMCP{URL: url, Token: "sw_FreshTokenNotReal"}, nil
 }
 
 type fixture struct {
@@ -623,5 +628,23 @@ func TestReplayBatchesAndOldestSeq(t *testing.T) {
 	}
 	if r, err = d.Replay(context.Background(), id, 9); err != nil || r.OldestSeq != nil {
 		t.Fatalf("nothing missing: %+v %v", r, err)
+	}
+}
+
+// The MCP address of a resume's fresh token is held to the same rule as a start's (config.CheckURL).
+func TestResumeChecksTokenURL(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	f.tokens.url = "http://spanwire.example/mcp"
+	id := f.start(t, "")
+	if err := f.d.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := prompt(id, "sw-1", "hello").Marshal()
+	if err := f.d.Send(context.Background(), id, raw); err == nil || !strings.Contains(err.Error(), "MCP address") {
+		t.Fatalf("resumed with a plain-http token address: %v", err)
+	}
+	data, _ := os.ReadFile(f.log)
+	if strings.Contains(string(data), `"session/resume"`) {
+		t.Fatal("the agent was resumed")
 	}
 }

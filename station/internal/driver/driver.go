@@ -17,6 +17,7 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -94,6 +95,7 @@ type Options struct {
 	RunnerReason string                 // why it is not ACP
 	Roots        []string
 	AllowBypass  bool
+	AllowHTTP    bool // a session token's MCP address may be plain http as config.CheckURL allows it
 	History      streamjson.History
 	Spawner      agent.Spawner // for the processes' pids
 	Post         Poster
@@ -723,6 +725,11 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	if d.o.Tokens != nil {
 		if mcp, err = d.o.Tokens.SessionToken(ctx, e.SessionID); err != nil {
 			return nil, fmt.Errorf("a session token for the resume: %w", err)
+		}
+		if mcp != nil {
+			if err := config.CheckURL(mcp.URL, d.o.AllowHTTP); err != nil {
+				return nil, fmt.Errorf("Spanwire's MCP address for the resume: %w", err)
+			}
 		}
 	}
 	sess, err := runner.Resume(ctx, agent.ResumeSpec{SessionID: e.SessionID, Folder: e.Folder, Mode: e.Mode, Model: e.Model, MCP: mcp, RemoteControl: e.RemoteControl})
