@@ -173,8 +173,19 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 	if loc := res.Header.Get("Location"); loc != "" {
 		return nil, fmt.Errorf("%s %s: %s to %s; the station follows no redirect: install it with the address it points to", method, path, res.Status, loc)
 	}
-	return nil, fmt.Errorf("%s %s: %s: %s", method, path, res.Status, strings.TrimSpace(string(text)))
+	err = fmt.Errorf("%s %s: %s: %s", method, path, res.Status, strings.TrimSpace(string(text)))
+	switch res.StatusCode {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return nil, &RejectedError{err: err}
+	}
+	return nil, err
 }
+
+// RejectedError is a request Spanwire refused for what it holds: sending it again changes nothing.
+type RejectedError struct{ err error }
+
+func (e *RejectedError) Error() string   { return e.err.Error() }
+func (e *RejectedError) Permanent() bool { return true }
 
 func (c *Client) post(ctx context.Context, path string, body any) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

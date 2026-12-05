@@ -351,3 +351,32 @@ func TestFallbackToStreamJSONWhenNodeMissing(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+func TestHugeMessageCut(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"huge": {{Say: "yyyy", Repeat: 1 << 20}}}}, false)
+	f.start(t, "huge")
+	var it wire.ACPItem
+	waitFor(t, "the cut message", func() bool { var ok bool; it, ok = f.post.find("yyyy", `"truncated":true`); return ok })
+	if len(it.Message) > MaxMessageBytes {
+		t.Fatalf("%d bytes", len(it.Message))
+	}
+}
+
+type refusing struct{}
+
+func (refusing) Error() string   { return "400" }
+func (refusing) Permanent() bool { return true }
+
+type refusingPoster struct{ calls int }
+
+func (p *refusingPoster) PostACP(context.Context, wire.ACPBatch) error { p.calls++; return refusing{} }
+
+func TestRefusedBatchDropped(t *testing.T) {
+	p := &refusingPoster{}
+	d := New(Options{Post: p})
+	d.queue = []queued{{sessionID: "s", item: &wire.ACPItem{SessionID: "s", Seq: 1, Message: json.RawMessage(`{}`)}, size: 2}}
+	d.bytes = 2
+	if err := d.flush(context.Background()); err != nil || len(d.queue) != 0 || p.calls != 1 {
+		t.Fatalf("%v, %d queued, %d calls", err, len(d.queue), p.calls)
+	}
+}

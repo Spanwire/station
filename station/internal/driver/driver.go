@@ -40,7 +40,50 @@ var (
 	FlushMessages = 500
 	KeepMessages  = 1000   // per session, for Replay
 	MaxQueued     = 20_000 // waiting for Spanwire; older ones are dropped and replayed on request
+	// MaxMessageBytes is the largest message Spanwire takes (MAX_ACP_MESSAGE_BYTES, 1 MiB), with room to spare;
+	// a larger one has its long texts cut.
+	MaxMessageBytes = 1000 * 1000
 )
+
+// shrink cuts the longest texts of a message until it fits in MaxMessageBytes, and marks its update truncated.
+func shrink(data []byte) []byte {
+	var m map[string]any
+	if json.Unmarshal(data, &m) != nil {
+		return data
+	}
+	for _, limit := range []int{100_000, 20_000, 2_000, 200} {
+		cut := false
+		out := cutStrings(m, limit, &cut)
+		if p, ok := out.(map[string]any)["params"].(map[string]any); ok && cut {
+			if u, ok := p["update"].(map[string]any); ok {
+				u["truncated"] = true
+			}
+		}
+		if b, err := json.Marshal(out); err == nil && len(b) <= MaxMessageBytes {
+			return b
+		}
+	}
+	return data
+}
+
+func cutStrings(v any, limit int, cut *bool) any {
+	switch x := v.(type) {
+	case string:
+		if r := []rune(x); len(r) > limit {
+			*cut = true
+			return string(r[:limit]) + "…"
+		}
+	case map[string]any:
+		for k, e := range x {
+			x[k] = cutStrings(e, limit, cut)
+		}
+	case []any:
+		for i, e := range x {
+			x[i] = cutStrings(e, limit, cut)
+		}
+	}
+	return v
+}
 
 // Options is what a driver is built from.
 type Options struct {
@@ -279,6 +322,9 @@ func (d *Driver) enqueue(id string, l *live, m acp.Message) {
 	data, err := m.Marshal()
 	if err != nil {
 		return
+	}
+	if len(data) > MaxMessageBytes {
+		data = shrink(data)
 	}
 	l.seq++
 	item := wire.ACPItem{SessionID: id, Seq: l.seq, Message: data}
@@ -740,7 +786,12 @@ func (d *Driver) flush(ctx context.Context) error {
 		}
 		if len(batch) > 0 {
 			if err := d.o.Post.PostACP(ctx, wire.ACPBatch{Messages: batch}); err != nil {
-				return err
+				var p interface{ Permanent() bool }
+				if !errors.As(err, &p) || !p.Permanent() {
+					return err
+				}
+				// sending it again changes nothing: it is dropped, and Spanwire reads the gap from the history
+				d.o.Log.Error("Spanwire refused a batch of driven sessions' messages; dropped", "messages", len(batch), "error", err)
 			}
 		}
 		d.mu.Lock()

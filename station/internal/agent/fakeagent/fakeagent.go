@@ -38,6 +38,7 @@ type Script struct {
 // Step is one thing the agent does during a turn; exactly one field is set.
 type Step struct {
 	Say        string          `json:"say,omitempty"`        // an agent_message_chunk
+	Repeat     int             `json:"repeat,omitempty"`     // with Say: the text this many times over, for a long message
 	Update     json.RawMessage `json:"update,omitempty"`     // a session/update with this update
 	Permission string          `json:"permission,omitempty"` // a session/request_permission with this title; says the answer
 	Elicit     string          `json:"elicit,omitempty"`     // an elicitation/create with this message; says the answer
@@ -299,7 +300,7 @@ func (a *agent) turn(ctx context.Context, text string) string {
 		}
 		switch {
 		case s.Say != "":
-			a.say(s.Say)
+			a.say(strings.Repeat(s.Say, max(s.Repeat, 1)))
 		case s.Update != nil:
 			a.update(s.Update)
 		case s.Permission != "":
