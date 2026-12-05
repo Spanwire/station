@@ -13,16 +13,12 @@ import (
 	"time"
 
 	"github.com/Spanwire/station/station/internal/actions"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/clones"
 	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/snapshot"
-	"github.com/Spanwire/station/station/internal/supervisor"
 	"github.com/Spanwire/station/station/internal/tmux"
 	"github.com/Spanwire/station/station/internal/watch"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -61,12 +57,7 @@ func build(cfg config.Config, version string, runner run.Runner) *Parts {
 
 // Run runs the station until ctx is done.
 func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logger) error {
-	if cfg.Home != "" && os.Getenv("HOME") == "" {
-		_ = os.Setenv("HOME", cfg.Home) // a system service may start without one; claude needs it
-	}
-	if cfg.Path != "" {
-		_ = os.Setenv("PATH", cfg.Path)
-	}
+	setEnv(cfg)
 	p := Build(cfg, version)
 	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log}
 	if cfg.Unencrypted() {
@@ -84,15 +75,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	p.Actions.Log = log
 	d := Driver(ctx, cfg, version, client, l.Nudge, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
-	l.Posted = func(s wire.Snapshot) { // a driven session's messages go once Spanwire knows it
-		var ids []string
-		for _, x := range s.Sessions {
-			if x.Driven != nil {
-				ids = append(ids, x.SessionID)
-			}
-		}
-		d.Listed(ids)
-	}
+	l.Posted = func(s wire.Snapshot) { d.Listed(drivenIDs(s)) } // a driven session's messages go once Spanwire knows it
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -103,52 +86,26 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	return err
 }
 
-// SocketPath is where the supervisor of the station's driven sessions answers.
-func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "sessions.sock") }
-
-// Driver builds the driver of driven sessions: their processes are held by the supervisor when it answers, else by
-// the station itself (they then end with it), and they run through the ACP adapter when it can run, else
-// stream-json.
-func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), log *slog.Logger) *driver.Driver {
-	var sp agent.Spawner
-	if socket := SocketPath(cfg); supervisor.Available(ctx, socket) {
-		sp = supervisor.Dial(socket)
-		log.Info("driven sessions are held by the supervisor", "socket", socket)
-	} else {
-		sp = agent.Direct()
-		log.Warn("no supervisor answers; driven sessions end when the station stops", "socket", socket)
+// setEnv sets the HOME (a system service may start without one; claude needs it) and the PATH the station was
+// installed with.
+func setEnv(cfg config.Config) {
+	if cfg.Home != "" && os.Getenv("HOME") == "" {
+		_ = os.Setenv("HOME", cfg.Home)
 	}
-	env := append([]string{}, cfg.ClaudeEnv()...)
 	if cfg.Path != "" {
-		env = append(env, "PATH="+cfg.Path)
+		_ = os.Setenv("PATH", cfg.Path)
 	}
-	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
-		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}
-	agents, chosen, reason := driver.Agents(rc, sp)
-	if chosen == driver.RunnerStreamJSON {
-		log.Warn("driven sessions run through stream-json", "reason", reason)
+}
+
+// drivenIDs are the driven sessions a snapshot lists.
+func drivenIDs(s wire.Snapshot) []string {
+	var ids []string
+	for _, x := range s.Sessions {
+		if x.Driven != nil {
+			ids = append(ids, x.SessionID)
+		}
 	}
-	d := driver.New(driver.Options{
-		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
-		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
-		Post: client, Tokens: client, Changed: changed, Log: log, AwaitListing: true,
-	})
-	if chosen == driver.RunnerInstalling {
-		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json
-		go func() {
-			prepare, cancel := context.WithTimeout(ctx, 5*time.Minute)
-			defer cancel()
-			a, err := driver.InstallACP(prepare, rc, run.Exec{}, sp)
-			if err != nil {
-				log.Warn("driven sessions run through stream-json", "reason", err.Error())
-				d.UseRunner(driver.RunnerStreamJSON, nil, err.Error())
-				return
-			}
-			log.Info("driven sessions run through the ACP adapter")
-			d.UseRunner(driver.RunnerACP, a, "")
-		}()
-	}
-	return d
+	return ids
 }
 
 // Builder builds snapshots; fresh lists the sessions again.

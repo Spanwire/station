@@ -3,7 +3,6 @@
 package hub
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,16 +10,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -69,44 +65,6 @@ func (c *Client) log() *slog.Logger {
 		return c.Log
 	}
 	return slog.Default()
-}
-
-// defaultHTTP follows no redirect: the token goes only to the URL the station was installed with,
-// and a redirect shows up as an error saying where Spanwire tried to send it.
-var defaultHTTP = &http.Client{
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-// LocalNetworkHTTP is the client for a Spanwire reached over plain http with --allow-http. Every connection is
-// checked when it is made, after DNS: an address that is not on the local network (config.LocalIP) is refused
-// before a byte is sent, so a host name that starts resolving elsewhere never gets the token in clear.
-// No proxy is used, since a proxy would carry the token beyond the local network.
-func LocalNetworkHTTP() *http.Client {
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: refuseNonLocal}
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:               nil,
-			DialContext:         dialer.DialContext,
-			TLSHandshakeTimeout: 10 * time.Second,
-			IdleConnTimeout:     90 * time.Second,
-		},
-		CheckRedirect: defaultHTTP.CheckRedirect,
-	}
-}
-
-func refuseNonLocal(_, address string, _ syscall.RawConn) error {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return err
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return fmt.Errorf("refusing to connect to %q", address)
-	}
-	if err := config.LocalIP(ip); err != nil {
-		return fmt.Errorf("refusing to send the station token unencrypted: %w", err)
-	}
-	return nil
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -243,138 +201,4 @@ func (c *Client) PostResult(ctx context.Context, commandID string, r wire.Result
 		}
 	}
 	return err
-}
-
-// Stream opens the command stream and calls onOpen once it is open, then onCommand for each command, until the
-// stream ends, falls silent for PingTimeout, or ctx is done. It always returns an error saying why it ended.
-func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.Command)) error {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	// The watchdog runs from before the request, so a Spanwire that accepts the connection but never answers
-	// is given up on too.
-	silence := c.dur(c.PingTimeout, 45*time.Second)
-	errSilent := fmt.Errorf("Spanwire sent nothing for %s", silence)
-	watchdog := time.AfterFunc(silence, func() { cancel(errSilent) })
-	defer watchdog.Stop()
-	res, err := c.request(ctx, http.MethodGet, wire.PathCommands, nil)
-	if err != nil {
-		if cause := context.Cause(ctx); errors.Is(cause, errSilent) {
-			return cause
-		}
-		return err
-	}
-	defer res.Body.Close()
-	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
-		return fmt.Errorf("GET %s: expected text/event-stream, got %q", wire.PathCommands, ct)
-	}
-	watchdog.Reset(silence)
-	if onOpen != nil {
-		onOpen()
-	}
-
-	br := bufio.NewReaderSize(res.Body, 64<<10)
-	var event string
-	var data []string
-	for {
-		line, err := br.ReadString('\n')
-		if err != nil {
-			if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-				return cause
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if errors.Is(err, io.EOF) {
-				return errors.New("Spanwire closed the command stream")
-			}
-			return err
-		}
-		watchdog.Reset(silence)
-		line = strings.TrimRight(line, "\r\n")
-		switch {
-		case line == "":
-			if event == "command" && len(data) > 0 {
-				var cmd wire.Command
-				if err := json.Unmarshal([]byte(strings.Join(data, "\n")), &cmd); err != nil {
-					c.log().Warn("ignoring a command that is not valid JSON", "error", err)
-				} else if cmd.ID == "" {
-					c.log().Warn("ignoring a command without an id", "action", cmd.Action)
-				} else {
-					onCommand(cmd)
-				}
-			}
-			event, data = "", nil
-		case strings.HasPrefix(line, ":"): // a ping
-		default:
-			field, value, _ := strings.Cut(line, ":")
-			value = strings.TrimPrefix(value, " ")
-			switch field {
-			case "event":
-				event = value
-			case "data":
-				data = append(data, value)
-			}
-		}
-	}
-}
-
-// Run keeps the command stream open until ctx is done. onOpen runs on every (re)connect, so the station sends
-// a fresh snapshot each time. Between attempts it waits MinBackoff, doubling up to MaxBackoff; after a 426 it logs
-// Spanwire's message once and waits ProtocolRetry; after a 401 it keeps the normal backoff and logs once per streak.
-func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Command)) {
-	backoff := c.dur(c.MinBackoff, time.Second)
-	var lastErr string
-	for ctx.Err() == nil {
-		opened := time.Time{}
-		err := c.Stream(ctx, func() {
-			opened = time.Now()
-			if lastErr != "" {
-				c.log().Info("connected to Spanwire again")
-			} else {
-				c.log().Info("connected to Spanwire", "url", c.URL)
-			}
-			lastErr = ""
-			if onOpen != nil {
-				onOpen()
-			}
-		}, onCommand)
-		if ctx.Err() != nil {
-			return
-		}
-		var wait time.Duration
-		wait, backoff, lastErr = c.next(err, opened, backoff, lastErr)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-	}
-}
-
-// next decides how long to wait after the stream ended with err, the backoff after that, and what was last logged.
-func (c *Client) next(err error, opened time.Time, backoff time.Duration, lastErr string) (time.Duration, time.Duration, string) {
-	minB, maxB := c.dur(c.MinBackoff, time.Second), c.dur(c.MaxBackoff, 30*time.Second)
-	var pe *ProtocolError
-	switch {
-	case errors.As(err, &pe):
-		retry := c.dur(c.ProtocolRetry, time.Hour)
-		c.log().Error("Spanwire refused this station's protocol; update the station", "error", pe.Error(), "retry_in", retry.String())
-		return retry, minB, err.Error()
-	case errors.Is(err, ErrTooOld):
-		return max(time.Until(c.blockedUntilTime()), minB), minB, lastErr
-	}
-	wait := backoff
-	if !opened.IsZero() && time.Since(opened) >= maxB {
-		wait, backoff = minB, minB // it was up for a while: reconnect at once
-	}
-	if err.Error() != lastErr {
-		c.log().Warn("no connection to Spanwire; retrying", "error", err.Error(), "retry_in", wait.String())
-	}
-	return wait, min(backoff*2, maxB), err.Error()
-}
-
-func (c *Client) blockedUntilTime() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.blockedUntil
 }

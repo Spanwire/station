@@ -58,22 +58,8 @@ const maxRequest = 32 << 20
 
 // Serve runs the supervisor on socket until ctx ends; then it ends the processes it holds.
 func Serve(ctx context.Context, socket string, log *slog.Logger) error {
-	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
-		return err
-	}
-	if c, err := net.DialTimeout("unix", socket, time.Second); err == nil {
-		c.Close()
-		return fmt.Errorf("a supervisor already answers on %s", socket)
-	}
-	_ = os.Remove(socket) // a socket left by a supervisor that died
-	old := syscall.Umask(0o177)
-	l, err := net.Listen("unix", socket)
-	syscall.Umask(old)
+	l, err := listen(socket)
 	if err != nil {
-		return err
-	}
-	if err := os.Chmod(socket, 0o600); err != nil {
-		l.Close()
 		return err
 	}
 	s := &server{sp: agent.Direct(), log: log}
@@ -94,6 +80,29 @@ func Serve(ctx context.Context, socket string, log *slog.Logger) error {
 		}
 		go s.serve(ctx, c)
 	}
+}
+
+// listen listens on socket, which only the user may connect to; refused while another supervisor answers there.
+func listen(socket string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		return nil, err
+	}
+	if c, err := net.DialTimeout("unix", socket, time.Second); err == nil {
+		c.Close()
+		return nil, fmt.Errorf("a supervisor already answers on %s", socket)
+	}
+	_ = os.Remove(socket) // a socket left by a supervisor that died
+	old := syscall.Umask(0o177)
+	l, err := net.Listen("unix", socket)
+	syscall.Umask(old)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(socket, 0o600); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
 }
 
 type server struct {
@@ -139,33 +148,11 @@ func (s *server) serve(ctx context.Context, c net.Conn) {
 	if err := readRequest(in, &first); err != nil {
 		return
 	}
-	var proc agent.Proc
-	var err error
-	switch first.Op {
-	case "list":
-		infos, err := s.sp.List(ctx)
-		if err != nil {
-			_ = send(reply{Error: err.Error()})
-			return
-		}
-		_ = send(reply{List: true, Procs: infos})
+	if first.Op == "list" {
+		s.list(ctx, send)
 		return
-	case "spawn":
-		if first.Spec == nil {
-			_ = send(reply{Error: "spawn without a spec"})
-			return
-		}
-		proc, err = s.sp.Spawn(ctx, *first.Spec)
-		if err == nil {
-			s.log.Info("process started", "key", first.Spec.Key)
-			s.ends.Add(1)
-			go s.logEnd(first.Spec.Key, proc)
-		}
-	case "attach":
-		proc, err = s.sp.Attach(ctx, first.Key, first.AfterSeq)
-	default:
-		err = fmt.Errorf("unknown op %q", first.Op)
 	}
+	proc, err := s.open(ctx, first)
 	if err != nil {
 		_ = send(reply{Error: err.Error()})
 		return
@@ -174,30 +161,68 @@ func (s *server) serve(ctx context.Context, c net.Conn) {
 		proc.Detach()
 		return
 	}
-	// the client's writes and signals
-	go func() {
-		defer proc.Detach() // the client went away: stop following, the process runs on
-		for {
-			var r request
-			if err := readRequest(in, &r); err != nil {
-				return
-			}
-			var err error
-			switch r.Op {
-			case "write":
-				err = proc.Write(r.Data)
-			case "signal":
-				err = proc.Signal(syscall.Signal(r.Signal))
-			case "pin":
-				err = proc.Pin(r.Seq)
-			case "unpin":
-				err = proc.Unpin(r.Seq)
-			}
-			if err != nil {
-				s.log.Warn("process", "op", r.Op, "error", err)
-			}
+	go s.follow(in, proc)
+	relay(proc, send)
+}
+
+// list answers a list request with the processes held.
+func (s *server) list(ctx context.Context, send func(reply) error) {
+	infos, err := s.sp.List(ctx)
+	if err != nil {
+		_ = send(reply{Error: err.Error()})
+		return
+	}
+	_ = send(reply{List: true, Procs: infos})
+}
+
+// open spawns a process or attaches to one, as the first request asks.
+func (s *server) open(ctx context.Context, first request) (agent.Proc, error) {
+	switch first.Op {
+	case "spawn":
+		if first.Spec == nil {
+			return nil, errors.New("spawn without a spec")
 		}
-	}()
+		proc, err := s.sp.Spawn(ctx, *first.Spec)
+		if err == nil {
+			s.log.Info("process started", "key", first.Spec.Key)
+			s.ends.Add(1)
+			go s.logEnd(first.Spec.Key, proc)
+		}
+		return proc, err
+	case "attach":
+		return s.sp.Attach(ctx, first.Key, first.AfterSeq)
+	}
+	return nil, fmt.Errorf("unknown op %q", first.Op)
+}
+
+// follow carries out the client's writes, signals and pins until it goes away; then it stops following, and the
+// process runs on.
+func (s *server) follow(in *bufio.Reader, proc agent.Proc) {
+	defer proc.Detach()
+	for {
+		var r request
+		if err := readRequest(in, &r); err != nil {
+			return
+		}
+		var err error
+		switch r.Op {
+		case "write":
+			err = proc.Write(r.Data)
+		case "signal":
+			err = proc.Signal(syscall.Signal(r.Signal))
+		case "pin":
+			err = proc.Pin(r.Seq)
+		case "unpin":
+			err = proc.Unpin(r.Seq)
+		}
+		if err != nil {
+			s.log.Warn("process", "op", r.Op, "error", err)
+		}
+	}
+}
+
+// relay sends the client the process's lines, then how it ended unless it was detached.
+func relay(proc agent.Proc, send func(reply) error) {
 	for l := range proc.Lines() {
 		if send(reply{Line: &l}) != nil {
 			proc.Detach()

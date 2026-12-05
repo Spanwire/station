@@ -243,24 +243,29 @@ func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.
 			s.Clones = found
 		}
 	}
+	var trp *claude.Transcript
+	if err == nil {
+		trp = &tr
+	}
+	s.State, s.StateReason = drivenState(s, trp, missing, now, doneAfter)
+	return s
+}
+
+// drivenState is a driven session's state: derived as any session's, or needs-you while it waits on a request.
+func drivenState(s wire.Session, tr *claude.Transcript, missing []string, now time.Time, doneAfter time.Duration) (wire.State, string) {
+	if s.Status == "waiting" && s.Driven != nil && len(s.Requests) > 0 {
+		r := s.Requests[0]
+		if r.Kind == "permission" {
+			return wire.NeedsYou, "asks for permission: " + r.Title
+		}
+		return wire.NeedsYou, "asks: " + r.Title
+	}
 	since, _ := time.Parse("2006-01-02T15:04:05.000Z", s.StatusSince)
 	status := "idle"
 	if s.Status == "working" {
 		status = "busy"
 	}
-	var trp *claude.Transcript
-	if err == nil {
-		trp = &tr
-	}
-	s.State, s.StateReason = state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: s.Status == "stopped", Transcript: trp, Clones: s.Clones, Missing: missing}, now, doneAfter)
-	if s.Status == "waiting" && s.Driven != nil && len(s.Requests) > 0 {
-		r := s.Requests[0]
-		s.State, s.StateReason = wire.NeedsYou, "asks: "+r.Title
-		if r.Kind == "permission" {
-			s.StateReason = "asks for permission: " + r.Title
-		}
-	}
-	return s
+	return state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: s.Status == "stopped", Transcript: tr, Clones: s.Clones, Missing: missing}, now, doneAfter)
 }
 
 // transcript reads a transcript again only when its size or modification time changed.

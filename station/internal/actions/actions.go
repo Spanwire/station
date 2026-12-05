@@ -171,19 +171,24 @@ func (a *Actions) driven(ctx context.Context, c wire.Command) wire.Result {
 		}
 		return wire.Ok(page)
 	default:
-		var args wire.ReplayArgs
-		if err := decode(c, &args); err != nil {
-			return wire.Fail(err.Error())
-		}
-		r, err := a.Driven.Replay(ctx, args.SessionID, args.AfterSeq)
-		if err != nil {
-			return wire.Fail(err.Error())
-		}
-		if r.OldestSeq == nil {
-			return wire.OkNull()
-		}
-		return wire.Ok(r)
+		return a.replay(ctx, c)
 	}
+}
+
+// replay carries out replay: null, or the seq the replay goes on from when Spanwire's gap reaches past it.
+func (a *Actions) replay(ctx context.Context, c wire.Command) wire.Result {
+	var args wire.ReplayArgs
+	if err := decode(c, &args); err != nil {
+		return wire.Fail(err.Error())
+	}
+	r, err := a.Driven.Replay(ctx, args.SessionID, args.AfterSeq)
+	if err != nil {
+		return wire.Fail(err.Error())
+	}
+	if r.OldestSeq == nil {
+		return wire.OkNull()
+	}
+	return wire.Ok(r)
 }
 
 func (a *Actions) isDriven(sessionID string) bool { return a.Driven != nil && a.Driven.Has(sessionID) }
@@ -328,17 +333,13 @@ func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult,
 	snap := a.Snapshot(ctx)
 	var failed []string
 	for _, s := range snap.Sessions {
-		if s.Kind == "driven" { // a driven session that is done is stopped, never removed: a prompt resumes it
-			if s.State != wire.Done || s.Status == "stopped" || a.Driven == nil {
-				continue
+		if s.Kind == "driven" {
+			stopped, err := a.stopDriven(ctx, s, dryRun)
+			if err != nil {
+				failed = append(failed, err.Error())
+			} else if stopped {
+				res.Sessions = append(res.Sessions, s.SessionID)
 			}
-			if !dryRun {
-				if err := a.Driven.Stop(ctx, s.SessionID); err != nil {
-					failed = append(failed, fmt.Sprintf("stopping %s: %v", s.Name, err))
-					continue
-				}
-			}
-			res.Sessions = append(res.Sessions, s.SessionID)
 			continue
 		}
 		if s.State != wire.Done || s.Kind != "background" || s.ShortID == nil {
@@ -400,6 +401,20 @@ func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult,
 		return res, fmt.Errorf("stopped %d sessions, removed %d and closed %d tmux sessions, but: %s", len(res.Sessions), len(res.Removed), len(res.Leftovers), strings.Join(failed, "; "))
 	}
 	return res, nil
+}
+
+// stopDriven stops a driven session that is done; it is never removed: a prompt resumes it. false for one that
+// isn't done or is stopped already.
+func (a *Actions) stopDriven(ctx context.Context, s wire.Session, dryRun bool) (bool, error) {
+	if s.State != wire.Done || s.Status == "stopped" || a.Driven == nil {
+		return false, nil
+	}
+	if !dryRun {
+		if err := a.Driven.Stop(ctx, s.SessionID); err != nil {
+			return false, fmt.Errorf("stopping %s: %v", s.Name, err)
+		}
+	}
+	return true, nil
 }
 
 // stillDone checks a session once more right before cleanup stops it, since stopping one session takes
