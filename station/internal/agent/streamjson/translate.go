@@ -7,6 +7,7 @@ package streamjson
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,7 +221,12 @@ func (t *Translator) ToACP(data []byte) (msgs []acp.Message, replies [][]byte, e
 				}
 				delete(t.tools, b.ToolUseID)
 			case "text":
-				if t.History && !l.IsMeta && child == "" && b.Text != "" && !commandText(b.Text) {
+				if !t.History || l.IsMeta || child != "" || b.Text == "" {
+					break
+				}
+				if kind, said := slashCommand(b.Text); kind != "" {
+					msgs = append(msgs, t.update("", map[string]any{"sessionUpdate": kind, "content": text(said)}))
+				} else if !commandText(b.Text) {
 					msgs = append(msgs, t.update("", map[string]any{"sessionUpdate": "user_message_chunk", "content": text(b.Text)}))
 				}
 			}
@@ -267,6 +273,29 @@ func (t *Translator) ToACP(data []byte) (msgs []acp.Message, replies [][]byte, e
 		t.prompts = kept
 	}
 	return msgs, nil, nil
+}
+
+var (
+	commandName   = regexp.MustCompile(`<command-name>([^<]*)</command-name>`)
+	commandArgs   = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
+	commandOutput = regexp.MustCompile(`(?s)^<local-command-(?:stdout|stderr)>(.*)</local-command-(?:stdout|stderr)>$`)
+)
+
+// slashCommand reads the user lines Claude Code writes for a slash command, for a history page: the command line
+// as what the person said ("/review PR 17"), its output as what the agent said. kind is "" for any other line.
+func slashCommand(s string) (kind, said string) {
+	s = strings.TrimSpace(s)
+	if m := commandName.FindStringSubmatch(s); m != nil {
+		said = strings.TrimSpace(m[1])
+		if a := commandArgs.FindStringSubmatch(s); a != nil && strings.TrimSpace(a[1]) != "" {
+			said += " " + strings.TrimSpace(a[1])
+		}
+		return "user_message_chunk", said
+	}
+	if m := commandOutput.FindStringSubmatch(s); m != nil && strings.TrimSpace(m[1]) != "" {
+		return "agent_message_chunk", strings.TrimSpace(m[1])
+	}
+	return "", ""
 }
 
 // commandText is a user line Claude Code writes for a slash command or a notification: not the person's words.
