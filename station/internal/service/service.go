@@ -234,6 +234,9 @@ func Run(spec Spec, fn func(ctx context.Context) error) error {
 	return s.Run()
 }
 
+// Interactive reports whether the station was started from a terminal, not by the service manager.
+func Interactive() bool { return service.Interactive() }
+
 // Install registers the service, replacing an earlier registration, and starts it.
 func Install(spec Spec) error {
 	if err := spec.Check(runtime.GOOS); err != nil {

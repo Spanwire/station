@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/service"
+	"github.com/Spanwire/station/station/internal/supervisor"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -347,3 +349,107 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func waitABit() { time.Sleep(10 * time.Millisecond) }
+
+// useServiceManager makes run behave as under systemd or launchd, not from a terminal.
+func useServiceManager(t *testing.T) {
+	t.Helper()
+	was := interactive
+	t.Cleanup(func() { interactive = was })
+	interactive = func() bool { return false }
+}
+
+// A station updated from before 0.3.0 by its package and restarted has no service for driven sessions: run
+// installs and starts it, waits until the supervisor answers, then runs the station.
+func TestRunInstallsTheMissingSessionsService(t *testing.T) {
+	services := useFakeServices(t)
+	useServiceManager(t)
+	path, cfg := savedConfig(t)
+	services.status = func(sp service.Spec) string {
+		if sp.Sessions {
+			return "not installed"
+		}
+		return "running"
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	t.Cleanup(func() {
+		cancel()
+		<-served
+	})
+	services.installErr = func(sp service.Spec) error {
+		if sp.Sessions { // the service manager starts the supervisor
+			go func() {
+				served <- supervisor.Serve(ctx, filepath.Join(cfg.DataDir, "sessions.sock"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+			}()
+		}
+		return nil
+	}
+	if err := runCmd([]string{"--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	if len(services.installed) != 1 || !services.installed[0].Sessions || services.installed[0].ConfigPath != path {
+		t.Fatalf("installed %+v, want the supervisor's service", services.installed)
+	}
+	if !supervisor.Available(context.Background(), filepath.Join(cfg.DataDir, "sessions.sock")) {
+		t.Fatal("the supervisor does not answer")
+	}
+	if len(services.ran) != 1 || services.ran[0].Sessions {
+		t.Fatalf("ran %+v, want the station", services.ran)
+	}
+}
+
+// run leaves the service for driven sessions alone when it is installed, when run is started from a terminal,
+// and runs the station when installing it fails.
+func TestRunLeavesTheSessionsServiceAlone(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		interactive bool
+		status      string
+		fail        bool
+	}{
+		{"installed", false, "running", false},
+		{"stopped", false, "stopped", false},
+		{"from a terminal", true, "not installed", false},
+		{"install fails", false, "not installed", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			services := useFakeServices(t)
+			was := interactive
+			t.Cleanup(func() { interactive = was })
+			interactive = func() bool { return c.interactive }
+			services.status = func(service.Spec) string { return c.status }
+			var tried int
+			services.installErr = func(service.Spec) error {
+				tried++
+				if c.fail {
+					return errors.New("systemd says no")
+				}
+				return nil
+			}
+			path, _ := savedConfig(t)
+			if err := runCmd([]string{"--config", path}); err != nil {
+				t.Fatal(err)
+			}
+			want := map[bool]int{true: 1, false: 0}[c.fail]
+			if tried != want {
+				t.Fatalf("tried to install %d times, want %d", tried, want)
+			}
+			if len(services.ran) != 1 || services.ran[0].Sessions {
+				t.Fatalf("ran %+v, want the station", services.ran)
+			}
+		})
+	}
+}
+
+// The fix names install with the instance and sudo where it was installed as root, and where the token is.
+func TestInstallAgainFix(t *testing.T) {
+	got := installAgainFix(service.Spec{Instance: "work", Root: true, ConfigPath: "/etc/spanwire-station/work.json"})
+	for _, want := range []string{"sudo station install --name work again", "--token -", "/etc/spanwire-station/work.json"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q lacks %q", got, want)
+		}
+	}
+	if got := installAgainFix(service.Spec{ConfigPath: "c.json"}); !strings.HasPrefix(got, "run station install again") {
+		t.Errorf("%q", got)
+	}
+}

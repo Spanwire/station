@@ -103,7 +103,8 @@ func (c Config) ClaudeEnv() []string {
 	return []string{"CLAUDE_CONFIG_DIR=" + c.ClaudeConfigDir}
 }
 
-// WithDefaults fills what is empty: home, Claude Code's configuration folder, start directory, idle time and command names.
+// WithDefaults fills what is empty: home, Claude Code's configuration folder, start directory, roots, idle time and
+// command names. The data folder depends on the instance and whether it runs as root: ForInstance fills it.
 func (c Config) WithDefaults(home string) Config {
 	if c.Home == "" {
 		c.Home = home
@@ -116,9 +117,6 @@ func (c Config) WithDefaults(home string) Config {
 	}
 	if len(c.Roots) == 0 {
 		c.Roots = []string{c.StartDir}
-	}
-	if c.DataDir == "" {
-		c.DataDir = DataDirFor(false, c.Home, "")
 	}
 	if c.DoneAfterMinutes <= 0 {
 		c.DoneAfterMinutes = DefaultDoneAfterMinutes
@@ -154,6 +152,35 @@ func (c Config) Validate() error {
 		}
 	}
 	return CheckURL(c.URL, c.AllowHTTP)
+}
+
+// ForInstance fills what a configuration from before 0.3.0 lacks, the way install would have chosen it for the
+// instance name, run as root or not: the data folder (DataDirFor), and node, looked up on the configuration's path
+// (the service's PATH), unless driven sessions run through stream-json. A station updated by its package and
+// restarted then finds the supervisor's socket and Node.js without running install again.
+func (c Config) ForInstance(root bool, name string) Config {
+	if c.DataDir == "" {
+		c.DataDir = DataDirFor(root, c.Home, name)
+	}
+	if c.Node == "" && c.Runner != "stream-json" {
+		c.Node = LookPathIn("node", c.Path)
+	}
+	return c
+}
+
+// LookPathIn finds the executable file name in the folders of the PATH list path, as a shell would; "" when none
+// has it. Relative folders are skipped: a service's working folder is not where commands live.
+func LookPathIn(name, path string) string {
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
 }
 
 // DataDirFor is where a station keeps what it writes itself: /var/lib/spanwire-station[/<name>] as root,

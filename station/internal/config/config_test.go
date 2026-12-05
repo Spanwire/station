@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -207,7 +208,7 @@ func TestLocalIP_CGNATIsRefusedOnPurpose(t *testing.T) {
 
 func TestDrivenDefaultsAndValidation(t *testing.T) {
 	c := Config{URL: "https://spanwire.example", Token: "sta_x", StartDir: "/home/you/projects"}.WithDefaults("/home/you")
-	if len(c.Roots) != 1 || c.Roots[0] != "/home/you/projects" || c.DataDir != "/home/you/.local/share/spanwire-station" || c.AllowBypass || c.Runner != "" {
+	if len(c.Roots) != 1 || c.Roots[0] != "/home/you/projects" || c.DataDir != "" || c.AllowBypass || c.Runner != "" {
 		t.Fatalf("%+v", c)
 	}
 	if err := c.Validate(); err != nil {
@@ -225,5 +226,94 @@ func TestDrivenDefaultsAndValidation(t *testing.T) {
 	}
 	if got := DataDirFor(true, "/root", "work"); got != "/var/lib/spanwire-station/work" {
 		t.Fatal(got)
+	}
+}
+
+// oldConfig is a configuration as install wrote it before 0.3.0: no dataDir, no node, no roots.
+const oldConfig = `{"url": "https://spanwire.example", "token": "sta_0123456789abcdef", "startDir": "/srv", "doneAfterMinutes": 120,
+	"home": "/root", "claude": "/usr/bin/claude", "tmux": "/usr/bin/tmux", "git": "/usr/bin/git", "gh": "/usr/bin/gh", "path": %q}`
+
+// A station updated from before 0.3.0 by its package gets, at its restart, the data folder and node install would
+// have chosen: the supervisor's socket where the sessions service listens, and node from the config's path.
+func TestForInstance_ConfigFromBefore030(t *testing.T) {
+	bin := t.TempDir()
+	node := filepath.Join(bin, "node")
+	if err := os.WriteFile(node, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(oldConfig, "/nonexistent:"+bin+":/usr/bin")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path, "/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		root     bool
+		name     string
+		wantData string
+	}{
+		{true, "", "/var/lib/spanwire-station"},
+		{true, "work", "/var/lib/spanwire-station/work"},
+		{false, "", "/root/.local/share/spanwire-station"},
+		{false, "work", "/root/.local/share/spanwire-station/work"},
+	} {
+		got := c.ForInstance(tc.root, tc.name)
+		if got.DataDir != tc.wantData || got.Node != node {
+			t.Errorf("root %v, name %q: dataDir %q, node %q; want %q, %q", tc.root, tc.name, got.DataDir, got.Node, tc.wantData, node)
+		}
+	}
+	if c.Roots[0] != "/srv" {
+		t.Errorf("roots %v, want the start folder", c.Roots)
+	}
+}
+
+// What the configuration says stays: its data folder and node, and no node for stream-json.
+func TestForInstance_KeepsWhatIsSet(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := Config{Home: "/home/you", DataDir: "/data", Node: "/opt/node/bin/node", Path: bin}.ForInstance(true, "")
+	if c.DataDir != "/data" || c.Node != "/opt/node/bin/node" {
+		t.Fatalf("%+v", c)
+	}
+	if c := (Config{Home: "/home/you", Runner: "stream-json", Path: bin}).ForInstance(false, ""); c.Node != "" {
+		t.Fatalf("node %q for stream-json", c.Node)
+	}
+	if c := (Config{Home: "/home/you", Path: t.TempDir()}).ForInstance(false, ""); c.Node != "" {
+		t.Fatalf("node %q where the path has none", c.Node)
+	}
+}
+
+// LookPathIn skips relative folders, folders and files that are not executable.
+func TestLookPathIn(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "a", "node"), 0o755); err != nil { // a folder named node
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b", "node"), []byte("x"), 0o644); err != nil { // not executable
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "c"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "c", "node")
+	if err := os.WriteFile(want, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	list := strings.Join([]string{"relative", filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")}, string(os.PathListSeparator))
+	if got := LookPathIn("node", list); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := LookPathIn("node", ""); got != "" {
+		t.Fatalf("empty path: %q", got)
 	}
 }
