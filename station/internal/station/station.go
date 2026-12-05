@@ -113,18 +113,33 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	if cfg.Path != "" {
 		env = append(env, "PATH="+cfg.Path)
 	}
-	prepare, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	agents, chosen, reason := driver.Agents(prepare, driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
-		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}, run.Exec{}, sp)
-	if reason != "" {
+	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
+		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}
+	agents, chosen, reason := driver.Agents(rc, sp)
+	if chosen == driver.RunnerStreamJSON {
 		log.Warn("driven sessions run through stream-json", "reason", reason)
 	}
-	return driver.New(driver.Options{
+	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, AllowHTTP: cfg.AllowHTTP, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
 		Post: client, Tokens: client, Changed: changed, Log: log,
 	})
+	if chosen == driver.RunnerInstalling {
+		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json
+		go func() {
+			prepare, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancel()
+			a, err := driver.InstallACP(prepare, rc, run.Exec{}, sp)
+			if err != nil {
+				log.Warn("driven sessions run through stream-json", "reason", err.Error())
+				d.UseRunner(driver.RunnerStreamJSON, nil, err.Error())
+				return
+			}
+			log.Info("driven sessions run through the ACP adapter")
+			d.UseRunner(driver.RunnerACP, a, "")
+		}()
+	}
+	return d
 }
 
 // Builder builds snapshots; fresh lists the sessions again.

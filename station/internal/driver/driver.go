@@ -118,6 +118,7 @@ type Driver struct {
 	next  int64 // the driver's own request ids
 
 	unanswered map[string]string // a prompt whose turn the process's end cut off, by session
+	ready      chan struct{}     // the runner was chosen (UseRunner): take over the sessions that waited for it
 	resuming   sync.Map          // session id → *sync.Mutex: one resume at a time per session
 }
 
@@ -183,12 +184,41 @@ func New(o Options) *Driver {
 	if o.Changed == nil {
 		o.Changed = func() {}
 	}
-	return &Driver{o: o, filter: agent.Filter{AllowBypass: o.AllowBypass}, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1)}
+	return &Driver{o: o, filter: agent.Filter{AllowBypass: o.AllowBypass}, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1)}
 }
 
 // Station is what the snapshot says about driven sessions on this station.
 func (d *Driver) Station() *wire.DrivenStation {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return &wire.DrivenStation{AllowBypass: d.o.AllowBypass, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: append([]string{}, d.o.Roots...)}
+}
+
+// UseRunner ends "installing": new sessions start with name from now on (with a, when it is a runner the driver
+// doesn't have yet), reason saying why it isn't ACP; the sessions that waited for the runner are taken over.
+func (d *Driver) UseRunner(name string, a agent.Agent, reason string) {
+	d.mu.Lock()
+	if a != nil {
+		agents := map[string]agent.Agent{name: a}
+		for k, v := range d.o.Agents {
+			agents[k] = v
+		}
+		d.o.Agents = agents
+	}
+	d.o.Runner, d.o.RunnerReason = name, reason
+	d.mu.Unlock()
+	select {
+	case d.ready <- struct{}{}:
+	default:
+	}
+	d.o.Changed()
+}
+
+// installing reports whether the ACP adapter is still being installed.
+func (d *Driver) installing() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.o.Runner == RunnerInstalling
 }
 
 // ErrUnknown is a session id that is not one of the station's driven sessions.
@@ -214,8 +244,15 @@ func (d *Driver) entry(id string) (agent.Entry, bool) {
 }
 
 func (d *Driver) runnerFor(name string) (agent.Agent, error) {
-	if a, ok := d.o.Agents[name]; ok {
+	d.mu.Lock()
+	a, ok := d.o.Agents[name]
+	installing := d.o.Runner == RunnerInstalling
+	d.mu.Unlock()
+	if ok {
 		return a, nil
+	}
+	if installing && name == RunnerACP {
+		return nil, errors.New("the ACP adapter is still being installed on this station; try again in a moment")
 	}
 	return nil, fmt.Errorf("the runner %q is not available on this station", name)
 }
@@ -245,7 +282,13 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if folder == "" && len(d.o.Roots) > 0 {
 		folder = d.o.Roots[0]
 	}
-	runner, err := d.runnerFor(d.o.Runner)
+	d.mu.Lock()
+	name := d.o.Runner
+	d.mu.Unlock()
+	if name == RunnerInstalling {
+		name = RunnerStreamJSON // until the ACP adapter is ready
+	}
+	runner, err := d.runnerFor(name)
 	if err != nil {
 		return wire.StartResult{}, err
 	}
@@ -961,6 +1004,8 @@ func (d *Driver) Run(ctx context.Context) error {
 			return ctx.Err()
 		case <-t.C:
 		case <-d.kick:
+		case <-d.ready:
+			d.recover(ctx)
 		}
 		if wait > 0 {
 			select {
@@ -1057,6 +1102,9 @@ func (d *Driver) recover(ctx context.Context) {
 		d.mu.Unlock()
 		if running {
 			continue
+		}
+		if e.Runner == RunnerACP && d.installing() {
+			continue // taken over once the adapter is ready
 		}
 		runner, err := d.runnerFor(e.Runner)
 		if err == nil && e.ProcKey != "" {

@@ -14,6 +14,7 @@ import (
 const (
 	RunnerACP        = "acp"
 	RunnerStreamJSON = "stream-json"
+	RunnerInstalling = "installing" // the station's runner while the ACP adapter installs; new sessions use stream-json
 )
 
 // RunnerConfig is what the runners are built from.
@@ -28,21 +29,26 @@ type RunnerConfig struct {
 	Version     string
 }
 
-// Agents builds both runners and chooses the one new sessions start with: the configured one, else ACP when the
-// adapter is installed (or installs) and Node is new enough, else stream-json, with the reason. A session keeps the
+// Agents builds the stream-json runner and says which runner new sessions start with: stream-json when the config
+// sets it, else "installing" until InstallACP is done and the driver is told with UseRunner. A session keeps the
 // runner it started with.
-func Agents(ctx context.Context, cfg RunnerConfig, r run.Runner, sp agent.Spawner) (agents map[string]agent.Agent, chosen, reason string) {
+func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, chosen, reason string) {
 	agents = map[string]agent.Agent{
 		RunnerStreamJSON: streamjson.New(streamjson.Config{Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass}, sp),
 	}
 	if cfg.Runner == RunnerStreamJSON {
 		return agents, RunnerStreamJSON, "stream-json is set in the station's config"
 	}
+	return agents, RunnerInstalling, "the ACP adapter is being checked or installed"
+}
+
+// InstallACP makes sure the ACP adapter is installed (npm, when its version differs) and Node new enough, and builds
+// the ACP runner; it can take minutes, so the station runs it in the background.
+func InstallACP(ctx context.Context, cfg RunnerConfig, r run.Runner, sp agent.Spawner) (agent.Agent, error) {
 	entry, err := acprunner.Ensure(ctx, r, cfg.Node, filepath.Join(cfg.DataDir, "acp"))
 	if err != nil {
-		return agents, RunnerStreamJSON, err.Error()
+		return nil, err
 	}
-	agents[RunnerACP] = acprunner.New(acprunner.Config{Command: []string{cfg.Node, entry}, Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots,
-		AllowBypass: cfg.AllowBypass, Version: cfg.Version}, sp)
-	return agents, RunnerACP, ""
+	return acprunner.New(acprunner.Config{Command: []string{cfg.Node, entry}, Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots,
+		AllowBypass: cfg.AllowBypass, Version: cfg.Version}, sp), nil
 }

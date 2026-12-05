@@ -351,14 +351,68 @@ func TestStopKeepsAndRemoveForgets(t *testing.T) {
 }
 
 func TestFallbackToStreamJSONWhenNodeMissing(t *testing.T) {
-	agents, chosen, reason := Agents(context.Background(), RunnerConfig{Claude: "claude", DataDir: t.TempDir()}, &runtest.Fake{}, agent.Direct())
-	if chosen != RunnerStreamJSON || reason == "" || agents[RunnerStreamJSON] == nil || agents[RunnerACP] != nil {
+	cfg := RunnerConfig{Claude: "claude", DataDir: t.TempDir()}
+	agents, chosen, reason := Agents(cfg, agent.Direct())
+	if chosen != RunnerInstalling || agents[RunnerStreamJSON] == nil || agents[RunnerACP] != nil {
 		t.Fatalf("%s %q", chosen, reason)
 	}
 	d := New(Options{Agents: agents, Runner: chosen, RunnerReason: reason})
+	if st := d.Station(); st.Runner != RunnerInstalling {
+		t.Fatalf("%+v", st)
+	}
+	a, err := InstallACP(context.Background(), cfg, &runtest.Fake{}, agent.Direct())
+	if a != nil || err == nil {
+		t.Fatalf("installed without node: %v", err)
+	}
+	d.UseRunner(RunnerStreamJSON, nil, err.Error())
 	if st := d.Station(); st.Runner != RunnerStreamJSON || st.RunnerReason == "" {
 		t.Fatalf("%+v", st)
 	}
+	if _, _, reason := Agents(RunnerConfig{Runner: RunnerStreamJSON}, agent.Direct()); reason == "" {
+		t.Fatal("no reason for stream-json from the config")
+	}
+}
+
+// While the ACP adapter installs, the station's command loop doesn't wait: the runner says "installing", sessions
+// that run through ACP wait to be taken over instead of being stopped, and are taken over once it is done.
+func TestInstallInBackground(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	root, logFile := filepath.Join(base, "projects"), filepath.Join(base, "received.jsonl")
+	_ = os.MkdirAll(root, 0o755)
+	reg := &agent.Registry{Path: filepath.Join(base, "data", "sessions.json")}
+	sp := agent.Direct()
+	exe, _ := os.Executable()
+	acpRunner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{root},
+		Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + logFile}}, sp)
+	run := func(d *Driver) func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { _ = d.Run(ctx); close(done) }()
+		return func() { cancel(); <-done }
+	}
+	a := New(Options{Registry: reg, Agents: map[string]agent.Agent{RunnerACP: acpRunner}, Runner: RunnerACP, Roots: []string{root}, Spawner: sp, Post: &poster{}})
+	stopA := run(a)
+	f := &fixture{d: a}
+	id := f.start(t, "")
+	stopA() // the station restarts; the process runs on
+
+	b := New(Options{Registry: reg, Agents: map[string]agent.Agent{}, Runner: RunnerInstalling, Roots: []string{root}, Spawner: sp, Post: &poster{}})
+	stopB := run(b)
+	defer stopB()
+	g := &fixture{d: b}
+	time.Sleep(200 * time.Millisecond)
+	if s := g.session(t, id); s.Status != "stopped" || s.StoppedReason != "" {
+		t.Fatalf("while installing: %s %q", s.Status, s.StoppedReason)
+	}
+	if e, _ := b.entry(id); e.Stopped {
+		t.Fatal("marked stopped while the adapter installs")
+	}
+	b.UseRunner(RunnerACP, acpRunner, "")
+	waitFor(t, "taken over", func() bool { return g.session(t, id).Status == "idle" })
+	if st := b.Station(); st.Runner != RunnerACP {
+		t.Fatalf("%+v", st)
+	}
+	_ = b.Stop(context.Background(), id)
 }
 
 func TestHugeMessageCut(t *testing.T) {
