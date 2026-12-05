@@ -43,18 +43,9 @@ func TestPendingCountsOpenRequests(t *testing.T) {
 
 // A resumed session runs under its own id; after a restart, Attach takes its process over.
 func TestStreamJSONResumeAndAttach(t *testing.T) {
-	root, _ := filepath.EvalSymlinks(t.TempDir())
-	exe, _ := os.Executable()
-	sp := agent.Direct()
-	r := New(Config{Claude: exe, Roots: []string{root}, Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvMode + "=streamjson"}}, sp)
-	if r.Name() != "stream-json" {
-		t.Fatalf("name %q", r.Name())
-	}
+	r, root := fakeRunner(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if _, err := r.Resume(ctx, agent.ResumeSpec{SessionID: "not-an-id", Folder: root}); err == nil {
-		t.Fatal("resumed a session that has no valid id")
-	}
 	id := "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84"
 	s, err := r.Resume(ctx, agent.ResumeSpec{SessionID: id, Folder: root})
 	if err != nil {
@@ -81,5 +72,22 @@ func TestStreamJSONResumeAndAttach(t *testing.T) {
 		if it.Message.IsResponse() {
 			return
 		}
+	}
+}
+
+// fakeRunner is a stream-json runner of the fake claude, and the folder it may work in.
+func fakeRunner(t *testing.T) (agent.Agent, string) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	exe, _ := os.Executable()
+	return New(Config{Claude: exe, Roots: []string{root}, Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvMode + "=streamjson"}}, agent.Direct()), root
+}
+
+func TestStreamJSONResumeRefusesABadID(t *testing.T) {
+	r, root := fakeRunner(t)
+	if r.Name() != "stream-json" {
+		t.Fatalf("name %q", r.Name())
+	}
+	if _, err := r.Resume(context.Background(), agent.ResumeSpec{SessionID: "not-an-id", Folder: root}); err == nil {
+		t.Fatal("resumed a session that has no valid id")
 	}
 }
