@@ -32,7 +32,11 @@ func TestOpenRequestSurvivesRestart(t *testing.T) {
 		_ = supervisor.Serve(svCtx, socket, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		close(svDone)
 	}()
-	t.Cleanup(func() { svStop(); <-svDone; os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		svStop()
+		<-svDone
+		os.RemoveAll(dir)
+	})
 	waitFor(t, "the supervisor", func() bool { return supervisor.Available(context.Background(), socket) })
 
 	base, _ := filepath.EvalSymlinks(t.TempDir())
@@ -49,8 +53,14 @@ func TestOpenRequestSurvivesRestart(t *testing.T) {
 			History: streamjson.TranscriptHistory(base), Spawner: sp, Post: post, Tokens: &tokens{}})
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
-		go func() { _ = d.Run(ctx); close(done) }()
-		return d, func() { cancel(); <-done }
+		go func() {
+			_ = d.Run(ctx)
+			close(done)
+		}()
+		return d, func() {
+			cancel()
+			<-done
+		}
 	}
 
 	before := &poster{}
@@ -76,7 +86,10 @@ func TestOpenRequestSurvivesRestart(t *testing.T) {
 	after := &poster{}
 	d2, stop := station(after)
 	g := &fixture{d: d2, post: after}
-	t.Cleanup(func() { _ = d2.Stop(context.Background(), id); stop() })
+	t.Cleanup(func() {
+		_ = d2.Stop(context.Background(), id)
+		stop()
+	})
 	waitFor(t, "the session taken over, waiting", func() bool {
 		for _, s := range d2.Sessions(context.Background()) {
 			if s.SessionID == id && s.Status == "waiting" {
@@ -90,7 +103,7 @@ func TestOpenRequestSurvivesRestart(t *testing.T) {
 		t.Fatalf("requests after the restart: %+v", s.Requests)
 	}
 	g.send(t, id, acp.Response(s.Requests[0].ID, json.RawMessage(`{"outcome":{"outcome":"selected","optionId":"allow-once"}}`)))
-	waitFor(t, "the agent's answer", func() bool { _, ok := after.find("permission: ", "allow-once"); return ok })
+	waitFor(t, "the agent's answer", after.has("permission: ", "allow-once"))
 	waitFor(t, "idle", func() bool { return g.session(t, id).Status == "idle" })
 	if _, again := after.find(`"session/request_permission"`); again {
 		t.Fatal("the request was posted to Spanwire again")

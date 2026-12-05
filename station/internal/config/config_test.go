@@ -213,7 +213,11 @@ func TestDrivenDefaultsAndValidation(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []Config{{Runner: "tmux"}, {Roots: []string{"relative"}}} {
+	bads := []Config{
+		{Runner: "tmux"},
+		{Roots: []string{"relative"}},
+	}
+	for _, bad := range bads {
 		bad.URL, bad.Token = c.URL, c.Token
 		if err := bad.Validate(); err == nil {
 			t.Errorf("%+v accepted", bad)

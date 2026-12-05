@@ -32,7 +32,11 @@ func (b *fakeBuilder) Build(_ context.Context, fresh bool) wire.Snapshot {
 	return wire.Snapshot{Sessions: []wire.Session{{SessionID: "s", StateReason: b.reason}}, At: time.Now().String()}
 }
 
-func (b *fakeBuilder) set(reason string) { b.mu.Lock(); b.reason = reason; b.mu.Unlock() }
+func (b *fakeBuilder) set(reason string) {
+	b.mu.Lock()
+	b.reason = reason
+	b.mu.Unlock()
+}
 
 func (b *fakeBuilder) freshBuilds() int {
 	b.mu.Lock()
@@ -91,7 +95,11 @@ func (h *fakeHub) PostResult(ctx context.Context, id string, r wire.Result) erro
 	return nil
 }
 
-func (h *fakeHub) posted() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.snapshots) }
+func (h *fakeHub) posted() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.snapshots)
+}
 
 func (h *fakeHub) resultsFor(id string) []wire.Result {
 	h.mu.Lock()
@@ -155,9 +163,15 @@ func start(t *testing.T, every time.Duration, acts *fakeActions) *harness {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
-	go func() { _ = h.loop.Run(ctx); close(h.done) }()
+	go func() {
+		_ = h.loop.Run(ctx)
+		close(h.done)
+	}()
 	<-ready
-	t.Cleanup(func() { cancel(); <-h.done })
+	t.Cleanup(func() {
+		cancel()
+		<-h.done
+	})
 	return h
 }
 
@@ -199,13 +213,28 @@ func TestLoop_ResendsAfterAFailedPost(t *testing.T) {
 	var notify func(bool)
 	ready := make(chan struct{})
 	l := &Loop{Builder: b, Actions: &fakeActions{}, Hub: h, Every: time.Hour, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Watch: func(ctx context.Context, n func(bool)) error { notify = n; close(ready); <-ctx.Done(); return nil }}
+		Watch: func(ctx context.Context, n func(bool)) error {
+			notify = n
+			close(ready)
+			<-ctx.Done()
+			return nil
+		}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = l.Run(ctx); close(done) }()
-	defer func() { cancel(); <-done }()
+	go func() {
+		_ = l.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
 	<-ready
-	eventually(t, "the failed post", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.builds) >= 1 })
+	eventually(t, "the failed post", func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return len(b.builds) >= 1
+	})
 	time.Sleep(20 * time.Millisecond)
 	notify(false) // the same snapshot: sent anyway, because the last one did not arrive
 	eventually(t, "the resend", func() bool { return h.posted() == 1 })
@@ -327,11 +356,22 @@ func TestLoop_PostedOnlyAfterTheSnapshotArrived(t *testing.T) {
 	var notify func(bool)
 	l := &Loop{Builder: &fakeBuilder{reason: "a"}, Actions: &fakeActions{}, Hub: h, Every: time.Hour, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Posted: func(wire.Snapshot) { posted.Add(1) },
-		Watch:  func(ctx context.Context, n func(bool)) error { notify = n; close(ready); <-ctx.Done(); return nil }}
+		Watch: func(ctx context.Context, n func(bool)) error {
+			notify = n
+			close(ready)
+			<-ctx.Done()
+			return nil
+		}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = l.Run(ctx); close(done) }()
-	defer func() { cancel(); <-done }()
+	go func() {
+		_ = l.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
 	<-ready
 	time.Sleep(20 * time.Millisecond)
 	if n := posted.Load(); n != 0 {
