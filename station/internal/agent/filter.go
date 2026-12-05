@@ -95,7 +95,7 @@ func (f Filter) Inbound(m acp.Message, sessionID string, pending PendingRequests
 	}
 	switch {
 	case slices.Contains(stationOnly, m.Method):
-		return acp.Message{}, refuse("%s is sent by the station itself, never relayed", m.Method)
+		return acp.Message{}, refuse("%s is done by the station, never relayed", m.Method)
 	case strings.HasPrefix(m.Method, "_"):
 		return acp.Message{}, refuse("extension methods (%s) are not relayed", m.Method)
 	}

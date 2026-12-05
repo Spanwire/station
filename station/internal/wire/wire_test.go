@@ -215,6 +215,11 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"error-protocol.json": true, "result-error.json": true, "result-ok.json": true, "result-wake.json": true,
 		"result-cleanup.json": true, "result-cleanup-protocol-1.json": true, "result-remove.json": true, "result-remove-refused.json": true,
 		"snapshot.json": true,
+		// protocol 4
+		"command-start-driven.json": true, "result-start-driven.json": true, "command-acp-prompt.json": true, "command-acp-cancel.json": true,
+		"command-acp-set-mode.json": true, "command-acp-answer-permission.json": true, "command-acp-answer-elicitation.json": true,
+		"result-acp-refused.json": true, "command-history.json": true, "result-history.json": true, "command-replay.json": true,
+		"acp-batch.json": true, "session-token-request.json": true, "session-token-result.json": true, "snapshot-driven.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {
@@ -258,4 +263,102 @@ func jsonEqual(t *testing.T, a, b []byte) bool {
 		t.Fatal("invalid JSON")
 	}
 	return reflect.DeepEqual(x, y)
+}
+
+// Protocol 4: driven sessions. Every new fixture decodes strictly into its Go type and survives a round trip.
+func TestProtocol4Fixtures(t *testing.T) {
+	var c Command
+	roundTrip(t, "command-start-driven.json", &c)
+	var start StartArgs
+	strict(t, c.Args, &start)
+	if start.DrivenStart == nil || !start.Driven || start.Mode != "auto" || start.Model != nil || start.Folder == nil || *start.Folder != "/home/you/projects/webapp" || start.RemoteControl || start.MCP == nil {
+		t.Fatalf("start %+v", start)
+	}
+	again, _ := json.Marshal(start)
+	if !jsonEqual(t, again, c.Args) {
+		t.Fatalf("start args = %s", again)
+	}
+	var old StartArgs
+	roundTrip(t, "command-start.json", &c)
+	strict(t, c.Args, &old)
+	if old.DrivenStart != nil || old.IsDriven() {
+		t.Fatalf("a protocol 1 start is driven: %+v", old)
+	}
+
+	var r Result
+	roundTrip(t, "result-start-driven.json", &r)
+	data, _ := json.Marshal(Ok(StartResult{ShortID: "8b0c6f2e", Name: "devbox-4b19", SessionID: "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84"}))
+	if !jsonEqual(t, data, fixture(t, "result-start-driven.json")) {
+		t.Fatalf("Ok(StartResult) = %s", data)
+	}
+
+	for _, name := range []string{"command-acp-prompt.json", "command-acp-cancel.json", "command-acp-set-mode.json", "command-acp-answer-permission.json", "command-acp-answer-elicitation.json"} {
+		roundTrip(t, name, &c)
+		var a ACPArgs
+		strict(t, c.Args, &a)
+		if c.Action != ActionACP || a.SessionID != "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84" || len(a.Message) == 0 {
+			t.Fatalf("%s: %s %+v", name, c.Action, a)
+		}
+	}
+	r = Result{}
+	roundTrip(t, "result-acp-refused.json", &r)
+	if r.OK || !strings.HasPrefix(r.Error, "refused: ") {
+		t.Fatalf("refused %+v", r)
+	}
+	data, _ = json.Marshal(OkNull())
+	if string(data) != `{"ok":true,"result":null}` {
+		t.Fatalf("OkNull() = %s", data)
+	}
+
+	roundTrip(t, "command-history.json", &c)
+	var h HistoryArgs
+	strict(t, c.Args, &h)
+	if c.Action != ActionHistory || h.Before != nil || h.Limit != 50 {
+		t.Fatalf("history %+v", h)
+	}
+	var page struct {
+		OK     bool        `json:"ok"`
+		Result HistoryPage `json:"result"`
+	}
+	strict(t, fixture(t, "result-history.json"), &page)
+	if len(page.Result.Entries) != 4 || page.Result.Before == nil || *page.Result.Before != "48213" {
+		t.Fatalf("history page %+v", page)
+	}
+	data, _ = json.Marshal(Ok(page.Result))
+	if !jsonEqual(t, data, fixture(t, "result-history.json")) {
+		t.Fatalf("Ok(HistoryPage) = %s", data)
+	}
+
+	roundTrip(t, "command-replay.json", &c)
+	var rp ReplayArgs
+	strict(t, c.Args, &rp)
+	if c.Action != ActionReplay || rp.AfterSeq != 41 {
+		t.Fatalf("replay %+v", rp)
+	}
+
+	var b ACPBatch
+	roundTrip(t, "acp-batch.json", &b)
+	if len(b.Messages) != 14 || b.Messages[13].Seq != 14 {
+		t.Fatalf("batch %+v", b)
+	}
+	var tr SessionTokenRequest
+	roundTrip(t, "session-token-request.json", &tr)
+	var tres SessionTokenResult
+	roundTrip(t, "session-token-result.json", &tres)
+	if tres.MCP == nil || !strings.HasPrefix(tres.MCP.Token, "sw_") {
+		t.Fatalf("token result %+v", tres)
+	}
+
+	var s Snapshot
+	roundTrip(t, "snapshot-driven.json", &s)
+	d := s.Sessions[0]
+	if s.Station.DrivenStation == nil || s.Station.Runner != "acp" || len(s.Station.Roots) != 1 || d.Driven == nil || d.Kind != "driven" ||
+		string(d.Requests[0].ID) != "7" || d.Usage.Size != 200000 || len(d.Modes) != 4 || d.LastSeq != 14 || s.Sessions[2].Driven != nil {
+		t.Fatalf("snapshot %+v", s)
+	}
+	var old3 Snapshot
+	roundTrip(t, "snapshot.json", &old3)
+	if old3.Station.DrivenStation != nil || old3.Sessions[0].Driven != nil {
+		t.Fatalf("a protocol 3 snapshot has driven parts: %+v", old3)
+	}
 }

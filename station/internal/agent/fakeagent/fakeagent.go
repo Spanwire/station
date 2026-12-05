@@ -79,7 +79,9 @@ func RunIfAsked() {
 		signal.Ignore(syscall.SIGTERM)
 		fmt.Fprintln(out, `{"ignoring":"SIGTERM"}`)
 		out.Flush()
-		select {}
+		for {
+			time.Sleep(time.Hour) // not select{}: with nothing else running, Go would end it as a deadlock
+		}
 	default:
 		(&agent{out: out, waiting: map[string]chan json.RawMessage{}}).run()
 	}
