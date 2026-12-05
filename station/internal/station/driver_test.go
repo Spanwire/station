@@ -114,3 +114,17 @@ func TestDrivenIDs(t *testing.T) {
 		t.Fatalf("drivenIDs = %v", got)
 	}
 }
+
+// Nudge sends a snapshot only when it says something new.
+func TestLoop_Nudge(t *testing.T) {
+	h := start(t, time.Hour, &fakeActions{})
+	eventually(t, "the snapshot on connect", func() bool { return h.hub.posted() == 1 })
+	h.loop.Nudge()
+	time.Sleep(50 * time.Millisecond)
+	if n := h.hub.posted(); n != 1 {
+		t.Fatalf("%d snapshots for no change", n)
+	}
+	h.builder.set("b")
+	h.loop.Nudge()
+	eventually(t, "the changed snapshot", func() bool { return h.hub.posted() == 2 })
+}

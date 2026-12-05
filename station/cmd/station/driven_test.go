@@ -54,3 +54,15 @@ func TestDrivenConfigRefusesARootThatIsNoFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestStringList(t *testing.T) {
+	var l stringList
+	for _, v := range []string{"/a", "/b"} {
+		if err := l.Set(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l.String() != "/a,/b" {
+		t.Fatalf("%q", l.String())
+	}
+}

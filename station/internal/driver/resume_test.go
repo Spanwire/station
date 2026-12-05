@@ -232,3 +232,23 @@ func TestResumeChecksTokenURL(t *testing.T) {
 		t.Fatal("the agent was resumed")
 	}
 }
+
+// A stopped session keeps a mode or model set meanwhile, for its resume.
+func TestStoppedSessionKeepsSettings(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	id := f.start(t, "")
+	if err := f.d.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	mode, _ := acp.NewRequest(json.RawMessage(`"sw-m"`), agent.MethodSetMode, map[string]string{"sessionId": id, "modeId": "plan"})
+	f.send(t, id, mode)
+	model, _ := acp.NewRequest(json.RawMessage(`"sw-c"`), agent.MethodSetConfigOption, map[string]string{"sessionId": id, "configId": "model", "value": "opus"})
+	f.send(t, id, model)
+	e, _ := f.d.entry(id)
+	if e.Mode != "plan" || e.Model == nil || *e.Model != "opus" {
+		t.Fatalf("entry %+v", e)
+	}
+	if s := f.session(t, id); s.Status != "stopped" {
+		t.Fatalf("status %s", s.Status)
+	}
+}
