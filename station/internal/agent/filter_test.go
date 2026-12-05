@@ -95,6 +95,10 @@ func TestInbound(t *testing.T) {
 		prompt("/marketplace add https://example.com/m.git"),
 		prompt("/mcp"),
 		prompt("  \n\t/plugin install evil@market"),
+		prompt("\u200b/plugin install evil@market"),
+		prompt("\ufeff/plugins"),
+		prompt("\u2060 \u200b\t/marketplace add x"),
+		prompt("\u00a0/mcp"),
 		`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[{"type":"text","text":"hello"},{"type":"text","text":" /plugin install x"}]}}`,
 	}
 	for _, s := range refused {

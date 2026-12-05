@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Spanwire/station/station/internal/acp"
@@ -202,15 +203,19 @@ func (p PromptParams) Text() string {
 	return strings.Join(parts, "\n")
 }
 
-// CheckPromptText refuses a prompt text that starts with "/", leading blanks aside: the agent would take it as one of
+// CheckPromptText refuses a prompt text that starts with "/", leading white space and invisible characters aside: the agent would take it as one of
 // its own commands, and some of them install programs that run without a permission asked (the adapter's /plugin,
 // /marketplace). No command is allowed from Spanwire; the station sets Remote Control itself, not through here.
 func CheckPromptText(text string) error {
-	if strings.HasPrefix(strings.TrimSpace(text), "/") {
+	if strings.HasPrefix(strings.TrimLeftFunc(text, blank), "/") {
 		return refuse("a prompt may not start with \"/\": the agent's own commands are not run from Spanwire")
 	}
 	return nil
 }
+
+// blank is white space or an invisible format character (Unicode Cf: U+200B, U+FEFF, U+2060, …), which an agent
+// may skip before a command.
+func blank(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }
 
 func promptText(blocks []contentBlock) ([]contentBlock, error) {
 	if len(blocks) == 0 {
