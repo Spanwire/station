@@ -38,8 +38,9 @@ var (
 	FlushEvery    = 250 * time.Millisecond
 	FlushBytes    = 64 << 10
 	FlushMessages = 500
-	KeepMessages  = 1000   // per session, for Replay
-	MaxQueued     = 20_000 // waiting for Spanwire; older ones are dropped and replayed on request
+	KeepMessages  = 1000    // per session, for Replay
+	MaxQueued     = 20_000  // waiting for Spanwire; older ones are dropped and replayed on request
+	ReplayBytes   = 4 << 20 // the most one replay batch holds (Spanwire takes 8 MB)
 	// MaxMessageBytes is the largest message Spanwire takes (MAX_ACP_MESSAGE_BYTES, 1 MiB), with room to spare;
 	// a larger one has its long texts cut.
 	MaxMessageBytes = 1000 * 1000
@@ -775,14 +776,19 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 	return page, nil
 }
 
-// Replay posts again what the session said after afterSeq, as far as the station still keeps it.
-func (d *Driver) Replay(ctx context.Context, sessionID string, afterSeq int64) error {
-	if !d.Has(sessionID) {
-		return ErrUnknown
+// Replay posts again what the session said after afterSeq, as far as the station still keeps it, in batches of at
+// most FlushMessages and ReplayBytes. When it no longer holds the message after afterSeq (older than its ring, refused
+// by Spanwire, or the session stopped), the result says the first seq it holds, so Spanwire goes on from there.
+func (d *Driver) Replay(ctx context.Context, sessionID string, afterSeq int64) (wire.ReplayResult, error) {
+	e, ok := d.entry(sessionID)
+	if !ok {
+		return wire.ReplayResult{}, ErrUnknown
 	}
 	d.mu.Lock()
 	var items []wire.ACPItem
+	next := e.Seq + 1
 	if l := d.live[sessionID]; l != nil {
+		next = l.seq + 1
 		for _, it := range l.ring {
 			if it.Seq > afterSeq {
 				items = append(items, it)
@@ -790,14 +796,52 @@ func (d *Driver) Replay(ctx context.Context, sessionID string, afterSeq int64) e
 		}
 	}
 	d.mu.Unlock()
+	var r wire.ReplayResult
+	first := next
+	if len(items) > 0 {
+		first = items[0].Seq
+	}
+	if first > afterSeq+1 {
+		r.OldestSeq = &first
+	}
 	for len(items) > 0 {
-		n := min(len(items), FlushMessages)
+		n, size := 0, 0
+		for n < len(items) && n < FlushMessages && (n == 0 || size+len(items[n].Message) <= ReplayBytes) {
+			size += len(items[n].Message)
+			n++
+		}
 		if err := d.o.Post.PostACP(ctx, wire.ACPBatch{Messages: items[:n]}); err != nil {
-			return err
+			return wire.ReplayResult{}, err
 		}
 		items = items[n:]
 	}
-	return nil
+	return r, nil
+}
+
+// forget takes refused messages out of their sessions' replay rings: sending them again would be refused again.
+func (d *Driver) forget(batch []wire.ACPItem) {
+	gone := map[string]map[int64]bool{}
+	for _, it := range batch {
+		if gone[it.SessionID] == nil {
+			gone[it.SessionID] = map[int64]bool{}
+		}
+		gone[it.SessionID][it.Seq] = true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, seqs := range gone {
+		l := d.live[id]
+		if l == nil {
+			continue
+		}
+		kept := l.ring[:0]
+		for _, it := range l.ring {
+			if !seqs[it.Seq] {
+				kept = append(kept, it)
+			}
+		}
+		l.ring = kept
+	}
 }
 
 // Stop ends the session's process; the session stays, stopped, and a prompt resumes it.
@@ -949,7 +993,10 @@ func (d *Driver) flush(ctx context.Context) error {
 				if !errors.As(err, &p) || !p.Permanent() {
 					return err
 				}
-				// sending it again changes nothing: it is dropped, and Spanwire reads the gap from the history
+				// sending it again changes nothing: it is dropped, from the replay ring too, so a replay that Spanwire
+				// asks for the gap answers with the seq it goes on from (oldestSeq); the page reads what was lost
+				// from the history
+				d.forget(batch)
 				d.o.Log.Error("Spanwire refused a batch of driven sessions' messages; dropped", "messages", len(batch), "error", err)
 			}
 		}

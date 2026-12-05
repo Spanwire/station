@@ -256,6 +256,13 @@ type ReplayArgs struct {
 	AfterSeq  int64  `json:"afterSeq"`
 }
 
+// ReplayResult answers a replay that could not send everything after AfterSeq: OldestSeq is the first seq the
+// station still holds (or the next it will give), everything between is gone and Spanwire goes on from there. A
+// replay that sent everything answers null.
+type ReplayResult struct {
+	OldestSeq *int64 `json:"oldestSeq,omitempty"`
+}
+
 // ACPBatch is the body of POST PathACP: agent→client messages, seq counting per driven session from 1.
 type ACPBatch struct {
 	Messages []ACPItem `json:"messages"`

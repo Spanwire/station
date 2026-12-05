@@ -273,14 +273,14 @@ func TestReplayFromSeq(t *testing.T) {
 	id := f.start(t, "one")
 	waitFor(t, "the echo", func() bool { _, ok := f.post.find("echo: one"); return ok })
 	before := len(f.post.items())
-	if err := f.d.Replay(context.Background(), id, 1); err != nil {
+	if _, err := f.d.Replay(context.Background(), id, 1); err != nil {
 		t.Fatal(err)
 	}
 	items := f.post.items()[before:]
 	if len(items) != before-1 || items[0].Seq != 2 {
 		t.Fatalf("replayed %d of %d: %+v", len(items), before, items)
 	}
-	if err := f.d.Replay(context.Background(), "00000000-0000-4000-8000-000000000000", 0); err == nil {
+	if _, err := f.d.Replay(context.Background(), "00000000-0000-4000-8000-000000000000", 0); err == nil {
 		t.Fatal("replayed an unknown session")
 	}
 }
@@ -382,6 +382,26 @@ func TestRefusedBatchDropped(t *testing.T) {
 	d.bytes = 2
 	if err := d.flush(context.Background()); err != nil || len(d.queue) != 0 || p.calls != 1 {
 		t.Fatalf("%v, %d queued, %d calls", err, len(d.queue), p.calls)
+	}
+}
+
+// A refused message leaves the replay ring too: a replay skips it and says so, instead of being refused again.
+func TestRefusedMessageLeavesTheRing(t *testing.T) {
+	reg := &agent.Registry{Path: filepath.Join(t.TempDir(), "sessions.json")}
+	id := "6f1c2b9e-0a47-4c3e-9d0b-1f2e3a4b5c6d"
+	_ = reg.Put(agent.Entry{SessionID: id})
+	p := &refusingPoster{}
+	d := New(Options{Registry: reg, Post: p})
+	l := &live{seq: 1, ring: []wire.ACPItem{{SessionID: id, Seq: 1, Message: json.RawMessage(`{}`)}}}
+	d.live[id] = l
+	d.queue = []queued{{sessionID: id, item: &l.ring[0], size: 2}}
+	d.bytes = 2
+	if err := d.flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r, err := d.Replay(context.Background(), id, 0)
+	if err != nil || p.calls != 1 || r.OldestSeq == nil || *r.OldestSeq != 2 {
+		t.Fatalf("%+v %v, %d posts", r, err, p.calls)
 	}
 }
 
@@ -554,5 +574,54 @@ func TestConcurrentPromptsResumeOnce(t *testing.T) {
 	data, _ := os.ReadFile(f.log)
 	if calls != 1 || strings.Count(string(data), `"session/resume"`) != 1 {
 		t.Fatalf("%d token calls, %d resumes", calls, strings.Count(string(data), `"session/resume"`))
+	}
+}
+
+// Replay posts in batches no larger than ReplayBytes, and says from which seq on it holds the messages when the
+// gap asked about starts before that: what came before is gone, and Spanwire goes on from there.
+func TestReplayBatchesAndOldestSeq(t *testing.T) {
+	reg := &agent.Registry{Path: filepath.Join(t.TempDir(), "sessions.json")}
+	id := "6f1c2b9e-0a47-4c3e-9d0b-1f2e3a4b5c6d"
+	_ = reg.Put(agent.Entry{SessionID: id, Seq: 9})
+	p := &poster{}
+	d := New(Options{Registry: reg, Post: p})
+	msg := json.RawMessage(`{"jsonrpc":"2.0","method":"session/update","params":{"x":"` + strings.Repeat("a", 100) + `"}}`)
+	l := &live{seq: 20}
+	for seq := int64(11); seq <= 20; seq++ {
+		l.ring = append(l.ring, wire.ACPItem{SessionID: id, Seq: seq, Message: msg})
+	}
+	d.live[id] = l
+	bytes := ReplayBytes
+	ReplayBytes = 3 * len(msg)
+	defer func() { ReplayBytes = bytes }()
+
+	r, err := d.Replay(context.Background(), id, 12)
+	if err != nil || r.OldestSeq != nil {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if len(p.batches) != 3 || len(p.items()) != 8 || p.items()[0].Seq != 13 {
+		t.Fatalf("%d batches, %d items", len(p.batches), len(p.items()))
+	}
+	for _, b := range p.batches {
+		size := 0
+		for _, it := range b.Messages {
+			size += len(it.Message)
+		}
+		if size > ReplayBytes {
+			t.Fatalf("a batch of %d bytes", size)
+		}
+	}
+	r, err = d.Replay(context.Background(), id, 4)
+	if err != nil || r.OldestSeq == nil || *r.OldestSeq != 11 {
+		t.Fatalf("from before the ring: %+v %v", r, err)
+	}
+	// a stopped session keeps no messages: everything after afterSeq is gone
+	delete(d.live, id)
+	r, err = d.Replay(context.Background(), id, 4)
+	if err != nil || r.OldestSeq == nil || *r.OldestSeq != 10 {
+		t.Fatalf("stopped: %+v %v", r, err)
+	}
+	if r, err = d.Replay(context.Background(), id, 9); err != nil || r.OldestSeq != nil {
+		t.Fatalf("nothing missing: %+v %v", r, err)
 	}
 }

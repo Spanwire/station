@@ -53,7 +53,7 @@ type Driven interface {
 	Start(ctx context.Context, a wire.StartArgs) (wire.StartResult, error)
 	Send(ctx context.Context, sessionID string, message json.RawMessage) error
 	History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryPage, error)
-	Replay(ctx context.Context, sessionID string, afterSeq int64) error
+	Replay(ctx context.Context, sessionID string, afterSeq int64) (wire.ReplayResult, error)
 	Stop(ctx context.Context, sessionID string) error
 	Remove(ctx context.Context, sessionID string) error
 }
@@ -165,10 +165,14 @@ func (a *Actions) driven(ctx context.Context, c wire.Command) wire.Result {
 		if err := decode(c, &args); err != nil {
 			return wire.Fail(err.Error())
 		}
-		if err := a.Driven.Replay(ctx, args.SessionID, args.AfterSeq); err != nil {
+		r, err := a.Driven.Replay(ctx, args.SessionID, args.AfterSeq)
+		if err != nil {
 			return wire.Fail(err.Error())
 		}
-		return wire.OkNull()
+		if r.OldestSeq == nil {
+			return wire.OkNull()
+		}
+		return wire.Ok(r)
 	}
 }
 
