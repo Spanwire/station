@@ -179,6 +179,11 @@ func install(args []string, out io.Writer) error {
 	allowHTTP := fs.Bool("allow-http", false, "permit plain http to a Spanwire on the local network (private, loopback or link-local addresses), e.g. before TLS is set up; the token then travels unencrypted")
 	claudeCmd := fs.String("claude", "", "the Claude Code command this station runs, a name on PATH or a path (default: claude on PATH)")
 	claudeConfigDir := fs.String("claude-config-dir", "", "Claude Code's configuration folder, which holds its sessions and transcripts (default ~/.claude); passed to claude as CLAUDE_CONFIG_DIR")
+	var roots stringList
+	fs.Var(&roots, "root", "a folder driven sessions may work in, or below; repeat for several (default: --start-dir)")
+	allowBypass := fs.Bool("allow-bypass", false, "permit driven sessions in the permission mode bypassPermissions")
+	runnerFlag := fs.String("runner", "", "how driven sessions run Claude Code: acp or stream-json (default: acp when Node.js 22 or newer is installed, else stream-json)")
+	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -209,6 +214,26 @@ func install(args []string, out io.Writer) error {
 	cfg := config.Config{
 		URL: *url, Token: tok, StartDir: dir, AllowHTTP: *allowHTTP, DoneAfterMinutes: int(doneAfter.Minutes()), Home: home(),
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
+	}
+	cfg.AllowBypass, cfg.Runner, cfg.DataDir = *allowBypass, *runnerFlag, config.DataDirFor(root(), home(), *name)
+	for _, r := range roots {
+		abs, err := filepath.Abs(expandHome(r))
+		if err != nil {
+			return err
+		}
+		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			return fmt.Errorf("--root %s is not a folder", abs)
+		}
+		cfg.Roots = append(cfg.Roots, abs)
+	}
+	node := *nodeCmd
+	if node == "" {
+		node = "node"
+	}
+	if p, err := exec.LookPath(node); err == nil {
+		cfg.Node = p
+	} else if *runnerFlag != "stream-json" {
+		fmt.Fprintf(out, "note: %s is not on PATH; driven sessions run Claude Code through stream-json until Node.js 22 or newer is installed\n", node)
 	}
 	claudePath, err := resolveClaude(*claudeCmd, exec.LookPath)
 	if err != nil {
@@ -434,3 +459,9 @@ func trusted(globalConfig, dir string) bool {
 }
 
 func isLinux() bool { return runtime.GOOS == "linux" }
+
+// stringList is a repeatable flag.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }

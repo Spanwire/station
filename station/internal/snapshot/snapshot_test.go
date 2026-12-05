@@ -164,3 +164,51 @@ func TestBuild_TranscriptWithoutConversationIsUnknown(t *testing.T) {
 		t.Fatalf("idle for days with an unreadable transcript: %s %q", x.State, x.StateReason)
 	}
 }
+
+type drivenSource []wire.Session
+
+func (d drivenSource) Sessions(context.Context) []wire.Session { return d }
+func (d drivenSource) Station() *wire.DrivenStation {
+	return &wire.DrivenStation{Runner: "stream-json", RunnerReason: "node not found", Roots: []string{"/home/you/projects"}}
+}
+
+func TestBuild_Driven(t *testing.T) {
+	home := t.TempDir()
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	// claude agents lists the driven session too: the driver's account replaces it
+	agents := `[{"pid":23141,"cwd":"/home/you/projects","kind":"background","startedAt":1796216975291,"sessionId":"` + idInteractive + `","name":"devbox-5e","status":"busy"}]`
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: agents},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	waiting := wire.Session{SessionID: idInteractive, ShortID: wire.Str("73fa1024"), Name: "devbox-5e", Kind: "driven", Cwd: "/home/you/projects",
+		StartedAt: "2026-12-03T08:00:00.000Z", Status: "waiting", StatusSince: "2026-12-03T08:59:00.000Z", Clones: []wire.Clone{},
+		Driven: &wire.Driven{Agent: "claude-code", Runner: "acp", Mode: "auto", Requests: []wire.Request{{ID: json.RawMessage(`7`), Kind: "permission", Title: "git push", At: "2026-12-03T08:59:00.000Z"}}}}
+	stopped := wire.Session{SessionID: idStopped, ShortID: wire.Str("d1228030"), Name: "old", Kind: "driven", Cwd: "/home/you/projects",
+		StartedAt: "2026-12-02T08:00:00.000Z", Status: "stopped", StatusSince: "2026-12-02T08:00:00.000Z", Clones: []wire.Clone{},
+		Driven: &wire.Driven{Agent: "claude-code", Runner: "acp", Mode: "auto", StoppedReason: "the agent exited"}}
+	b := &Builder{
+		Station: wire.Station{Hostname: "devbox", OS: "linux", Version: "test", StartDir: "/home/you/projects", DoneAfterMinutes: 120},
+		Claude:  claude.CLI{Runner: fake, ConfigDir: home},
+		Runner:  fake,
+		Tmux:    tmux.Tmux{Runner: fake},
+		Now:     func() time.Time { return now },
+		Driven:  drivenSource{waiting, stopped},
+	}
+	s := b.Build(context.Background(), true)
+	if len(s.Sessions) != 2 || s.Station.DrivenStation == nil || s.Station.Runner != "stream-json" || s.Station.RunnerReason == "" {
+		t.Fatalf("%+v", s)
+	}
+	if x := s.Sessions[0]; x.Kind != "driven" || x.State != wire.NeedsYou || x.StateReason != "asks for permission: git push" {
+		t.Errorf("waiting: %s %q", x.State, x.StateReason)
+	}
+	if x := s.Sessions[1]; x.State != wire.Done || x.StoppedReason != "the agent exited" {
+		t.Errorf("stopped: %s %q", x.State, x.StateReason)
+	}
+	for _, src := range s.Sources {
+		if !src.OK {
+			t.Errorf("source %+v", src)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -28,6 +29,7 @@ type Builder struct {
 	Tmux    tmux.Tmux
 	Clones  clones.Finder
 	Now     func() time.Time // time.Now when nil
+	Driven  DrivenSource     // the station's driven sessions; nil before protocol 4
 
 	mu          sync.Mutex
 	agents      []claude.Agent
@@ -35,6 +37,12 @@ type Builder struct {
 	agentsAt    time.Time
 	transcripts map[string]cachedTranscript
 	tasks       claude.TaskScanner
+}
+
+// DrivenSource says how the driven sessions stand (the driver).
+type DrivenSource interface {
+	Sessions(ctx context.Context) []wire.Session
+	Station() *wire.DrivenStation
 }
 
 type cachedTranscript struct {
@@ -83,7 +91,20 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 	sessions := []wire.Session{}
 	seen := map[string]cachedTranscript{}
 	doneAfter := time.Duration(b.Station.DoneAfterMinutes) * time.Minute
+	station := b.Station
+	var driven []wire.Session
+	isDriven := map[string]bool{}
+	if b.Driven != nil {
+		station.DrivenStation = b.Driven.Station()
+		driven = b.Driven.Sessions(ctx)
+		for _, d := range driven {
+			isDriven[d.SessionID] = true
+		}
+	}
 	for _, a := range b.agents {
+		if isDriven[a.SessionID] { // the driver says more about it
+			continue
+		}
 		var missing []string
 		miss := func(source string, err error) {
 			fail(source, err)
@@ -168,6 +189,9 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 			Clones:       found,
 		})
 	}
+	for _, d := range driven {
+		sessions = append(sessions, b.drivenSession(ctx, d, procs, procsErr, seen, now, doneAfter, fail))
+	}
 	for path := range b.transcripts {
 		if _, ok := seen[path]; !ok {
 			b.tasks.Forget(path)
@@ -189,7 +213,54 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		msg, bad := failed[name]
 		sources = append(sources, wire.Source{Name: name, OK: !bad, Error: msg})
 	}
-	return wire.Snapshot{Station: b.Station, Sessions: sessions, Leftovers: leftovers, Sources: sources, At: Timestamp(now)}
+	return wire.Snapshot{Station: station, Sessions: sessions, Leftovers: leftovers, Sources: sources, At: Timestamp(now)}
+}
+
+// drivenSession adds what every session has to a driven session: its state, its first request and its clones.
+// A transcript Claude Code has not written yet is an empty one.
+func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.Table, procsErr error, seen map[string]cachedTranscript,
+	now time.Time, doneAfter time.Duration, fail func(string, error)) wire.Session {
+	var missing []string
+	path := claude.FindTranscript(b.Claude.ConfigDir, s.Cwd, s.SessionID)
+	tr, err := b.transcript(path, seen)
+	if errors.Is(err, os.ErrNotExist) {
+		tr, err = claude.Transcript{}, nil
+	}
+	var started []claude.TaskStart
+	if err != nil {
+		fail(wire.SourceTranscripts, err)
+		missing = append(missing, wire.SourceTranscripts+": "+err.Error())
+	} else {
+		s.FirstRequest = wire.Str(tr.FirstRequest)
+		var serr error
+		if started, serr = b.tasks.Starts(path); serr != nil && !errors.Is(serr, os.ErrNotExist) {
+			fail(wire.SourceTranscripts, serr)
+		}
+	}
+	if procsErr == nil && s.Pid > 0 {
+		found, _ := b.Clones.Find(ctx, clones.SessionRef{Pid: s.Pid, Cwd: s.Cwd, Started: started, Procs: procs})
+		if found != nil {
+			s.Clones = found
+		}
+	}
+	since, _ := time.Parse("2006-01-02T15:04:05.000Z", s.StatusSince)
+	status := "idle"
+	if s.Status == "working" {
+		status = "busy"
+	}
+	var trp *claude.Transcript
+	if err == nil {
+		trp = &tr
+	}
+	s.State, s.StateReason = state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: s.Status == "stopped", Transcript: trp, Clones: s.Clones, Missing: missing}, now, doneAfter)
+	if s.Status == "waiting" && s.Driven != nil && len(s.Requests) > 0 {
+		r := s.Requests[0]
+		s.State, s.StateReason = wire.NeedsYou, "asks: "+r.Title
+		if r.Kind == "permission" {
+			s.StateReason = "asks for permission: " + r.Title
+		}
+	}
+	return s
 }
 
 // transcript reads a transcript again only when its size or modification time changed.

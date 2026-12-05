@@ -204,3 +204,22 @@ func TestLocalIP_CGNATIsRefusedOnPurpose(t *testing.T) {
 		t.Fatalf("validate: %v", err)
 	}
 }
+
+func TestDrivenDefaultsAndValidation(t *testing.T) {
+	c := Config{URL: "https://spanwire.example", Token: "sta_x", StartDir: "/home/you/projects"}.WithDefaults("/home/you")
+	if len(c.Roots) != 1 || c.Roots[0] != "/home/you/projects" || c.DataDir != "/home/you/.local/share/spanwire-station" || c.AllowBypass || c.Runner != "" {
+		t.Fatalf("%+v", c)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Config{{Runner: "tmux"}, {Roots: []string{"relative"}}} {
+		bad.URL, bad.Token = c.URL, c.Token
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	if got := DataDirFor(true, "/root", "work"); got != "/var/lib/spanwire-station/work" {
+		t.Fatal(got)
+	}
+}

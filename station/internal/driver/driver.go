@@ -1,0 +1,824 @@
+// Package driver runs the station's driven sessions: it starts and resumes them through a runner, passes what
+// Spanwire sends through the filter, posts what the agent says to Spanwire in batches, keeps the last messages of
+// each session for a replay, and says how each session stands for the snapshot (ADR 0012).
+package driver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// Poster posts batches to Spanwire.
+type Poster interface {
+	PostACP(ctx context.Context, b wire.ACPBatch) error
+}
+
+// TokenSource gets a fresh session token from Spanwire, to resume a session (the old one is revoked there).
+type TokenSource interface {
+	SessionToken(ctx context.Context, sessionID string) (*wire.SessionMCP, error)
+}
+
+// Batching and replay, per Global Constraints of the design.
+var (
+	FlushEvery    = 250 * time.Millisecond
+	FlushBytes    = 64 << 10
+	FlushMessages = 500
+	KeepMessages  = 1000   // per session, for Replay
+	MaxQueued     = 20_000 // waiting for Spanwire; older ones are dropped and replayed on request
+)
+
+// Options is what a driver is built from.
+type Options struct {
+	Registry     *agent.Registry
+	Agents       map[string]agent.Agent // by runner name
+	Runner       string                 // the runner new sessions start with
+	RunnerReason string                 // why it is not ACP
+	Roots        []string
+	AllowBypass  bool
+	History      streamjson.History
+	Spawner      agent.Spawner // for the processes' pids
+	Post         Poster
+	Tokens       TokenSource
+	Changed      func() // called when the snapshot would change
+	Log          *slog.Logger
+	Now          func() time.Time
+}
+
+// Driver runs the driven sessions. Safe for concurrent use.
+type Driver struct {
+	o      Options
+	filter agent.Filter
+
+	mu    sync.Mutex
+	live  map[string]*live
+	queue []queued
+	bytes int
+	kick  chan struct{}
+	next  int64 // the driver's own request ids
+
+	unanswered map[string]string // a prompt whose turn the process's end cut off, by session
+}
+
+// live is a session with a process.
+type live struct {
+	sess     agent.Session
+	agent    agent.Agent
+	seq      int64 // the last seq given
+	lineSeq  int64 // the last process line handled whole
+	ring     []wire.ACPItem
+	prompts  map[string]string        // open prompts by id: their text
+	requests map[string]*openRequest  // open agent requests by id
+	subs     map[string]wire.Subagent // running subagents
+	usage    *wire.Usage
+	mode     string
+	model    *string
+	status   string
+	since    time.Time
+	closing  bool
+	gone     chan struct{} // closed once its end is handled
+}
+
+type openRequest struct {
+	msg acp.Message
+	req wire.Request
+}
+
+// queued is a message waiting to be posted, or the mark that a process line is handled whole once what came
+// before it is posted.
+type queued struct {
+	sessionID string
+	item      *wire.ACPItem
+	size      int
+	lineSeq   int64 // > 0: line handled whole, at seq seqAt
+	seqAt     int64
+}
+
+// New is a driver; Run starts its work.
+func New(o Options) *Driver {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.Changed == nil {
+		o.Changed = func() {}
+	}
+	return &Driver{o: o, filter: agent.Filter{AllowBypass: o.AllowBypass}, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1)}
+}
+
+// Station is what the snapshot says about driven sessions on this station.
+func (d *Driver) Station() *wire.DrivenStation {
+	return &wire.DrivenStation{AllowBypass: d.o.AllowBypass, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: append([]string{}, d.o.Roots...)}
+}
+
+// ErrUnknown is a session id that is not one of the station's driven sessions.
+var ErrUnknown = errors.New("not a driven session on this station")
+
+// Has reports whether id is a driven session of this station.
+func (d *Driver) Has(id string) bool {
+	_, ok := d.entry(id)
+	return ok
+}
+
+func (d *Driver) entry(id string) (agent.Entry, bool) {
+	entries, err := d.o.Registry.Load()
+	if err != nil {
+		return agent.Entry{}, false
+	}
+	for _, e := range entries {
+		if e.SessionID == id {
+			return e, true
+		}
+	}
+	return agent.Entry{}, false
+}
+
+func (d *Driver) runnerFor(name string) (agent.Agent, error) {
+	if a, ok := d.o.Agents[name]; ok {
+		return a, nil
+	}
+	return nil, fmt.Errorf("the runner %q is not available on this station", name)
+}
+
+// Start starts a driven session and sends it its first prompt.
+func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult, error) {
+	if a.DrivenStart == nil || !a.Driven {
+		return wire.StartResult{}, errors.New("not a driven start")
+	}
+	if n := len([]rune(a.Prompt)); n > run.MaxText {
+		return wire.StartResult{}, fmt.Errorf("%w: the prompt has %d characters; the most a station passes on is %d", agent.ErrRefused, n, run.MaxText)
+	}
+	mode := a.Mode
+	if mode == "" {
+		mode = agent.DefaultMode
+	}
+	if err := d.filter.CheckMode(mode); err != nil {
+		return wire.StartResult{}, err
+	}
+	folder := ""
+	if a.Folder != nil {
+		folder = *a.Folder
+	}
+	if folder == "" && len(d.o.Roots) > 0 {
+		folder = d.o.Roots[0]
+	}
+	runner, err := d.runnerFor(d.o.Runner)
+	if err != nil {
+		return wire.StartResult{}, err
+	}
+	sess, err := runner.Start(ctx, agent.StartSpec{Name: a.Name, Folder: folder, Mode: mode, Model: a.Model, Prompt: a.Prompt, MCP: a.MCP, RemoteControl: a.RemoteControl})
+	if err != nil {
+		return wire.StartResult{}, err
+	}
+	real, _ := agent.CheckFolder(folder, d.o.Roots)
+	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: real, Agent: "claude-code", Runner: runner.Name(), Mode: mode, Model: a.Model,
+		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey()}
+	if err := d.o.Registry.Put(e); err != nil {
+		_ = sess.Close(ctx)
+		return wire.StartResult{}, err
+	}
+	l := d.adopt(e, runner, sess)
+	if a.Prompt != "" {
+		if err := d.prompt(ctx, e.SessionID, l, a.Prompt); err != nil {
+			return wire.StartResult{}, err
+		}
+	}
+	d.o.Changed()
+	short := e.SessionID[:8]
+	return wire.StartResult{ShortID: short, Name: a.Name, SessionID: e.SessionID}, nil
+}
+
+// prompt sends the station's own prompt (the first, or one sent again after a resume).
+func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) error {
+	d.mu.Lock()
+	d.next++
+	pid := json.RawMessage(strconv.Quote(acp.StationPrefix + "p" + strconv.FormatInt(d.next, 10)))
+	d.mu.Unlock()
+	m, err := acp.NewRequest(pid, agent.MethodPrompt, agent.TextPrompt(id, text))
+	if err != nil {
+		return err
+	}
+	d.sent(id, l, m, text)
+	return l.sess.Send(ctx, m)
+}
+
+// adopt follows a session with a process.
+func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
+	l := &live{sess: sess, agent: a, seq: e.Seq, lineSeq: e.LineSeq, prompts: map[string]string{}, requests: map[string]*openRequest{},
+		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now()}
+	d.mu.Lock()
+	if old := d.live[e.SessionID]; old != nil {
+		old.closing = true
+	}
+	d.live[e.SessionID] = l
+	d.mu.Unlock()
+	go d.pump(e.SessionID, l)
+	return l
+}
+
+// pump relays what the agent says until its process ends.
+func (d *Driver) pump(id string, l *live) {
+	for it := range l.sess.Messages() {
+		d.handle(id, l, it)
+	}
+	<-l.sess.Done()
+	d.ended(id, l)
+}
+
+func (d *Driver) handle(id string, l *live, it agent.Item) {
+	m := it.Message
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	mark := func() {
+		if it.Last && it.Seq > 0 {
+			l.lineSeq = it.Seq
+			d.queue = append(d.queue, queued{sessionID: id, lineSeq: it.Seq, seqAt: l.seq})
+		}
+	}
+	if m.JSONRPC == "" { // a line that says nothing to the client
+		mark()
+		return
+	}
+	if m.IsResponse() && m.StationID() { // the answer to the station's own prompt
+		delete(l.prompts, acp.IDKey(m.ID))
+		d.status(l)
+		mark()
+		return
+	}
+	relay, reply := d.filter.Outbound(m)
+	if reply != nil {
+		go func() { _ = l.sess.Send(context.Background(), *reply) }()
+	}
+	if !relay {
+		mark()
+		return
+	}
+	d.track(l, m)
+	d.enqueue(id, l, m)
+	mark()
+}
+
+// enqueue gives a message the session's next seq and queues it for Spanwire. With d.mu held.
+func (d *Driver) enqueue(id string, l *live, m acp.Message) {
+	data, err := m.Marshal()
+	if err != nil {
+		return
+	}
+	l.seq++
+	item := wire.ACPItem{SessionID: id, Seq: l.seq, Message: data}
+	l.ring = append(l.ring, item)
+	if len(l.ring) > KeepMessages {
+		l.ring = append([]wire.ACPItem(nil), l.ring[len(l.ring)-KeepMessages:]...)
+	}
+	d.queue = append(d.queue, queued{sessionID: id, item: &item, size: len(data)})
+	d.bytes += len(data)
+	if len(d.queue) > MaxQueued {
+		drop := len(d.queue) - MaxQueued
+		for _, q := range d.queue[:drop] {
+			d.bytes -= q.size
+		}
+		d.queue = append([]queued(nil), d.queue[drop:]...)
+	}
+	if d.bytes >= FlushBytes || len(d.queue) >= FlushMessages {
+		select {
+		case d.kick <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// track keeps what the snapshot says about the session up to date. With d.mu held.
+func (d *Driver) track(l *live, m acp.Message) {
+	now := d.o.Now()
+	switch {
+	case m.IsResponse():
+		delete(l.prompts, acp.IDKey(m.ID))
+	case m.Method == agent.MethodRequestPermission || m.Method == agent.MethodElicitationCreate:
+		var p struct {
+			ToolCall struct {
+				Title string `json:"title"`
+			} `json:"toolCall"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		r := wire.Request{ID: m.ID, Kind: "permission", Title: p.ToolCall.Title, At: stamp(now)}
+		if m.Method == agent.MethodElicitationCreate {
+			r.Kind, r.Title = "question", p.Message
+		}
+		l.requests[acp.IDKey(m.ID)] = &openRequest{msg: m, req: r}
+	case m.Method == agent.MethodUpdate:
+		var p struct {
+			SessionID string `json:"sessionId"`
+			Update    struct {
+				Kind          string `json:"sessionUpdate"`
+				CurrentModeID string `json:"currentModeId"`
+				Used          int64  `json:"used"`
+				Size          int64  `json:"size"`
+				SessionID     string `json:"sessionId"`
+				Title         string `json:"title"`
+				State         struct {
+					State string `json:"state"`
+				} `json:"state"`
+				ConfigOptions []struct {
+					ID           string          `json:"id"`
+					CurrentValue json.RawMessage `json:"currentValue"`
+				} `json:"configOptions"`
+			} `json:"update"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		switch u := p.Update; u.Kind {
+		case "current_mode_update":
+			if u.CurrentModeID != "" {
+				l.mode = u.CurrentModeID
+			}
+		case "usage_update":
+			if u.Size > 0 {
+				l.usage = &wire.Usage{Used: u.Used, Size: u.Size}
+			}
+		case "subagent_update":
+			switch u.State.State {
+			case "running", "":
+				l.subs[u.SessionID] = wire.Subagent{ID: u.SessionID, Name: u.Title, Status: "running"}
+			default:
+				delete(l.subs, u.SessionID)
+			}
+		case "config_option_update":
+			for _, o := range u.ConfigOptions {
+				var v string
+				if o.ID == "model" && json.Unmarshal(o.CurrentValue, &v) == nil && v != "" && v != "default" {
+					l.model = &v
+				}
+			}
+		}
+	}
+	d.status(l)
+}
+
+// status derives idle, working or waiting. With d.mu held.
+func (d *Driver) status(l *live) {
+	s := "idle"
+	switch {
+	case len(l.requests) > 0:
+		s = "waiting"
+	case len(l.prompts) > 0:
+		s = "working"
+	}
+	if s != l.status {
+		l.status, l.since = s, d.o.Now()
+		go d.o.Changed()
+	}
+}
+
+// sent notes a prompt going to the agent: the session works, and the page sees the person's words, which the
+// agent does not echo.
+func (d *Driver) sent(id string, l *live, m acp.Message, text string) {
+	chunk, _ := acp.NewNotification(agent.MethodUpdate, map[string]any{"sessionId": id, "update": map[string]any{
+		"sessionUpdate": "user_message_chunk", "content": map[string]string{"type": "text", "text": text}}})
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	l.prompts[acp.IDKey(m.ID)] = text
+	d.enqueue(id, l, chunk)
+	d.status(l)
+}
+
+// ended marks a session whose process ended as stopped, with the reason, and answers its open prompts.
+func (d *Driver) ended(id string, l *live) {
+	defer close(l.gone)
+	d.mu.Lock()
+	if d.live[id] != l {
+		d.mu.Unlock()
+		return
+	}
+	delete(d.live, id)
+	closing := l.closing
+	reason := "the agent exited"
+	if err := l.sess.Err(); err != nil {
+		reason = agent.Redact(err.Error())
+	}
+	if closing {
+		reason = "stopped"
+	}
+	unanswered := ""
+	for key, text := range l.prompts {
+		unanswered = text
+		if rid := json.RawMessage(key); !(acp.Message{ID: rid}).StationID() {
+			d.enqueue(id, l, acp.ErrorResponse(rid, acp.InternalError, "the agent stopped: "+reason))
+		}
+	}
+	if !closing && unanswered != "" {
+		d.unanswered[id] = unanswered // in memory only: the prompt goes again when the session is resumed
+	}
+	d.mu.Unlock()
+	if e, ok := d.entry(id); ok {
+		e.Stopped, e.StoppedReason = true, reason
+		e.Seq, e.LineSeq, e.Mode, e.Model = l.seq, 0, l.mode, l.model
+		e.ProcKey = ""
+		if err := d.o.Registry.Put(e); err != nil {
+			d.o.Log.Error("driven session: saving its end", "session", id, "error", err)
+		}
+	}
+	d.o.Log.Info("driven session stopped", "session", id, "reason", reason)
+	d.o.Changed()
+}
+
+// Send passes a message from Spanwire through the filter to the session; a prompt to a stopped session resumes it
+// first, with a fresh session token, and sends the prompt it was working on again.
+func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage) error {
+	m, err := acp.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%w: %v", agent.ErrRefused, err)
+	}
+	e, ok := d.entry(sessionID)
+	if !ok {
+		return ErrUnknown
+	}
+	d.mu.Lock()
+	l := d.live[sessionID]
+	d.mu.Unlock()
+	if l == nil {
+		switch m.Method {
+		case agent.MethodPrompt:
+			if _, err := d.filter.Inbound(m, sessionID, pending(nil)); err != nil {
+				return err
+			}
+			if l, err = d.resume(ctx, e); err != nil {
+				return err
+			}
+		case agent.MethodSetMode, agent.MethodSetConfigOption:
+			// settings of a stopped session take effect when it is resumed
+			checked, err := d.filter.Inbound(m, sessionID, pending(nil))
+			if err != nil {
+				return err
+			}
+			var p struct{ ModeID, ConfigID, Value string }
+			_ = json.Unmarshal(checked.Params, &p)
+			if p.ModeID != "" {
+				e.Mode = p.ModeID
+			}
+			if p.ConfigID == "model" {
+				e.Model = &p.Value
+			}
+			return d.o.Registry.Put(e)
+		case agent.MethodCancel:
+			return nil
+		default:
+			_, err := d.filter.Inbound(m, sessionID, pending(nil))
+			if err == nil {
+				err = fmt.Errorf("%w: the session is stopped", agent.ErrRefused)
+			}
+			return err
+		}
+	}
+	d.mu.Lock()
+	open := pending(map[string]acp.Message{})
+	for k, r := range l.requests {
+		open[k] = r.msg
+	}
+	d.mu.Unlock()
+	checked, err := d.filter.Inbound(m, sessionID, open)
+	if err != nil {
+		return err
+	}
+	switch {
+	case checked.IsResponse():
+		d.mu.Lock()
+		delete(l.requests, acp.IDKey(checked.ID))
+		d.status(l)
+		d.mu.Unlock()
+	case checked.Method == agent.MethodPrompt:
+		var p agent.PromptParams
+		_ = json.Unmarshal(checked.Params, &p)
+		d.sent(sessionID, l, checked, p.Text())
+	case checked.Method == agent.MethodSetConfigOption:
+		var p struct{ ConfigID, Value string }
+		_ = json.Unmarshal(checked.Params, &p)
+		if p.ConfigID == "model" {
+			d.mu.Lock()
+			v := p.Value
+			l.model = &v
+			d.mu.Unlock()
+		}
+	}
+	return l.sess.Send(ctx, checked)
+}
+
+type pending map[string]acp.Message
+
+func (p pending) Lookup(id json.RawMessage) (acp.Message, bool) {
+	m, ok := p[acp.IDKey(id)]
+	return m, ok
+}
+
+// resume starts a stopped session's process again with a fresh token, and sends the prompt it was working on when
+// its process ended.
+func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
+	runner, err := d.runnerFor(e.Runner)
+	if err != nil {
+		return nil, err
+	}
+	var mcp *wire.SessionMCP
+	if d.o.Tokens != nil {
+		if mcp, err = d.o.Tokens.SessionToken(ctx, e.SessionID); err != nil {
+			return nil, fmt.Errorf("a session token for the resume: %w", err)
+		}
+	}
+	sess, err := runner.Resume(ctx, agent.ResumeSpec{SessionID: e.SessionID, Folder: e.Folder, Mode: e.Mode, Model: e.Model, MCP: mcp, RemoteControl: e.RemoteControl})
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	again := d.unanswered[e.SessionID]
+	delete(d.unanswered, e.SessionID)
+	d.mu.Unlock()
+	e.Stopped, e.StoppedReason, e.ProcKey, e.LineSeq = false, "", sess.ProcKey(), 0
+	if err := d.o.Registry.Put(e); err != nil {
+		_ = sess.Close(ctx)
+		return nil, err
+	}
+	l := d.adopt(e, runner, sess)
+	if again != "" {
+		if err := d.prompt(ctx, e.SessionID, l, again); err != nil {
+			return nil, err
+		}
+	}
+	d.o.Changed()
+	return l, nil
+}
+
+// History is a page of the session's past, from its transcript.
+func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryPage, error) {
+	e, ok := d.entry(a.SessionID)
+	if !ok {
+		return wire.HistoryPage{}, ErrUnknown
+	}
+	return d.o.History(ctx, a.SessionID, e.Folder, a.Before, a.Limit)
+}
+
+// Replay posts again what the session said after afterSeq, as far as the station still keeps it.
+func (d *Driver) Replay(ctx context.Context, sessionID string, afterSeq int64) error {
+	if !d.Has(sessionID) {
+		return ErrUnknown
+	}
+	d.mu.Lock()
+	var items []wire.ACPItem
+	if l := d.live[sessionID]; l != nil {
+		for _, it := range l.ring {
+			if it.Seq > afterSeq {
+				items = append(items, it)
+			}
+		}
+	}
+	d.mu.Unlock()
+	for len(items) > 0 {
+		n := min(len(items), FlushMessages)
+		if err := d.o.Post.PostACP(ctx, wire.ACPBatch{Messages: items[:n]}); err != nil {
+			return err
+		}
+		items = items[n:]
+	}
+	return nil
+}
+
+// Stop ends the session's process; the session stays, stopped, and a prompt resumes it.
+func (d *Driver) Stop(ctx context.Context, sessionID string) error {
+	if !d.Has(sessionID) {
+		return ErrUnknown
+	}
+	d.mu.Lock()
+	l := d.live[sessionID]
+	if l != nil {
+		l.closing = true
+	}
+	d.mu.Unlock()
+	if l == nil {
+		return nil
+	}
+	err := l.sess.Close(ctx)
+	select {
+	case <-l.gone:
+	case <-ctx.Done():
+	}
+	return err
+}
+
+// Remove stops the session and forgets it.
+func (d *Driver) Remove(ctx context.Context, sessionID string) error {
+	if err := d.Stop(ctx, sessionID); err != nil && !errors.Is(err, ErrUnknown) {
+		return err
+	}
+	if err := d.o.Registry.Delete(sessionID); err != nil {
+		return err
+	}
+	d.o.Changed()
+	return nil
+}
+
+// Sessions says how each driven session stands, for the snapshot; state, first request and clones are the
+// snapshot's to add.
+func (d *Driver) Sessions(ctx context.Context) []wire.Session {
+	entries, err := d.o.Registry.Load()
+	if err != nil {
+		d.o.Log.Error("driven sessions: reading the registry", "error", err)
+		return nil
+	}
+	pids := map[string]int{}
+	if d.o.Spawner != nil {
+		if infos, err := d.o.Spawner.List(ctx); err == nil {
+			for _, p := range infos {
+				if p.Running {
+					pids[p.Key] = p.Pid
+				}
+			}
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := []wire.Session{}
+	for _, e := range entries {
+		dr := &wire.Driven{Agent: e.Agent, Runner: e.Runner, Model: e.Model, Mode: e.Mode, Modes: modes(e.Modes), Requests: []wire.Request{},
+			Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason}
+		s := wire.Session{SessionID: e.SessionID, ShortID: wire.Str(e.SessionID[:8]), Name: e.Name, Kind: "driven", Cwd: e.Folder,
+			StartedAt: stamp(e.Created), Status: "stopped", StatusSince: stamp(e.Created), Clones: []wire.Clone{}, Driven: dr}
+		if l := d.live[e.SessionID]; l != nil {
+			s.Status, s.StatusSince, s.Pid = l.status, stamp(l.since), pids[l.sess.ProcKey()]
+			dr.Mode, dr.Model, dr.Usage, dr.LastSeq = l.mode, l.model, l.usage, l.seq
+			if m := l.sess.Modes(); len(m) > 0 {
+				dr.Modes = modes(m)
+			}
+			for _, r := range l.requests {
+				dr.Requests = append(dr.Requests, r.req)
+			}
+			sort.Slice(dr.Requests, func(i, j int) bool { return dr.Requests[i].At < dr.Requests[j].At })
+			for _, sa := range l.subs {
+				dr.Subagents = append(dr.Subagents, sa)
+			}
+			sort.Slice(dr.Subagents, func(i, j int) bool { return dr.Subagents[i].ID < dr.Subagents[j].ID })
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+var modeNames = map[string]string{"default": "Default", "acceptEdits": "Accept edits", "plan": "Plan", "auto": "Auto", "dontAsk": "Don't ask", agent.BypassMode: "Bypass permissions"}
+
+func modes(ids []string) []wire.Mode {
+	out := []wire.Mode{}
+	for _, id := range ids {
+		name := modeNames[id]
+		if name == "" {
+			name = id
+		}
+		out = append(out, wire.Mode{ID: id, Name: name})
+	}
+	return out
+}
+
+// Run takes over the sessions that were running when the station stopped, then posts batches until ctx ends.
+func (d *Driver) Run(ctx context.Context) error {
+	d.recover(ctx)
+	t := time.NewTicker(FlushEvery)
+	defer t.Stop()
+	wait := time.Duration(0)
+	for {
+		select {
+		case <-ctx.Done():
+			d.detach()
+			return ctx.Err()
+		case <-t.C:
+		case <-d.kick:
+		}
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				d.detach()
+				return ctx.Err()
+			case <-time.After(wait):
+			}
+		}
+		if err := d.flush(ctx); err != nil {
+			wait = min(max(2*wait, time.Second), 30*time.Second)
+			d.o.Log.Warn("posting driven sessions' messages", "error", err, "retry", wait)
+		} else {
+			wait = 0
+		}
+	}
+}
+
+// flush posts what is queued, in batches, and notes in the registry where each session stands.
+func (d *Driver) flush(ctx context.Context) error {
+	for {
+		d.mu.Lock()
+		var batch []wire.ACPItem
+		size, n := 0, 0
+		for n < len(d.queue) && len(batch) < FlushMessages && size < FlushBytes {
+			if q := d.queue[n]; q.item != nil {
+				batch = append(batch, *q.item)
+				size += q.size
+			}
+			n++
+		}
+		taken := append([]queued(nil), d.queue[:n]...)
+		d.mu.Unlock()
+		if n == 0 {
+			return nil
+		}
+		if len(batch) > 0 {
+			if err := d.o.Post.PostACP(ctx, wire.ACPBatch{Messages: batch}); err != nil {
+				return err
+			}
+		}
+		d.mu.Lock()
+		d.queue = append([]queued(nil), d.queue[n:]...)
+		for _, q := range taken {
+			d.bytes -= q.size
+		}
+		d.mu.Unlock()
+		d.persist(taken)
+	}
+}
+
+// persist notes per session the last line handled whole and its seq, so a restarted station attaches there.
+func (d *Driver) persist(taken []queued) {
+	type mark struct{ line, seq int64 }
+	marks := map[string]mark{}
+	for _, q := range taken {
+		if q.lineSeq > 0 {
+			marks[q.sessionID] = mark{q.lineSeq, q.seqAt}
+		}
+	}
+	for id, m := range marks {
+		e, ok := d.entry(id)
+		if !ok || e.Stopped {
+			continue
+		}
+		e.LineSeq, e.Seq = m.line, m.seq
+		if err := d.o.Registry.Put(e); err != nil {
+			d.o.Log.Error("driven session: saving where it stands", "session", id, "error", err)
+		}
+	}
+}
+
+// recover attaches to the processes a supervisor kept for sessions that were running, and resumes the rest.
+func (d *Driver) recover(ctx context.Context) {
+	entries, err := d.o.Registry.Load()
+	if err != nil {
+		d.o.Log.Error("driven sessions: reading the registry", "error", err)
+		return
+	}
+	for _, e := range entries {
+		if e.Stopped {
+			continue
+		}
+		d.mu.Lock()
+		_, running := d.live[e.SessionID]
+		d.mu.Unlock()
+		if running {
+			continue
+		}
+		runner, err := d.runnerFor(e.Runner)
+		if err == nil && e.ProcKey != "" {
+			var sess agent.Session
+			if sess, err = runner.Attach(ctx, e.ProcKey, e.SessionID, e.LineSeq); err == nil {
+				d.adopt(e, runner, sess)
+				d.o.Log.Info("driven session taken over", "session", e.SessionID)
+				continue
+			}
+		}
+		if err == nil {
+			_, err = d.resume(ctx, e)
+		}
+		if err != nil {
+			e.Stopped, e.StoppedReason, e.ProcKey = true, "not resumed after the station restarted: "+agent.Redact(err.Error()), ""
+			_ = d.o.Registry.Put(e)
+			d.o.Log.Warn("driven session not resumed", "session", e.SessionID, "error", agent.Redact(err.Error()))
+		}
+	}
+	d.o.Changed()
+}
+
+// detach lets the processes run on (a supervisor holds them) while the station stops.
+func (d *Driver) detach() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, l := range d.live {
+		l.closing = true
+		l.sess.Detach()
+		delete(d.live, id)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Spanwire/station/station/internal/acp"
@@ -190,6 +191,7 @@ type session struct {
 	modes    []string
 	next     int64
 	calls    map[string]chan acp.Message
+	quiet    atomic.Bool // while the station settles the session: what the agent says to the station's commands is not relayed
 	err      error
 	detached bool
 }
@@ -215,6 +217,10 @@ func (s *session) read() {
 				ch <- m
 				continue
 			}
+		}
+		if s.quiet.Load() && chatter(m) {
+			s.pipe.Put(agent.Item{Seq: l.Seq, Last: true}) // handled, nothing for the client
+			continue
 		}
 		s.pipe.Put(agent.Item{Seq: l.Seq, Last: true, Message: m})
 	}
@@ -319,6 +325,8 @@ func (s *session) setID(id string, modes *modeState) {
 // settle sets the session's mode, model and Remote Control explicitly: the adapter starts in its own default mode,
 // and turns Remote Control on by itself after a resume when Claude Code's settings ask for it.
 func (s *session) settle(ctx context.Context, mode string, model *string, remoteControl bool, modes *modeState) error {
+	s.quiet.Store(true)
+	defer s.quiet.Store(false)
 	id := s.ID()
 	if modes == nil || modes.CurrentModeID != mode {
 		if err := s.call(ctx, "session/set_mode", map[string]string{"sessionId": id, "modeId": mode}, nil); err != nil {
@@ -395,4 +403,19 @@ func (s *session) Detach() {
 	s.detached = true
 	s.mu.Unlock()
 	s.proc.Detach()
+}
+
+// chatter is what the adapter says in answer to the station's settings ("Remote Control is off"): text for a
+// person who typed the command, which nobody did.
+func chatter(m acp.Message) bool {
+	if m.Method != agent.MethodUpdate {
+		return false
+	}
+	var p struct {
+		Update struct {
+			Kind string `json:"sessionUpdate"`
+		} `json:"update"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	return p.Update.Kind == "agent_message_chunk" || p.Update.Kind == "agent_thought_chunk"
 }

@@ -1,0 +1,353 @@
+package driver
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/acprunner"
+	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/run/runtest"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+func TestMain(m *testing.M) {
+	fakeagent.RunIfAsked()
+	os.Exit(m.Run())
+}
+
+type poster struct {
+	mu      sync.Mutex
+	batches []wire.ACPBatch
+}
+
+func (p *poster) PostACP(_ context.Context, b wire.ACPBatch) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.batches = append(p.batches, b)
+	return nil
+}
+
+func (p *poster) items() []wire.ACPItem {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []wire.ACPItem
+	for _, b := range p.batches {
+		out = append(out, b.Messages...)
+	}
+	return out
+}
+
+// find is the first posted message whose JSON contains every part.
+func (p *poster) find(parts ...string) (wire.ACPItem, bool) {
+	for _, it := range p.items() {
+		ok := true
+		for _, s := range parts {
+			ok = ok && strings.Contains(string(it.Message), s)
+		}
+		if ok {
+			return it, true
+		}
+	}
+	return wire.ACPItem{}, false
+}
+
+type tokens struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (t *tokens) SessionToken(context.Context, string) (*wire.SessionMCP, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.calls++
+	return &wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: "sw_FreshTokenNotReal"}, nil
+}
+
+type fixture struct {
+	d      *Driver
+	post   *poster
+	tokens *tokens
+	root   string
+	log    string
+	reg    *agent.Registry
+	sp     agent.Spawner
+}
+
+func setup(t *testing.T, script fakeagent.Script, allowBypass bool) *fixture {
+	t.Helper()
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	f := &fixture{post: &poster{}, tokens: &tokens{}, root: filepath.Join(base, "projects"), log: filepath.Join(base, "received.jsonl"),
+		reg: &agent.Registry{Path: filepath.Join(base, "data", "sessions.json")}, sp: agent.Direct()}
+	_ = os.MkdirAll(f.root, 0o755)
+	exe, _ := os.Executable()
+	sc, _ := json.Marshal(script)
+	runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{f.root}, AllowBypass: allowBypass,
+		Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log, fakeagent.EnvScript + "=" + string(sc)}}, f.sp)
+	f.d = New(Options{Registry: f.reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{f.root},
+		AllowBypass: allowBypass, History: streamjson.TranscriptHistory(base), Spawner: f.sp, Post: f.post, Tokens: f.tokens})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = f.d.Run(ctx); close(done) }()
+	t.Cleanup(func() {
+		for _, s := range f.d.Sessions(context.Background()) {
+			_ = f.d.Stop(context.Background(), s.SessionID)
+		}
+		cancel()
+		<-done
+	})
+	return f
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (f *fixture) start(t *testing.T, prompt string) string {
+	t.Helper()
+	r, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: prompt, Name: "devbox-1", DrivenStart: &wire.DrivenStart{Driven: true, Mode: "auto"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.SessionID
+}
+
+func (f *fixture) send(t *testing.T, id string, m acp.Message) {
+	t.Helper()
+	raw, _ := m.Marshal()
+	if err := f.d.Send(context.Background(), id, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func prompt(id, rid, text string) acp.Message {
+	m, _ := acp.NewRequest(json.RawMessage(`"`+rid+`"`), agent.MethodPrompt, agent.TextPrompt(id, text))
+	return m
+}
+
+func (f *fixture) session(t *testing.T, id string) wire.Session {
+	t.Helper()
+	for _, s := range f.d.Sessions(context.Background()) {
+		if s.SessionID == id {
+			return s
+		}
+	}
+	t.Fatalf("no session %s", id)
+	return wire.Session{}
+}
+
+func TestStartDrivenRegisters(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	r, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: "hello", Name: "devbox-1", DrivenStart: &wire.DrivenStart{Driven: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !agent.ValidSessionID(r.SessionID) || r.ShortID != r.SessionID[:8] || r.Name != "devbox-1" {
+		t.Fatalf("%+v", r)
+	}
+	entries, _ := f.reg.Load()
+	if len(entries) != 1 || entries[0].Runner != RunnerACP || entries[0].Folder != f.root || entries[0].Mode != "auto" || entries[0].ProcKey == "" {
+		t.Fatalf("%+v", entries)
+	}
+	waitFor(t, "the echo", func() bool { _, ok := f.post.find("echo: hello"); return ok })
+	items := f.post.items()
+	if !strings.Contains(string(items[0].Message), `"user_message_chunk"`) || !strings.Contains(string(items[0].Message), "hello") {
+		t.Fatalf("first item %s", items[0].Message)
+	}
+	for i, it := range items {
+		if it.Seq != int64(i+1) || it.SessionID != r.SessionID {
+			t.Fatalf("item %d: %+v", i, it)
+		}
+		if strings.Contains(string(it.Message), `"id":"st-`) {
+			t.Fatalf("the station's own message was posted: %s", it.Message)
+		}
+	}
+	s := f.session(t, r.SessionID)
+	if s.Kind != "driven" || s.Driven == nil || s.Runner != RunnerACP || s.Pid == 0 || len(s.Modes) == 0 {
+		t.Fatalf("%+v %+v", s, s.Driven)
+	}
+}
+
+func TestBypassRefusedWithoutConfig(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	_, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: "x", Name: "n", DrivenStart: &wire.DrivenStart{Driven: true, Mode: agent.BypassMode}})
+	if err == nil {
+		t.Fatal("bypass started")
+	}
+	if entries, _ := f.reg.Load(); len(entries) != 0 {
+		t.Fatalf("%+v", entries)
+	}
+	g := setup(t, fakeagent.Script{}, true)
+	if _, err := g.d.Start(context.Background(), wire.StartArgs{Prompt: "x", Name: "n", DrivenStart: &wire.DrivenStart{Driven: true, Mode: agent.BypassMode}}); err != nil {
+		t.Fatalf("with allowBypass: %v", err)
+	}
+}
+
+func TestStatusWorkingWaitingIdle(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{
+		"slow": {{Sleep: 400}, {Say: "slept"}},
+		"ask":  {{Permission: "git push -u origin fix-login"}},
+	}}, false)
+	id := f.start(t, "")
+	if s := f.session(t, id); s.Status != "idle" {
+		t.Fatalf("status %s", s.Status)
+	}
+	f.send(t, id, prompt(id, "sw-1", "slow"))
+	if s := f.session(t, id); s.Status != "working" {
+		t.Fatalf("status %s", s.Status)
+	}
+	waitFor(t, "idle", func() bool { return f.session(t, id).Status == "idle" })
+
+	f.send(t, id, prompt(id, "sw-2", "ask"))
+	waitFor(t, "waiting", func() bool { return f.session(t, id).Status == "waiting" })
+	s := f.session(t, id)
+	if len(s.Requests) != 1 || s.Requests[0].Kind != "permission" || s.Requests[0].Title != "git push -u origin fix-login" {
+		t.Fatalf("requests %+v", s.Requests)
+	}
+	f.send(t, id, acp.Response(s.Requests[0].ID, json.RawMessage(`{"outcome":{"outcome":"selected","optionId":"allow-once"}}`)))
+	waitFor(t, "the answer", func() bool { _, ok := f.post.find("permission: "); return ok })
+	waitFor(t, "idle", func() bool { return f.session(t, id).Status == "idle" })
+	if s := f.session(t, id); len(s.Requests) != 0 {
+		t.Fatalf("requests %+v", s.Requests)
+	}
+}
+
+func TestRequestsInSnapshot(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"q": {{Elicit: "Which branch?"}}}}, false)
+	id := f.start(t, "q")
+	waitFor(t, "waiting", func() bool { return f.session(t, id).Status == "waiting" })
+	s := f.session(t, id)
+	if len(s.Requests) != 1 || s.Requests[0].Kind != "question" || s.Requests[0].Title != "Which branch?" || s.Requests[0].At == "" {
+		t.Fatalf("%+v", s.Requests)
+	}
+	bad := acp.Response(json.RawMessage(`9999`), json.RawMessage(`{"action":"accept","content":{}}`))
+	raw, _ := bad.Marshal()
+	if err := f.d.Send(context.Background(), id, raw); err == nil {
+		t.Fatal("an answer to no open request was passed on")
+	}
+}
+
+func TestBatchingBySizeAndTime(t *testing.T) {
+	every := FlushEvery
+	FlushEvery = time.Hour
+	defer func() { FlushEvery = every }()
+	big := strings.Repeat("x", FlushBytes+10)
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"big": {{Say: big}}}}, false)
+	id := f.start(t, "big")
+	waitFor(t, "the big message, posted by size", func() bool { _, ok := f.post.find(big[:100]); return ok })
+	f.post.mu.Lock()
+	n := len(f.post.batches)
+	f.post.mu.Unlock()
+	if n == 0 {
+		t.Fatal("no batch")
+	}
+	FlushEvery = 50 * time.Millisecond
+	g := setup(t, fakeagent.Script{}, false)
+	g.start(t, "small")
+	waitFor(t, "the small message, posted in time", func() bool { _, ok := g.post.find("echo: small"); return ok })
+	_ = id
+}
+
+func TestReplayFromSeq(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	id := f.start(t, "one")
+	waitFor(t, "the echo", func() bool { _, ok := f.post.find("echo: one"); return ok })
+	before := len(f.post.items())
+	if err := f.d.Replay(context.Background(), id, 1); err != nil {
+		t.Fatal(err)
+	}
+	items := f.post.items()[before:]
+	if len(items) != before-1 || items[0].Seq != 2 {
+		t.Fatalf("replayed %d of %d: %+v", len(items), before, items)
+	}
+	if err := f.d.Replay(context.Background(), "00000000-0000-4000-8000-000000000000", 0); err == nil {
+		t.Fatal("replayed an unknown session")
+	}
+}
+
+func TestProcessDeathMarksStopped(t *testing.T) {
+	code := 3
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"die": {{Say: "bye"}, {Exit: &code}}}}, false)
+	id := f.start(t, "")
+	f.send(t, id, prompt(id, "sw-1", "die"))
+	waitFor(t, "stopped", func() bool { return f.session(t, id).Status == "stopped" })
+	s := f.session(t, id)
+	if !strings.Contains(s.StoppedReason, "3") || s.Pid != 0 {
+		t.Fatalf("%+v", s.Driven)
+	}
+	waitFor(t, "the prompt answered", func() bool { _, ok := f.post.find(`"id":"sw-1"`, `"error"`); return ok })
+}
+
+func TestSendResumesStoppedWithFreshToken(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"slow": {{Sleep: 10000}}}}, false)
+	id := f.start(t, "")
+	f.send(t, id, prompt(id, "sw-1", "slow"))
+	// the process dies mid-turn
+	infos, _ := f.sp.List(context.Background())
+	for _, p := range infos {
+		if p.Running {
+			_ = syscall.Kill(-p.Pid, syscall.SIGKILL)
+		}
+	}
+	waitFor(t, "stopped", func() bool { return f.session(t, id).Status == "stopped" })
+	f.send(t, id, prompt(id, "sw-2", "after"))
+	if f.tokens.calls != 1 {
+		t.Fatalf("%d token calls", f.tokens.calls)
+	}
+	waitFor(t, "the echo", func() bool { _, ok := f.post.find("echo: after"); return ok })
+	data, _ := os.ReadFile(f.log)
+	log := string(data)
+	resume := strings.Index(log, `"session/resume"`)
+	again := strings.LastIndex(log, `"text":"slow"`)
+	after := strings.Index(log, `"text":"after"`)
+	if resume < 0 || again < resume || after < again || !strings.Contains(log, "sw_FreshTokenNotReal") {
+		t.Fatalf("resume %d, slow again %d, after %d", resume, again, after)
+	}
+	if s := f.session(t, id); s.Status == "stopped" || s.StoppedReason != "" {
+		t.Fatalf("%+v", s.Driven)
+	}
+}
+
+func TestStopKeepsAndRemoveForgets(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	id := f.start(t, "")
+	if err := f.d.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.session(t, id); s.Status != "stopped" {
+		t.Fatalf("%s", s.Status)
+	}
+	if err := f.d.Remove(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if f.d.Has(id) {
+		t.Fatal("still there")
+	}
+}
+
+func TestFallbackToStreamJSONWhenNodeMissing(t *testing.T) {
+	agents, chosen, reason := Agents(context.Background(), RunnerConfig{Claude: "claude", DataDir: t.TempDir()}, &runtest.Fake{}, agent.Direct())
+	if chosen != RunnerStreamJSON || reason == "" || agents[RunnerStreamJSON] == nil || agents[RunnerACP] != nil {
+		t.Fatalf("%s %q", chosen, reason)
+	}
+	d := New(Options{Agents: agents, Runner: chosen, RunnerReason: reason})
+	if st := d.Station(); st.Runner != RunnerStreamJSON || st.RunnerReason == "" {
+		t.Fatalf("%+v", st)
+	}
+}
