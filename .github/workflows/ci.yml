@@ -46,6 +46,9 @@ jobs:
           go-version-file: station/go.mod
       # With coverage for Teamscale's Test Gap analysis.
       - run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
+      # The profile names files by import path (github.com/Spanwire/station/station/...); Teamscale knows them by
+      # their path in the repository (station/...).
+      - run: sed -i 's#^github.com/Spanwire/station/station/#station/#' coverage.out
       # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale
       # never sees. An upload error never fails the job; the job summary says how it went.
       - name: Upload to Teamscale
