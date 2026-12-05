@@ -1,0 +1,71 @@
+package station
+
+import (
+	"context"
+	"log/slog"
+	"path/filepath"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/driver"
+	"github.com/Spanwire/station/station/internal/hub"
+	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/supervisor"
+)
+
+// SocketPath is where the supervisor of the station's driven sessions answers.
+func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "sessions.sock") }
+
+// Driver builds the driver of driven sessions: their processes are held by the supervisor when it answers, else by
+// the station itself (they then end with it), and they run through the ACP adapter when it can run, else
+// stream-json.
+func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), log *slog.Logger) *driver.Driver {
+	sp := spawner(ctx, cfg, log)
+	env := append([]string{}, cfg.ClaudeEnv()...)
+	if cfg.Path != "" {
+		env = append(env, "PATH="+cfg.Path)
+	}
+	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
+		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}
+	agents, chosen, reason := driver.Agents(rc, sp)
+	if chosen == driver.RunnerStreamJSON {
+		log.Warn("driven sessions run through stream-json", "reason", reason)
+	}
+	d := driver.New(driver.Options{
+		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
+		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
+		Post: client, Tokens: client, Changed: changed, Log: log, AwaitListing: true,
+	})
+	if chosen == driver.RunnerInstalling {
+		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json
+		go installACP(ctx, d, rc, sp, log)
+	}
+	return d
+}
+
+// spawner holds the driven sessions' processes: the supervisor when it answers, else the station itself.
+func spawner(ctx context.Context, cfg config.Config, log *slog.Logger) agent.Spawner {
+	socket := SocketPath(cfg)
+	if supervisor.Available(ctx, socket) {
+		log.Info("driven sessions are held by the supervisor", "socket", socket)
+		return supervisor.Dial(socket)
+	}
+	log.Warn("no supervisor answers; driven sessions end when the station stops", "socket", socket)
+	return agent.Direct()
+}
+
+// installACP installs the ACP adapter and switches the driver to it, or to stream-json when that fails.
+func installACP(ctx context.Context, d *driver.Driver, rc driver.RunnerConfig, sp agent.Spawner, log *slog.Logger) {
+	prepare, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	a, err := driver.InstallACP(prepare, rc, run.Exec{}, sp)
+	if err != nil {
+		log.Warn("driven sessions run through stream-json", "reason", err.Error())
+		d.UseRunner(driver.RunnerStreamJSON, nil, err.Error())
+		return
+	}
+	log.Info("driven sessions run through the ACP adapter")
+	d.UseRunner(driver.RunnerACP, a, "")
+}

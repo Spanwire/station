@@ -1,0 +1,349 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/service"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// fakeServices stands in for systemd and launchd: it records what was installed, removed and run.
+type fakeServices struct {
+	installed, removed, ran []service.Spec
+	installErr              func(service.Spec) error
+	status                  func(service.Spec) string
+	run                     func(context.Context, func(context.Context) error) error
+}
+
+func useFakeServices(t *testing.T) *fakeServices {
+	t.Helper()
+	f := &fakeServices{}
+	install, uninstall, status, run := installService, uninstallService, serviceStatus, runService
+	t.Cleanup(func() { installService, uninstallService, serviceStatus, runService = install, uninstall, status, run })
+	installService = func(sp service.Spec) error {
+		if f.installErr != nil {
+			if err := f.installErr(sp); err != nil {
+				return err
+			}
+		}
+		f.installed = append(f.installed, sp)
+		return nil
+	}
+	uninstallService = func(sp service.Spec) error {
+		f.removed = append(f.removed, sp)
+		return nil
+	}
+	serviceStatus = func(sp service.Spec) string {
+		if f.status != nil {
+			return f.status(sp)
+		}
+		return "running"
+	}
+	runService = func(sp service.Spec, fn func(context.Context) error) error {
+		f.ran = append(f.ran, sp)
+		if f.run != nil {
+			return f.run(context.Background(), fn)
+		}
+		return nil
+	}
+	return f
+}
+
+// savedConfig writes a valid configuration to a temporary file and returns its path.
+func savedConfig(t *testing.T) (string, config.Config) {
+	t.Helper()
+	cfg := config.Config{URL: "https://spanwire.example.org", Token: "sta_0123456789abcdef", StartDir: t.TempDir(),
+		DataDir: shortTempDir(t), Runner: "stream-json"}.WithDefaults(t.TempDir())
+	path := filepath.Join(t.TempDir(), "station.json")
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	return path, cfg
+}
+
+// shortTempDir is a folder with a path short enough for a Unix socket in it.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "st")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// installFixture is what install needs: a home, a start folder, a claude script and a Spanwire that takes snapshots.
+type installFixture struct {
+	args      []string
+	cfgPath   string
+	root      string
+	snapshots *atomic.Int32
+}
+
+func newInstallFixture(t *testing.T) installFixture {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("STATION_TOKEN", "sta_0123456789abcdef")
+	dir := t.TempDir()
+	claudeScript := filepath.Join(dir, "claude")
+	if err := os.WriteFile(claudeScript, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var snapshots atomic.Int32
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == wire.PathSnapshot {
+			snapshots.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(hub.Close)
+	f := installFixture{cfgPath: filepath.Join(t.TempDir(), "station.json"), root: t.TempDir(), snapshots: &snapshots}
+	f.args = []string{"--url", hub.URL, "--start-dir", t.TempDir(), "--claude", claudeScript, "--config", f.cfgPath,
+		"--root", f.root, "--runner", "stream-json", "--node", "no-such-node", "--no-slash-commands"}
+	return f
+}
+
+// install saves the configuration, sends Spanwire a first snapshot, and installs the supervisor's service before
+// the station's, so driven sessions have it from the start.
+func TestInstall(t *testing.T) {
+	services := useFakeServices(t)
+	f := newInstallFixture(t)
+	var out strings.Builder
+	if err := install(f.args, &out); err != nil {
+		t.Fatalf("install: %v\n%s", err, out.String())
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Runner != "stream-json" || len(cfg.Roots) != 1 || cfg.Roots[0] != f.root || cfg.SlashCommands() || cfg.DataDir == "" {
+		t.Fatalf("saved configuration: %+v", cfg)
+	}
+	if f.snapshots.Load() != 1 {
+		t.Fatalf("Spanwire got %d snapshots, want 1", f.snapshots.Load())
+	}
+	if len(services.installed) != 2 || !services.installed[0].Sessions || services.installed[1].Sessions {
+		t.Fatalf("installed %+v, want the supervisor, then the station", services.installed)
+	}
+	for _, sp := range services.installed {
+		if sp.ConfigPath != f.cfgPath {
+			t.Fatalf("service runs with %q, want %q", sp.ConfigPath, f.cfgPath)
+		}
+	}
+	for _, want := range []string{
+		"saved " + f.cfgPath,
+		"Spanwire has this station's 0 sessions",
+		"installed and started the service " + service.SessionsName("") + " (running)",
+		"installed and started the service " + service.Name("") + " (running)",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// When the supervisor's service cannot be installed, install stops there and leaves the station's service alone.
+func TestInstallStopsWhenTheSupervisorCannotBeInstalled(t *testing.T) {
+	services := useFakeServices(t)
+	services.installErr = func(sp service.Spec) error {
+		if sp.Sessions {
+			return errors.New("systemd says no")
+		}
+		return nil
+	}
+	f := newInstallFixture(t)
+	err := install(f.args, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "driven sessions") || !strings.Contains(err.Error(), "systemd says no") {
+		t.Fatalf("err %v", err)
+	}
+	if len(services.installed) != 0 {
+		t.Fatalf("installed %+v after the supervisor failed", services.installed)
+	}
+}
+
+func TestInstallRefusesARootThatIsNoFolder(t *testing.T) {
+	services := useFakeServices(t)
+	f := newInstallFixture(t)
+	args := append(f.args, "--root", filepath.Join(f.root, "missing"))
+	if err := install(args, io.Discard); err == nil || !strings.Contains(err.Error(), "is not a folder") {
+		t.Fatalf("err %v", err)
+	}
+	if len(services.installed) != 0 {
+		t.Fatalf("installed %+v", services.installed)
+	}
+	if _, err := os.Stat(f.cfgPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("configuration saved anyway: %v", err)
+	}
+}
+
+// uninstall removes both services and, unless told to keep it, the configuration.
+func TestUninstall(t *testing.T) {
+	services := useFakeServices(t)
+	path, _ := savedConfig(t)
+	var out strings.Builder
+	if err := uninstall([]string{"--config", path, "--keep-config"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(services.removed) != 2 || services.removed[0].Sessions || !services.removed[1].Sessions {
+		t.Fatalf("removed %+v, want the station, then the supervisor", services.removed)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("--keep-config removed the configuration: %v", err)
+	}
+	if !strings.Contains(out.String(), "removed the service "+service.SessionsName("")+", which ended the driven sessions") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := uninstall([]string{"--config", path}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("configuration still there: %v", err)
+	}
+	if !strings.Contains(out.String(), "removed "+path) {
+		t.Fatalf("output:\n%s", out.String())
+	}
+}
+
+// status shows the configuration with the token cut short, and both services.
+func TestStatus(t *testing.T) {
+	services := useFakeServices(t)
+	services.status = func(sp service.Spec) string {
+		if sp.Sessions {
+			return "stopped"
+		}
+		return "running"
+	}
+	path, cfg := savedConfig(t)
+	var out strings.Builder
+	if err := status([]string{"--config", path, "--name", ""}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"config    " + path,
+		"spanwire  " + cfg.URL,
+		"service   " + service.Name("") + ": running",
+		"service   " + service.SessionsName("") + ": stopped",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), cfg.Token) {
+		t.Fatalf("status shows the whole token:\n%s", out.String())
+	}
+}
+
+func TestStatusWithoutConfiguration(t *testing.T) {
+	useFakeServices(t)
+	var out strings.Builder
+	if err := status([]string{"--config", filepath.Join(t.TempDir(), "none.json")}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "no such file") || !strings.Contains(out.String(), service.SessionsName("")+": running") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+}
+
+// sessions runs the supervisor as the second service, on the socket in the station's data folder.
+func TestSessionsCmd(t *testing.T) {
+	services := useFakeServices(t)
+	path, cfg := savedConfig(t)
+	services.run = func(_ context.Context, fn func(context.Context) error) error {
+		ctx, cancel := context.WithCancel(context.Background())
+		errs := make(chan error, 1)
+		go func() { errs <- fn(ctx) }()
+		socket := filepath.Join(cfg.DataDir, "sessions.sock")
+		for i := 0; ; i++ {
+			if _, err := os.Stat(socket); err == nil {
+				break
+			}
+			if i > 1000 {
+				cancel()
+				return errors.New("the supervisor did not listen on " + socket)
+			}
+			waitABit()
+		}
+		cancel()
+		return <-errs
+	}
+	if err := sessionsCmd([]string{"--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	if len(services.ran) != 1 || !services.ran[0].Sessions || services.ran[0].ConfigPath != path {
+		t.Fatalf("ran %+v, want the supervisor's service", services.ran)
+	}
+}
+
+func TestSessionsCmdWithoutConfiguration(t *testing.T) {
+	services := useFakeServices(t)
+	if err := sessionsCmd([]string{"--config", filepath.Join(t.TempDir(), "none.json")}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err %v", err)
+	}
+	if err := sessionsCmd([]string{"--name", "Not A Name"}); err == nil {
+		t.Fatal("a bad name accepted")
+	}
+	if len(services.ran) != 0 {
+		t.Fatalf("ran %+v", services.ran)
+	}
+}
+
+// main dispatches to the commands; version and help print without touching anything.
+func TestMain_VersionAndHelp(t *testing.T) {
+	for _, c := range []struct{ arg, want string }{{"version", version}, {"--help", "station connects this machine's"}} {
+		got := captureStdout(t, func() {
+			args := os.Args
+			defer func() { os.Args = args }()
+			os.Args = []string{"station", c.arg}
+			main()
+		})
+		if !strings.Contains(got, c.want) {
+			t.Fatalf("station %s printed %q", c.arg, got)
+		}
+	}
+}
+
+// main runs sessions through the service manager.
+func TestMain_Sessions(t *testing.T) {
+	services := useFakeServices(t)
+	path, _ := savedConfig(t)
+	args := os.Args
+	defer func() { os.Args = args }()
+	os.Args = []string{"station", "sessions", "--config", path}
+	main()
+	if len(services.ran) != 1 || !services.ran[0].Sessions {
+		t.Fatalf("ran %+v", services.ran)
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = stdout }()
+	fn()
+	_ = w.Close()
+	b, _ := io.ReadAll(r)
+	return string(b)
+}
+
+func waitABit() { time.Sleep(10 * time.Millisecond) }

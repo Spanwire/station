@@ -1,0 +1,139 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "sessionUpdate": "session_info_update",
+        "title": "proto-q3"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "currentModeId": "default",
+        "sessionUpdate": "current_mode_update"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "kind": "other",
+        "rawInput": {
+          "questions": [
+            {
+              "question": "Which colour do you prefer?",
+              "header": "Colour",
+              "multiSelect": false,
+              "options": [
+                {
+                  "label": "Red",
+                  "description": "Choose Red"
+                },
+                {
+                  "label": "Blue",
+                  "description": "Choose Blue"
+                }
+              ]
+            }
+          ]
+        },
+        "sessionUpdate": "tool_call",
+        "status": "pending",
+        "title": "AskUserQuestion",
+        "toolCallId": "toolu_019mMYtRP6f38Ecw6iZDV94M"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "cf01c40d-ec97-49d8-bd40-536e39f0c0d6",
+    "method": "elicitation/create",
+    "params": {
+      "message": "Which colour do you prefer?",
+      "mode": "form",
+      "requestedSchema": {
+        "properties": {
+          "q1": {
+            "oneOf": [
+              {
+                "const": "Red",
+                "description": "Choose Red",
+                "title": "Red"
+              },
+              {
+                "const": "Blue",
+                "description": "Choose Blue",
+                "title": "Blue"
+              }
+            ],
+            "title": "Colour: Which colour do you prefer?",
+            "type": "string"
+          }
+        },
+        "required": [
+          "q1"
+        ],
+        "type": "object"
+      },
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "toolCallId": "toolu_019mMYtRP6f38Ecw6iZDV94M"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "content": [
+          {
+            "content": {
+              "text": "Your questions have been answered: \"Which colour do you prefer?\"=\"Blue\". You can now continue with these answers in mind.",
+              "type": "text"
+            },
+            "type": "content"
+          }
+        ],
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "toolCallId": "toolu_019mMYtRP6f38Ecw6iZDV94M"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "content": {
+          "text": "CHOSEN=Blue",
+          "type": "text"
+        },
+        "sessionUpdate": "agent_message_chunk"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "sessionUpdate": "usage_update",
+        "size": 1000000,
+        "used": 89719
+      }
+    }
+  }
+]

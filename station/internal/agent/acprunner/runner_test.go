@@ -1,0 +1,290 @@
+package acprunner
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+func TestMain(m *testing.M) {
+	fakeagent.RunIfAsked()
+	os.Exit(m.Run())
+}
+
+// counting counts spawns, so a test sees that a refused start spawned nothing.
+type counting struct {
+	agent.Spawner
+	spawns atomic.Int32
+}
+
+func (c *counting) Spawn(ctx context.Context, p agent.ProcSpec) (agent.Proc, error) {
+	c.spawns.Add(1)
+	return c.Spawner.Spawn(ctx, p)
+}
+
+type fixture struct {
+	root, log string
+	sp        *counting
+	runner    agent.Agent
+}
+
+func setup(t *testing.T, env ...string) *fixture {
+	t.Helper()
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	f := &fixture{root: filepath.Join(base, "projects"), log: filepath.Join(base, "received.jsonl"), sp: &counting{Spawner: agent.Direct()}}
+	if err := os.MkdirAll(filepath.Join(f.root, "webapp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe, _ := os.Executable()
+	f.runner = New(Config{
+		Command: []string{exe}, Claude: "/usr/local/bin/claude", Roots: []string{f.root},
+		Env: append([]string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log}, env...),
+	}, f.sp)
+	return f
+}
+
+// received is every message the fake agent got, in order.
+func (f *fixture) received(t *testing.T) []acp.Message {
+	t.Helper()
+	data, err := os.ReadFile(f.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []acp.Message
+	sc := bufio.NewScanner(strings.NewReader(string(data)))
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		m, err := acp.Parse(sc.Bytes())
+		if err != nil {
+			t.Fatalf("%s: %v", sc.Text(), err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func method(ms []acp.Message, name string) []acp.Message {
+	var out []acp.Message
+	for _, m := range ms {
+		if m.Method == name {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func closeSession(t *testing.T, s agent.Session) {
+	t.Helper()
+	if err := s.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartHandshake(t *testing.T) {
+	f := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	token := "sw_ExampleSessionTokenNotRealAAAA"
+	s, err := f.runner.Start(ctx, agent.StartSpec{Folder: filepath.Join(f.root, "webapp"), Mode: "default",
+		MCP: &wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: token}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSession(t, s)
+	if !agent.ValidSessionID(s.ID()) {
+		t.Fatalf("session id %q", s.ID())
+	}
+	got := f.received(t)
+	init := method(got, "initialize")
+	if len(init) != 1 || !init[0].StationID() {
+		t.Fatalf("initialize %+v", init)
+	}
+	var ip struct {
+		ClientCapabilities map[string]json.RawMessage `json:"clientCapabilities"`
+	}
+	_ = json.Unmarshal(init[0].Params, &ip)
+	caps := ip.ClientCapabilities
+	if string(caps["elicitation"]) != `{"form":{}}` || string(caps["subagents"]) != `{}` || string(caps["terminal"]) != "false" || string(caps["fs"]) != `{"readTextFile":false,"writeTextFile":false}` {
+		t.Fatalf("capabilities %s", init[0].Params)
+	}
+	if proc, err := os.ReadFile(f.log + fakeagent.ProcSuffix); err != nil || strings.Contains(string(proc), token) {
+		t.Fatalf("the token in the adapter's argv or environment: %s (%v)", proc, err)
+	}
+	nw := method(got, "session/new")
+	if len(nw) != 1 {
+		t.Fatalf("session/new %+v", nw)
+	}
+	var np struct {
+		Cwd        string `json:"cwd"`
+		MCPServers []struct {
+			Type, Name, URL string
+			Headers         []struct{ Name, Value string }
+		} `json:"mcpServers"`
+	}
+	_ = json.Unmarshal(nw[0].Params, &np)
+	if np.Cwd != filepath.Join(f.root, "webapp") || len(np.MCPServers) != 1 || np.MCPServers[0].Type != "http" || np.MCPServers[0].Name != "spanwire" ||
+		np.MCPServers[0].Headers[0].Value != "Bearer "+token {
+		t.Fatalf("session/new %s", nw[0].Params)
+	}
+	modes := method(got, "session/set_mode")
+	if len(modes) != 1 || !strings.Contains(string(modes[0].Params), `"modeId":"default"`) {
+		t.Fatalf("set_mode %+v", modes)
+	}
+	if len(s.Modes()) == 0 {
+		t.Fatal("no modes")
+	}
+}
+
+func TestStartRefusesFolderOutsideRoots(t *testing.T) {
+	f := setup(t)
+	if _, err := f.runner.Start(context.Background(), agent.StartSpec{Folder: "/etc"}); err == nil {
+		t.Fatal("started in /etc")
+	}
+	if f.sp.spawns.Load() != 0 {
+		t.Fatal("spawned")
+	}
+}
+
+func TestStartRefusesSymlinkEscape(t *testing.T) {
+	f := setup(t)
+	outside := t.TempDir()
+	link := filepath.Join(f.root, "escape")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.runner.Start(context.Background(), agent.StartSpec{Folder: link}); err == nil {
+		t.Fatal("started through a link out of the root")
+	}
+	if f.sp.spawns.Load() != 0 {
+		t.Fatal("spawned")
+	}
+}
+
+func TestStartRefusesBypassAndStdioFreeOfToken(t *testing.T) {
+	f := setup(t)
+	if _, err := f.runner.Start(context.Background(), agent.StartSpec{Folder: f.root, Mode: agent.BypassMode}); err == nil {
+		t.Fatal("bypass started without allowBypass")
+	}
+	if _, err := f.runner.Start(context.Background(), agent.StartSpec{Folder: f.root, MCP: &wire.SessionMCP{URL: "https://x", Token: "a token\nwith a newline"}}); err == nil {
+		t.Fatal("a malformed token was passed on")
+	}
+	if f.sp.spawns.Load() != 0 {
+		t.Fatal("spawned")
+	}
+}
+
+// Remote Control is set explicitly, at start and again after a resume, where the adapter would turn it on by itself.
+func TestResumeSetsRemoteControlAgain(t *testing.T) {
+	f := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	id := "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84"
+	s, err := f.runner.Resume(ctx, agent.ResumeSpec{SessionID: id, Folder: f.root, Mode: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSession(t, s)
+	got := f.received(t)
+	resume := method(got, "session/resume")
+	if s.ID() != id || len(resume) != 1 || !strings.Contains(string(resume[0].Params), id) {
+		t.Fatalf("resume %+v", resume)
+	}
+	prompts := method(got, "session/prompt")
+	if len(prompts) != 1 || !strings.Contains(string(prompts[0].Params), `"text":"/remote-control off"`) || !prompts[0].StationID() {
+		t.Fatalf("prompts %+v", prompts)
+	}
+
+	f2 := setup(t)
+	s2, err := f2.runner.Resume(ctx, agent.ResumeSpec{SessionID: id, Folder: f2.root, Mode: "auto", RemoteControl: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSession(t, s2)
+	if p := method(f2.received(t), "session/prompt"); len(p) != 1 || !strings.Contains(string(p[0].Params), `"text":"/remote-control"`) {
+		t.Fatalf("prompts %+v", p)
+	}
+}
+
+func TestStationResponsesNotRelayed(t *testing.T) {
+	f := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s, err := f.runner.Start(ctx, agent.StartSpec{Folder: f.root, Mode: "plan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := acp.NewRequest(json.RawMessage(`"sw-1"`), "session/prompt", agent.TextPrompt(s.ID(), "hello"))
+	if err := s.Send(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	var sawUpdate, sawEcho bool
+	for !sawEcho {
+		select {
+		case it := <-s.Messages():
+			if it.Message.IsResponse() && it.Message.StationID() {
+				t.Fatalf("relayed the station's own response %+v", it.Message)
+			}
+			if it.Message.Method == "session/update" {
+				sawUpdate = true
+			}
+			if it.Message.IsResponse() && acp.IDKey(it.Message.ID) == `"sw-1"` {
+				sawEcho = true
+			}
+		case <-ctx.Done():
+			t.Fatal("no answer to the prompt")
+		}
+	}
+	if !sawUpdate {
+		t.Fatal("no session/update")
+	}
+	closeSession(t, s)
+	select {
+	case <-s.Done():
+	case <-ctx.Done():
+		t.Fatal("not done after Close")
+	}
+}
+
+// Without --allow-bypass the station tells the adapter to leave bypassPermissions out of the session, on new and on
+// resume: the adapter offers it otherwise, whatever modes the station allows.
+func TestBypassOffInSessionMeta(t *testing.T) {
+	const off = `"_meta":{"claudeCode":{"options":{"allowDangerouslySkipPermissions":false}}}`
+	for _, allow := range []bool{false, true} {
+		f := setup(t)
+		if allow {
+			exe, _ := os.Executable()
+			f.runner = New(Config{Command: []string{exe}, Claude: "/usr/local/bin/claude", Roots: []string{f.root}, AllowBypass: true,
+				Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log}}, f.sp)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		s, err := f.runner.Start(ctx, agent.StartSpec{Folder: f.root, Mode: "auto"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeSession(t, s)
+		r, err := f.runner.Resume(ctx, agent.ResumeSpec{SessionID: s.ID(), Folder: f.root, Mode: "auto"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeSession(t, r)
+		cancel()
+		got := f.received(t)
+		for _, name := range []string{"session/new", "session/resume"} {
+			ms := method(got, name)
+			if len(ms) != 1 || strings.Contains(string(ms[0].Params), off) == allow {
+				t.Errorf("allowBypass %v: %s %s", allow, name, ms[0].Params)
+			}
+		}
+	}
+}

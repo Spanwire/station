@@ -7,8 +7,9 @@ import "encoding/json"
 // Protocol is the version of the wire this station speaks, sent with every request in the ProtocolHeader.
 // Protocol 2 adds the remove action and has cleanup remove stopped sessions that are done.
 // Protocol 3 adds MCP to start: the session works on Spanwire as an agent (Spanwire ADR 0054).
+// Protocol 4 adds driven sessions: the station runs them and relays their ACP stream (ADR 0012).
 const (
-	Protocol       = 3
+	Protocol       = 4
 	ProtocolHeader = "Station-Protocol"
 )
 
@@ -17,6 +18,9 @@ const (
 	PathCommands = "/station/v1/commands" // GET: a text/event-stream of `command` events
 	PathSnapshot = "/station/v1/snapshot" // POST a Snapshot: 204
 	PathResults  = "/station/v1/results/" // POST a Result to PathResults + <command id>: 204
+	// Protocol 4 adds these.
+	PathACP          = "/station/v1/acp"           // POST an ACPBatch: 204
+	PathSessionToken = "/station/v1/session-token" // POST a SessionTokenRequest: a SessionTokenResult
 )
 
 // ProtocolError is the body of a 426 answer: Spanwire can't serve this station's protocol, the station must be updated.
@@ -63,6 +67,44 @@ type Station struct {
 	Version          string `json:"version"`
 	StartDir         string `json:"startDir"`
 	DoneAfterMinutes int    `json:"doneAfterMinutes"`
+	*DrivenStation          // protocol 4; absent from an older station's snapshot
+}
+
+// DrivenStation is what a protocol 4 station says about its driven sessions.
+type DrivenStation struct {
+	AllowBypass bool `json:"allowBypass"`
+	// AllowSlashCommands: prompts that start with "/" (the agent's own commands) reach the agent.
+	AllowSlashCommands bool     `json:"allowSlashCommands"`
+	Runner             string   `json:"runner"`       // "acp" or "stream-json"
+	RunnerReason       string   `json:"runnerReason"` // why it fell back to stream-json; "" otherwise
+	Roots              []string `json:"roots"`        // the folders a driven session may start in, or below
+	DefaultMode        string   `json:"defaultMode"`  // the mode a start without one gets
+	// Limits are the machine owner's: the settings command can't go beyond them.
+	Limits *StationLimits `json:"limits,omitempty"`
+}
+
+// StationLimits are what the machine's owner allows in the station's configuration.
+type StationLimits struct {
+	AllowBypass        bool     `json:"allowBypass"`
+	AllowSlashCommands bool     `json:"allowSlashCommands"`
+	Roots              []string `json:"roots"`
+}
+
+// SettingsArgs sets what Spanwire configures of a driven station; a field left out stays as it is. The result is
+// the StationSettings that hold; a field beyond the machine owner's limits refuses the whole command.
+type SettingsArgs struct {
+	AllowSlashCommands *bool    `json:"allowSlashCommands,omitempty"`
+	AllowBypass        *bool    `json:"allowBypass,omitempty"`
+	DefaultMode        *string  `json:"defaultMode,omitempty"`
+	Roots              []string `json:"roots,omitempty"`
+}
+
+// StationSettings are what holds on a driven station: Spanwire's settings within the owner's limits.
+type StationSettings struct {
+	AllowSlashCommands bool     `json:"allowSlashCommands"`
+	AllowBypass        bool     `json:"allowBypass"`
+	DefaultMode        string   `json:"defaultMode"`
+	Roots              []string `json:"roots"`
 }
 
 type Session struct {
@@ -81,6 +123,47 @@ type Session struct {
 	RemoteURL    *string `json:"remoteUrl"`
 	Tmux         *string `json:"tmux"`
 	Clones       []Clone `json:"clones"`
+	*Driven              // protocol 4: set for a driven session only
+}
+
+// Driven is what the snapshot says of a driven session (Kind "driven"), beyond what every session has.
+// Its Status is "idle", "working", "waiting" (a request is open) or "stopped".
+type Driven struct {
+	Agent         string     `json:"agent"`  // "claude-code"
+	Runner        string     `json:"runner"` // "acp" or "stream-json"
+	Model         *string    `json:"model"`
+	Mode          string     `json:"mode"`
+	Modes         []Mode     `json:"modes"`
+	Requests      []Request  `json:"requests"` // open permission requests and questions
+	Usage         *Usage     `json:"usage"`
+	Subagents     []Subagent `json:"subagents"`
+	LastSeq       int64      `json:"lastSeq"` // the last seq posted
+	StoppedReason string     `json:"stoppedReason"`
+}
+
+type Mode struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Request is an open request of a driven session's agent: Kind "permission" or "question".
+type Request struct {
+	ID    json.RawMessage `json:"id"`
+	Kind  string          `json:"kind"`
+	Title string          `json:"title"`
+	At    string          `json:"at"`
+}
+
+// Usage is the session's context window: Used of Size tokens.
+type Usage struct {
+	Used int64 `json:"used"`
+	Size int64 `json:"size"`
+}
+
+type Subagent struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
 }
 
 type Clone struct {
@@ -121,7 +204,11 @@ const (
 	ActionCleanup  = "cleanup"
 	ActionKillTmux = "kill_tmux"
 	ActionRefresh  = "refresh"
-	ActionRemove   = "remove" // protocol 2
+	ActionRemove   = "remove"   // protocol 2
+	ActionACP      = "acp"      // protocol 4: one client→agent ACP message for a driven session
+	ActionHistory  = "history"  // protocol 4: a page of a driven session's history
+	ActionReplay   = "replay"   // protocol 4: post a driven session's messages after a seq again
+	ActionSettings = "settings" // protocol 4: what Spanwire configures of driven sessions, within the owner's limits
 )
 
 // Command is one `command` event of GET PathCommands.
@@ -132,10 +219,23 @@ type Command struct {
 }
 
 type StartArgs struct {
-	Prompt string      `json:"prompt,omitempty"`
-	Name   string      `json:"name,omitempty"`
-	MCP    *SessionMCP `json:"mcp,omitempty"` // protocol 3: Spanwire's MCP server for the session, as its agent
+	Prompt       string      `json:"prompt,omitempty"`
+	Name         string      `json:"name,omitempty"`
+	MCP          *SessionMCP `json:"mcp,omitempty"` // protocol 3: Spanwire's MCP server for the session, as its agent
+	*DrivenStart             // protocol 4
 }
+
+// DrivenStart is a start's protocol 4 part: with Driven, the station runs the session itself (ADR 0012).
+type DrivenStart struct {
+	Driven        bool    `json:"driven"`
+	Mode          string  `json:"mode"`   // the permission mode; "" for the default, auto
+	Model         *string `json:"model"`  // nil: the agent's default
+	Folder        *string `json:"folder"` // nil: the start folder; otherwise under one of the roots
+	RemoteControl bool    `json:"remoteControl"`
+}
+
+// IsDriven reports whether the start asks for a driven session.
+func (a StartArgs) IsDriven() bool { return a.DrivenStart != nil && a.Driven }
 
 // SessionMCP is where a started session reaches Spanwire's MCP server, and the agent token it works with there.
 // The token goes only into the session's MCP configuration: never into a file or a log of the station's.
@@ -148,8 +248,71 @@ type SessionMCP struct {
 func (m SessionMCP) String() string { return "mcp " + m.URL }
 
 type StartResult struct {
-	ShortID string `json:"shortId"`
-	Name    string `json:"name"`
+	ShortID   string `json:"shortId"`
+	Name      string `json:"name"`
+	SessionID string `json:"sessionId,omitempty"` // protocol 4, driven: the ACP session id; ShortID is its first 8 characters
+}
+
+// ACPArgs is one client→agent ACP message for a driven session; the station filters it again.
+type ACPArgs struct {
+	SessionID string          `json:"sessionId"`
+	Message   json.RawMessage `json:"message"`
+}
+
+// HistoryArgs asks a page of a driven session's history: Before nil for the newest, Limit 1–200.
+type HistoryArgs struct {
+	SessionID string  `json:"sessionId"`
+	Before    *string `json:"before"`
+	Limit     int     `json:"limit"`
+}
+
+// HistoryPage is entries in ACP's session/update shape, oldest first; Before is the cursor of the page before,
+// nil when this one is the first.
+type HistoryPage struct {
+	Entries []HistoryEntry `json:"entries"`
+	Before  *string        `json:"before"`
+	// Seq is the last relayed seq the page covers, on the newest page only: the live stream goes on after it.
+	Seq *int64 `json:"seq,omitempty"`
+}
+
+type HistoryEntry struct {
+	At     string          `json:"at"`
+	Update json.RawMessage `json:"update"`
+}
+
+// ReplayArgs asks the station to post a driven session's messages after AfterSeq again.
+type ReplayArgs struct {
+	SessionID string `json:"sessionId"`
+	AfterSeq  int64  `json:"afterSeq"`
+}
+
+// ReplayResult answers a replay that could not send everything after AfterSeq: OldestSeq is the first seq the
+// station still holds (or the next it will give), everything between is gone and Spanwire goes on from there. A
+// replay that sent everything answers null.
+type ReplayResult struct {
+	OldestSeq *int64 `json:"oldestSeq,omitempty"`
+}
+
+// ACPBatch is the body of POST PathACP: agent→client messages, seq counting per driven session from 1.
+type ACPBatch struct {
+	Messages []ACPItem `json:"messages"`
+}
+
+type ACPItem struct {
+	SessionID string          `json:"sessionId"`
+	Seq       int64           `json:"seq"`
+	Message   json.RawMessage `json:"message"`
+}
+
+// SessionTokenRequest is the body of POST PathSessionToken: a driven session is resumed and needs its MCP server.
+type SessionTokenRequest struct {
+	SessionID string `json:"sessionId"`
+}
+
+// SessionTokenResult is Spanwire's answer: a fresh session token (the previous one is revoked), or nil when the
+// session works as no agent. Kept in memory only.
+type SessionTokenResult struct {
+	MCP *SessionMCP `json:"mcp"`
 }
 
 type StopArgs struct {
@@ -223,6 +386,9 @@ func Ok(v any) Result {
 	}
 	return Result{OK: true, Result: v}
 }
+
+// OkNull is a successful result whose value is null (acp, replay).
+func OkNull() Result { return Result{OK: true, Result: json.RawMessage("null")} }
 
 // Fail is a failed result, its text written for a person.
 func Fail(text string) Result { return Result{OK: false, Error: text} }

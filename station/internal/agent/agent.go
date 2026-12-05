@@ -1,0 +1,74 @@
+// Package agent runs driven sessions: an agent process per session, spoken to in the Agent Client Protocol (ACP)
+// whatever the tool speaks underneath, its messages filtered both ways (filter.go) and relayed to Spanwire.
+// Runners (acprunner, streamjson) implement Agent; the process layer (proc.go) is what the supervisor holds.
+package agent
+
+import (
+	"context"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// StartSpec is a new driven session. Folder is checked against the station's roots already.
+type StartSpec struct {
+	Name          string
+	Folder        string
+	Mode          string
+	Model         *string
+	Prompt        string
+	MCP           *wire.SessionMCP // Spanwire's MCP server with the session token: in memory only
+	RemoteControl bool
+}
+
+// ResumeSpec continues a session whose process ended: its folder, mode and Remote Control as they were.
+type ResumeSpec struct {
+	SessionID     string
+	Folder        string
+	Mode          string
+	Model         *string
+	MCP           *wire.SessionMCP
+	RemoteControl bool
+}
+
+// Agent runs driven sessions of one tool and speaks ACP to the station, whatever it speaks underneath.
+type Agent interface {
+	// Start starts a new session and sends its first prompt, if any.
+	Start(ctx context.Context, spec StartSpec) (Session, error)
+	// Resume continues a session whose process ended (session/resume: no replay).
+	Resume(ctx context.Context, spec ResumeSpec) (Session, error)
+	// Attach takes a session over whose process (procKey) a supervisor still holds, after the station restarted:
+	// the pinned lines up to afterSeq first (open requests, already relayed), then the lines after afterSeq.
+	Attach(ctx context.Context, procKey, sessionID string, afterSeq int64) (Session, error)
+	Name() string // "acp" or "stream-json"
+}
+
+// Session is one running driven session.
+type Session interface {
+	ID() string
+	ProcKey() string                               // the key its process has in the spawner
+	Modes() []string                               // the modes the agent offers
+	Send(ctx context.Context, m acp.Message) error // client→agent, filtered already
+	Messages() <-chan Item                         // agent→client, in order; closed when the process ended
+	Done() <-chan struct{}
+	Err() error                      // why the process ended, after Done
+	Close(ctx context.Context) error // SIGTERM to its process group, SIGKILL after KillAfter
+	Detach()                         // stop following; the process runs on (a station that shuts down)
+	Pinner
+}
+
+// Pinner keeps process lines for a later Attach.
+type Pinner interface {
+	// Pin keeps the process line lineSeq for a later Attach, which hands it over first: it holds a request the
+	// agent waits on, so a restarted station knows it again. Unpin once it is answered.
+	Pin(lineSeq int64) error
+	Unpin(lineSeq int64) error
+}
+
+// Item is one agent→client message, with the seq of the process line it came from; Last marks the last message
+// of that line (a stream-json line may become several), so the driver knows up to which line it has handled all.
+type Item struct {
+	Seq     int64
+	Last    bool
+	Message acp.Message
+}

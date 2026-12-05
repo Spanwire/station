@@ -1,0 +1,5 @@
+{
+  "id": "2c9e4a17-3f6b-4d82-8a05-b7e1d3c5f924",
+  "action": "acp",
+  "args": { "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84", "message": { "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84" } } }
+}

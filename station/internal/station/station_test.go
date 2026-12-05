@@ -3,7 +3,6 @@ package station
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,149 +16,6 @@ import (
 	"github.com/Spanwire/station/station/internal/run/runtest"
 	"github.com/Spanwire/station/station/internal/wire"
 )
-
-// fakeBuilder returns the snapshot it holds and records whether each build asked for a fresh list.
-type fakeBuilder struct {
-	mu     sync.Mutex
-	reason string
-	builds []bool
-}
-
-func (b *fakeBuilder) Build(_ context.Context, fresh bool) wire.Snapshot {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.builds = append(b.builds, fresh)
-	return wire.Snapshot{Sessions: []wire.Session{{SessionID: "s", StateReason: b.reason}}, At: time.Now().String()}
-}
-
-func (b *fakeBuilder) set(reason string) { b.mu.Lock(); b.reason = reason; b.mu.Unlock() }
-
-func (b *fakeBuilder) freshBuilds() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	n := 0
-	for _, f := range b.builds {
-		if f {
-			n++
-		}
-	}
-	return n
-}
-
-// fakeHub opens one "stream" (onOpen once), hands the test a way to send commands, and records posts.
-type fakeHub struct {
-	mu        sync.Mutex
-	snapshots []wire.Snapshot
-	results   map[string][]wire.Result
-	failNext  int // snapshot posts to fail
-	commands  chan wire.Command
-	postedCtx []error // ctx.Err() of result posts when they ran
-}
-
-func newHub() *fakeHub {
-	return &fakeHub{results: map[string][]wire.Result{}, commands: make(chan wire.Command)}
-}
-
-func (h *fakeHub) Run(ctx context.Context, onOpen func(), onCommand func(wire.Command)) {
-	onOpen()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case c := <-h.commands:
-			onCommand(c)
-		}
-	}
-}
-
-func (h *fakeHub) PostSnapshot(_ context.Context, s wire.Snapshot) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.failNext > 0 {
-		h.failNext--
-		return errors.New("connection refused")
-	}
-	h.snapshots = append(h.snapshots, s)
-	return nil
-}
-
-func (h *fakeHub) PostResult(ctx context.Context, id string, r wire.Result) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.results[id] = append(h.results[id], r)
-	h.postedCtx = append(h.postedCtx, ctx.Err())
-	return nil
-}
-
-func (h *fakeHub) posted() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.snapshots) }
-
-func (h *fakeHub) resultsFor(id string) []wire.Result {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return append([]wire.Result(nil), h.results[id]...)
-}
-
-// fakeActions counts calls; release, when set, blocks Do until closed.
-type fakeActions struct {
-	calls   atomic.Int32
-	release chan struct{}
-	ctxErr  atomic.Value
-}
-
-func (a *fakeActions) Do(ctx context.Context, c wire.Command) wire.Result {
-	a.calls.Add(1)
-	if a.release != nil {
-		<-a.release
-	}
-	a.ctxErr.Store(errors.New("nil"))
-	if ctx.Err() != nil {
-		a.ctxErr.Store(ctx.Err())
-	}
-	return wire.Ok(wire.StartResult{ShortID: "x"})
-}
-
-func eventually(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out: %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
-type harness struct {
-	loop    *Loop
-	builder *fakeBuilder
-	hub     *fakeHub
-	acts    *fakeActions
-	notify  func(fresh bool)
-	cancel  context.CancelFunc
-	done    chan struct{}
-}
-
-func start(t *testing.T, every time.Duration, acts *fakeActions) *harness {
-	t.Helper()
-	h := &harness{builder: &fakeBuilder{reason: "a"}, hub: newHub(), acts: acts, done: make(chan struct{})}
-	ready := make(chan struct{})
-	h.loop = &Loop{
-		Builder: h.builder, Actions: acts, Hub: h.hub, Every: every,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Watch: func(ctx context.Context, notify func(bool)) error {
-			h.notify = notify
-			close(ready)
-			<-ctx.Done()
-			return nil
-		},
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	h.cancel = cancel
-	go func() { _ = h.loop.Run(ctx); close(h.done) }()
-	<-ready
-	t.Cleanup(func() { cancel(); <-h.done })
-	return h
-}
 
 func TestLoop_SendsOnConnectThenOnlyChanges(t *testing.T) {
 	h := start(t, time.Hour, &fakeActions{})
@@ -199,13 +55,28 @@ func TestLoop_ResendsAfterAFailedPost(t *testing.T) {
 	var notify func(bool)
 	ready := make(chan struct{})
 	l := &Loop{Builder: b, Actions: &fakeActions{}, Hub: h, Every: time.Hour, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Watch: func(ctx context.Context, n func(bool)) error { notify = n; close(ready); <-ctx.Done(); return nil }}
+		Watch: func(ctx context.Context, n func(bool)) error {
+			notify = n
+			close(ready)
+			<-ctx.Done()
+			return nil
+		}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = l.Run(ctx); close(done) }()
-	defer func() { cancel(); <-done }()
+	go func() {
+		_ = l.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
 	<-ready
-	eventually(t, "the failed post", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.builds) >= 1 })
+	eventually(t, "the failed post", func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return len(b.builds) >= 1
+	})
 	time.Sleep(20 * time.Millisecond)
 	notify(false) // the same snapshot: sent anyway, because the last one did not arrive
 	eventually(t, "the resend", func() bool { return h.posted() == 1 })
@@ -318,4 +189,36 @@ func TestBuild_UsesTheClaudeConfigFolder(t *testing.T) {
 	if def.Builder.Claude.ConfigDir != "/Users/you/.claude" || def.Builder.Claude.Env != nil {
 		t.Fatalf("default %+v", def.Builder.Claude)
 	}
+}
+
+func TestLoop_PostedOnlyAfterTheSnapshotArrived(t *testing.T) {
+	h := &fakeHub{results: map[string][]wire.Result{}, commands: make(chan wire.Command), failNext: 1}
+	var posted atomic.Int32
+	ready := make(chan struct{})
+	var notify func(bool)
+	l := &Loop{Builder: &fakeBuilder{reason: "a"}, Actions: &fakeActions{}, Hub: h, Every: time.Hour, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Posted: func(wire.Snapshot) { posted.Add(1) },
+		Watch: func(ctx context.Context, n func(bool)) error {
+			notify = n
+			close(ready)
+			<-ctx.Done()
+			return nil
+		}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = l.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	<-ready
+	time.Sleep(20 * time.Millisecond)
+	if n := posted.Load(); n != 0 {
+		t.Fatalf("Posted called %d times for a failed post", n)
+	}
+	notify(false)
+	eventually(t, "Posted after the resend", func() bool { return posted.Load() == 1 })
 }

@@ -30,22 +30,34 @@ import (
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/service"
 	"github.com/Spanwire/station/station/internal/station"
+	"github.com/Spanwire/station/station/internal/supervisor"
 )
 
 // version is set at build time: -ldflags "-X main.version=v0.1.0".
 var version = "dev"
 
+// The service manager (systemd, launchd) as install, uninstall, status and sessions reach it; tests replace it.
+var (
+	installService   = service.Install
+	uninstallService = service.Uninstall
+	serviceStatus    = service.Status
+	runService       = service.Run
+)
+
 const usage = `station connects this machine's Claude Code sessions to Spanwire.
 
   STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
         [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
-        save the configuration and run the station as a service; the token comes from STATION_TOKEN,
-        or from stdin with --token -
+        [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
+        save the configuration and run the station as a service, with a second service that holds
+        its driven sessions; the token comes from STATION_TOKEN, or from stdin with --token -
   station uninstall [--name <name>] [--keep-config]
         stop and remove the service (and its configuration)
   station status [--name <name>]     the configuration (token cut short) and the service
   station run [--name <name>] [--config <file>]
         run in the foreground; what the service runs
+  station sessions [--name <name>] [--config <file>]
+        hold the driven sessions' processes; what the second service runs
   station snapshot [--name <name>] [--config <file>] [--start-dir <dir>]
         print what the station would send, as JSON, without connecting
   station version
@@ -71,6 +83,8 @@ func main() {
 		err = runCmd(args)
 	case "snapshot":
 		err = snapshotCmd(args, os.Stdout)
+	case "sessions":
+		err = sessionsCmd(args)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
@@ -179,6 +193,12 @@ func install(args []string, out io.Writer) error {
 	allowHTTP := fs.Bool("allow-http", false, "permit plain http to a Spanwire on the local network (private, loopback or link-local addresses), e.g. before TLS is set up; the token then travels unencrypted")
 	claudeCmd := fs.String("claude", "", "the Claude Code command this station runs, a name on PATH or a path (default: claude on PATH)")
 	claudeConfigDir := fs.String("claude-config-dir", "", "Claude Code's configuration folder, which holds its sessions and transcripts (default ~/.claude); passed to claude as CLAUDE_CONFIG_DIR")
+	var roots stringList
+	fs.Var(&roots, "root", "a folder driven sessions may work in, or below; repeat for several (default: --start-dir)")
+	allowBypass := fs.Bool("allow-bypass", false, "permit driven sessions in the permission mode bypassPermissions")
+	noSlash := fs.Bool("no-slash-commands", false, "refuse driven sessions' prompts that start with \"/\" (Claude Code's own commands, /plugin among them, which can install programs); by default whoever may direct the station may run them")
+	runnerFlag := fs.String("runner", "", "how driven sessions run Claude Code: acp or stream-json (default: acp when Node.js 22 or newer is installed, else stream-json)")
+	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -209,6 +229,10 @@ func install(args []string, out io.Writer) error {
 	cfg := config.Config{
 		URL: *url, Token: tok, StartDir: dir, AllowHTTP: *allowHTTP, DoneAfterMinutes: int(doneAfter.Minutes()), Home: home(),
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
+	}
+	cfg.AllowBypass, cfg.Runner, cfg.DataDir = *allowBypass, *runnerFlag, config.DataDirFor(root(), home(), *name)
+	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath, out); err != nil {
+		return err
 	}
 	claudePath, err := resolveClaude(*claudeCmd, exec.LookPath)
 	if err != nil {
@@ -269,10 +293,16 @@ func install(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := service.Install(sp); err != nil {
+	sessions := sp
+	sessions.Sessions = true
+	if err := installService(sessions); err != nil {
+		return fmt.Errorf("installing the service for driven sessions: %w", err)
+	}
+	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.SessionsName(*name), serviceStatus(sessions))
+	if err := installService(sp); err != nil {
 		return fmt.Errorf("installing the service: %w", err)
 	}
-	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.Name(*name), service.Status(sp))
+	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.Name(*name), serviceStatus(sp))
 	if !root() && isLinux() {
 		fmt.Fprintf(out, "note: so it keeps running after you log out: sudo loginctl enable-linger %s\n", os.Getenv("USER"))
 	}
@@ -293,10 +323,16 @@ func uninstall(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := service.Uninstall(sp); err != nil {
+	if err := uninstallService(sp); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "removed the service %s\n", service.Name(*name))
+	sessions := sp
+	sessions.Sessions = true
+	if err := uninstallService(sessions); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "removed the service %s, which ended the driven sessions\n", service.SessionsName(*name))
 	if !*keep {
 		if err := os.Remove(*cfgPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -328,7 +364,10 @@ func status(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "service   %s: %s\n", service.Name(*name), service.Status(sp))
+	fmt.Fprintf(out, "service   %s: %s\n", service.Name(*name), serviceStatus(sp))
+	sessions := sp
+	sessions.Sessions = true
+	fmt.Fprintf(out, "service   %s: %s\n", service.SessionsName(*name), serviceStatus(sessions))
 	return nil
 }
 
@@ -356,6 +395,57 @@ func runCmd(args []string) error {
 		return err
 	}
 	return service.Run(sp, func(ctx context.Context) error { return station.Run(ctx, cfg, version, log) })
+}
+
+// drivenConfig sets what driven sessions get from install's flags: slash commands off with noSlash, the roots
+// (absolute, each a folder), and node found on PATH, or a note why sessions run through stream-json.
+func drivenConfig(cfg *config.Config, roots []string, noSlash bool, node string, lookPath func(string) (string, error), out io.Writer) error {
+	if noSlash {
+		off := false
+		cfg.AllowSlashCommands = &off
+	}
+	for _, r := range roots {
+		abs, err := filepath.Abs(expandHome(r))
+		if err != nil {
+			return err
+		}
+		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			return fmt.Errorf("--root %s is not a folder", abs)
+		}
+		cfg.Roots = append(cfg.Roots, abs)
+	}
+	if node == "" {
+		node = "node"
+	}
+	if p, err := lookPath(node); err == nil {
+		cfg.Node = p
+	} else if cfg.Runner != "stream-json" {
+		fmt.Fprintf(out, "note: %s is not on PATH; driven sessions run Claude Code through stream-json until Node.js 22 or newer is installed\n", node)
+	}
+	return nil
+}
+
+// sessionsCmd runs the supervisor of driven sessions on the socket in the station's data folder.
+func sessionsCmd(args []string) error {
+	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
+	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := resolve(); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath, home())
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	sp, err := spec(*name, *cfgPath, cfg)
+	if err != nil {
+		return err
+	}
+	sp.Sessions = true
+	return runService(sp, func(ctx context.Context) error { return supervisor.Serve(ctx, station.SocketPath(cfg), log) })
 }
 
 func snapshotCmd(args []string, out io.Writer) error {
@@ -434,3 +524,12 @@ func trusted(globalConfig, dir string) bool {
 }
 
 func isLinux() bool { return runtime.GOOS == "linux" }
+
+// stringList is a repeatable flag.
+type stringList []string
+
+func (l *stringList) String() string { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error {
+	*l = append(*l, v)
+	return nil
+}

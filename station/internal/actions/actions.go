@@ -1,5 +1,5 @@
-// Package actions carries out Spanwire's commands. These seven are the only things a station does on request;
-// none of them takes a command or a path (CLAUDE.md).
+// Package actions carries out Spanwire's commands. These are the only things a station does on request; none of
+// them takes a command or a path (CLAUDE.md). A driven session's messages (acp) pass through the filter.
 package actions
 
 import (
@@ -41,12 +41,36 @@ type Actions struct {
 	// Changed asks for a snapshot to be sent now; called after every action.
 	Changed func()
 	Log     *slog.Logger // slog.Default() when nil
+	// Driven runs the driven sessions (protocol 4); nil on a station that runs none.
+	Driven Driven
 
 	mu sync.Mutex
 }
 
-// Do carries out one command and returns its result.
+// Driven is what the actions need of the driver.
+type Driven interface {
+	Has(sessionID string) bool
+	Start(ctx context.Context, a wire.StartArgs) (wire.StartResult, error)
+	Send(ctx context.Context, sessionID string, message json.RawMessage) error
+	History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryPage, error)
+	Replay(ctx context.Context, sessionID string, afterSeq int64) (wire.ReplayResult, error)
+	Stop(ctx context.Context, sessionID string) error
+	Remove(ctx context.Context, sessionID string) error
+	Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error)
+}
+
+// errNotDriving answers a driven session's command on a station without a driver.
+var errNotDriving = errors.New("this station runs no driven sessions")
+
+// Do carries out one command and returns its result. A driven session's messages, history pages and replays do
+// not wait for another command to finish: they change nothing another command could be changing.
 func (a *Actions) Do(ctx context.Context, c wire.Command) wire.Result {
+	switch c.Action {
+	case wire.ActionACP, wire.ActionHistory, wire.ActionReplay:
+		ctx, cancel := context.WithTimeout(ctx, Timeout)
+		defer cancel()
+		return a.driven(ctx, c)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
@@ -76,15 +100,7 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 		}
 		return nil, a.stop(ctx, args.SessionID)
 	case wire.ActionWake:
-		var args wire.WakeArgs
-		if err := decode(c, &args); err != nil {
-			return nil, err
-		}
-		r, err := a.Claude.Wake(ctx, args.SessionID, args.Message)
-		if err != nil {
-			return nil, err
-		}
-		return wire.WakeResult{ShortID: r.ShortID, Resumed: r.Resumed}, nil
+		return a.wakeCommand(ctx, c)
 	case wire.ActionCleanup:
 		var args wire.CleanupArgs
 		if err := decode(c, &args); err != nil {
@@ -105,9 +121,87 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 		return a.remove(ctx, args)
 	case wire.ActionRefresh:
 		return nil, nil
+	case wire.ActionSettings:
+		return a.settingsCommand(ctx, c)
 	}
 	return nil, fmt.Errorf("this station does not know the action %q; update it if Spanwire is newer", c.Action)
 }
+
+// wakeCommand carries out wake: a prompt for a session started with claude --bg, never for a driven one.
+func (a *Actions) wakeCommand(ctx context.Context, c wire.Command) (any, error) {
+	var args wire.WakeArgs
+	if err := decode(c, &args); err != nil {
+		return nil, err
+	}
+	if a.isDriven(args.SessionID) {
+		return nil, errors.New("a driven session takes prompts through acp, not wake")
+	}
+	r, err := a.Claude.Wake(ctx, args.SessionID, args.Message)
+	if err != nil {
+		return nil, err
+	}
+	return wire.WakeResult{ShortID: r.ShortID, Resumed: r.Resumed}, nil
+}
+
+// settingsCommand carries out settings, which only a station that drives sessions has.
+func (a *Actions) settingsCommand(ctx context.Context, c wire.Command) (any, error) {
+	if a.Driven == nil {
+		return nil, errNotDriving
+	}
+	var args wire.SettingsArgs
+	if err := decode(c, &args); err != nil {
+		return nil, err
+	}
+	return a.Driven.Settings(ctx, args)
+}
+
+// driven carries out acp, history and replay.
+func (a *Actions) driven(ctx context.Context, c wire.Command) wire.Result {
+	if a.Driven == nil {
+		return wire.Fail(errNotDriving.Error())
+	}
+	switch c.Action {
+	case wire.ActionACP:
+		var args wire.ACPArgs
+		if err := decode(c, &args); err != nil {
+			return wire.Fail(err.Error())
+		}
+		if err := a.Driven.Send(ctx, args.SessionID, args.Message); err != nil {
+			return wire.Fail(err.Error())
+		}
+		return wire.OkNull()
+	case wire.ActionHistory:
+		var args wire.HistoryArgs
+		if err := decode(c, &args); err != nil {
+			return wire.Fail(err.Error())
+		}
+		page, err := a.Driven.History(ctx, args)
+		if err != nil {
+			return wire.Fail(err.Error())
+		}
+		return wire.Ok(page)
+	default:
+		return a.replay(ctx, c)
+	}
+}
+
+// replay carries out replay: null, or the seq the replay goes on from when Spanwire's gap reaches past it.
+func (a *Actions) replay(ctx context.Context, c wire.Command) wire.Result {
+	var args wire.ReplayArgs
+	if err := decode(c, &args); err != nil {
+		return wire.Fail(err.Error())
+	}
+	r, err := a.Driven.Replay(ctx, args.SessionID, args.AfterSeq)
+	if err != nil {
+		return wire.Fail(err.Error())
+	}
+	if r.OldestSeq == nil {
+		return wire.OkNull()
+	}
+	return wire.Ok(r)
+}
+
+func (a *Actions) isDriven(sessionID string) bool { return a.Driven != nil && a.Driven.Has(sessionID) }
 
 func decode(c wire.Command, v any) error {
 	if len(c.Args) == 0 || string(c.Args) == "null" {
@@ -124,11 +218,20 @@ func (a *Actions) start(ctx context.Context, args wire.StartArgs) (wire.StartRes
 	if name == "" {
 		name = DefaultName(a.Hostname)
 	}
-	var mcp *claude.MCP
 	if args.MCP != nil {
 		if err := config.CheckURL(args.MCP.URL, a.AllowHTTP); err != nil {
 			return wire.StartResult{}, fmt.Errorf("Spanwire's MCP address: %w", err)
 		}
+	}
+	if args.IsDriven() {
+		if a.Driven == nil {
+			return wire.StartResult{}, errNotDriving
+		}
+		args.Name = name
+		return a.Driven.Start(ctx, args)
+	}
+	var mcp *claude.MCP
+	if args.MCP != nil {
 		mcp = &claude.MCP{URL: args.MCP.URL, Token: args.MCP.Token}
 	}
 	b, err := a.Claude.Start(ctx, a.StartDir, name, args.Prompt, mcp)
@@ -160,6 +263,9 @@ func (a *Actions) stop(ctx context.Context, sessionID string) error {
 	if !claude.ValidSessionID(sessionID) {
 		return fmt.Errorf("%q is not a session id", sessionID)
 	}
+	if a.isDriven(sessionID) {
+		return a.Driven.Stop(ctx, sessionID)
+	}
 	agents, err := a.Claude.ListAgents(ctx)
 	if err != nil {
 		return err
@@ -188,6 +294,12 @@ func (a *Actions) remove(ctx context.Context, args wire.RemoveArgs) (any, error)
 	}
 	if args.DiscardUnpushed != "" && !claude.ValidDiscardUnpushed(args.DiscardUnpushed) {
 		return nil, fmt.Errorf("%q is not a value `claude rm` reports for --discard-unpushed", args.DiscardUnpushed)
+	}
+	if a.isDriven(args.SessionID) { // its transcript stays, as Claude Code keeps it
+		if err := a.Driven.Remove(ctx, args.SessionID); err != nil {
+			return nil, err
+		}
+		return wire.RemoveResult{Removed: true}, nil
 	}
 	agents, err := a.Claude.ListAgents(ctx)
 	if err != nil {
@@ -231,6 +343,15 @@ func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult,
 	snap := a.Snapshot(ctx)
 	var failed []string
 	for _, s := range snap.Sessions {
+		if s.Kind == "driven" {
+			stopped, err := a.stopDriven(ctx, s, dryRun)
+			if err != nil {
+				failed = append(failed, err.Error())
+			} else if stopped {
+				res.Sessions = append(res.Sessions, s.SessionID)
+			}
+			continue
+		}
 		if s.State != wire.Done || s.Kind != "background" || s.ShortID == nil {
 			continue
 		}
@@ -290,6 +411,20 @@ func (a *Actions) cleanup(ctx context.Context, dryRun bool) (wire.CleanupResult,
 		return res, fmt.Errorf("stopped %d sessions, removed %d and closed %d tmux sessions, but: %s", len(res.Sessions), len(res.Removed), len(res.Leftovers), strings.Join(failed, "; "))
 	}
 	return res, nil
+}
+
+// stopDriven stops a driven session that is done; it is never removed: a prompt resumes it. false for one that
+// isn't done or is stopped already.
+func (a *Actions) stopDriven(ctx context.Context, s wire.Session, dryRun bool) (bool, error) {
+	if s.State != wire.Done || s.Status == "stopped" || a.Driven == nil {
+		return false, nil
+	}
+	if !dryRun {
+		if err := a.Driven.Stop(ctx, s.SessionID); err != nil {
+			return false, fmt.Errorf("stopping %s: %v", s.Name, err)
+		}
+	}
+	return true, nil
 }
 
 // stillDone checks a session once more right before cleanup stops it, since stopping one session takes

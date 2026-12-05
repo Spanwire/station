@@ -1,0 +1,119 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "sessionUpdate": "session_info_update",
+        "title": "proto-q2-allow"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "currentModeId": "default",
+        "sessionUpdate": "current_mode_update"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "kind": "execute",
+        "rawInput": {
+          "command": "touch proto-perm-allow.txt",
+          "description": "Create empty file proto-perm-allow.txt"
+        },
+        "sessionUpdate": "tool_call",
+        "status": "pending",
+        "title": "touch proto-perm-allow.txt",
+        "toolCallId": "toolu_0132951zARG1n8jqjMUYLmAF"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "3718960a-4f0f-450e-940c-dc5b0d36c815",
+    "method": "session/request_permission",
+    "params": {
+      "options": [
+        {
+          "kind": "allow_once",
+          "name": "Allow",
+          "optionId": "allow-once"
+        },
+        {
+          "kind": "reject_once",
+          "name": "Reject",
+          "optionId": "reject"
+        }
+      ],
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "toolCall": {
+        "kind": "execute",
+        "rawInput": {
+          "command": "touch proto-perm-allow.txt",
+          "description": "Create empty file proto-perm-allow.txt"
+        },
+        "status": "pending",
+        "title": "touch proto-perm-allow.txt",
+        "toolCallId": "toolu_0132951zARG1n8jqjMUYLmAF"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "content": [
+          {
+            "content": {
+              "text": "(Bash completed with no output)",
+              "type": "text"
+            },
+            "type": "content"
+          }
+        ],
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "toolCallId": "toolu_0132951zARG1n8jqjMUYLmAF"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "content": {
+          "text": "PERM-DONE",
+          "type": "text"
+        },
+        "sessionUpdate": "agent_message_chunk"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "sessionUpdate": "usage_update",
+        "size": 1000000,
+        "used": 88510
+      }
+    }
+  }
+]

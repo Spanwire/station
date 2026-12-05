@@ -1,0 +1,151 @@
+package driver
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// track keeps what the snapshot says about the session up to date. With d.mu held.
+func (d *Driver) track(id string, l *live, m acp.Message) {
+	switch {
+	case m.IsResponse():
+		d.answered(id, l, m)
+	case m.Method == agent.MethodRequestPermission || m.Method == agent.MethodElicitationCreate:
+		l.requests[acp.IDKey(m.ID)] = &openRequest{msg: m, req: requestOf(m, d.o.Now())}
+	case m.Method == agent.MethodUpdate:
+		d.updated(id, l, m)
+	}
+	d.status(l)
+}
+
+// answered notes the agent's answer to a request from Spanwire: the prompt is done; a set_mode it said yes to is
+// the mode now, since the adapter sends no current_mode_update for a client's set_mode. With d.mu held.
+func (d *Driver) answered(id string, l *live, m acp.Message) {
+	delete(l.prompts, acp.IDKey(m.ID))
+	mode, ok := l.setModes[acp.IDKey(m.ID)]
+	if !ok {
+		return
+	}
+	delete(l.setModes, acp.IDKey(m.ID))
+	if m.Error == nil && l.mode != mode {
+		l.mode = mode
+		go d.saveMode(id, mode)
+	}
+}
+
+// requestOf is the snapshot's view of a permission prompt or a question the agent asks.
+func requestOf(m acp.Message, now time.Time) wire.Request {
+	var p struct {
+		ToolCall struct {
+			Title string `json:"title"`
+		} `json:"toolCall"`
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	r := wire.Request{ID: m.ID, Kind: "permission", Title: p.ToolCall.Title, At: stamp(now)}
+	if m.Method == agent.MethodElicitationCreate {
+		r.Kind, r.Title = "question", p.Message
+	}
+	return r
+}
+
+// update is the part of a session/update the driver keeps track of.
+type update struct {
+	Kind          string `json:"sessionUpdate"`
+	CurrentModeID string `json:"currentModeId"`
+	Used          int64  `json:"used"`
+	Size          int64  `json:"size"`
+	SessionID     string `json:"sessionId"`
+	Title         string `json:"title"`
+	State         struct {
+		State string `json:"state"`
+	} `json:"state"`
+	ConfigOptions []struct {
+		ID           string          `json:"id"`
+		CurrentValue json.RawMessage `json:"currentValue"`
+	} `json:"configOptions"`
+}
+
+// updated keeps what a session/update says of the mode, the context's use, the subagents and the model. With d.mu
+// held.
+func (d *Driver) updated(id string, l *live, m acp.Message) {
+	var p struct {
+		Update update `json:"update"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	switch u := p.Update; u.Kind {
+	case "current_mode_update":
+		d.modeUpdated(id, l, u.CurrentModeID)
+	case "usage_update":
+		if u.Size > 0 {
+			l.usage = &wire.Usage{Used: u.Used, Size: u.Size}
+		}
+	case "subagent_update":
+		if u.State.State == "running" || u.State.State == "" {
+			l.subs[u.SessionID] = wire.Subagent{ID: u.SessionID, Name: u.Title, Status: "running"}
+		} else {
+			delete(l.subs, u.SessionID)
+		}
+	case "config_option_update":
+		for _, o := range u.ConfigOptions {
+			var v string
+			if o.ID == "model" && json.Unmarshal(o.CurrentValue, &v) == nil && v != "" && v != "default" {
+				l.model = &v
+			}
+		}
+	}
+}
+
+// modeUpdated keeps the mode the agent says it is in; bypassPermissions on a station that doesn't allow it stops
+// the session. With d.mu held.
+func (d *Driver) modeUpdated(id string, l *live, mode string) {
+	if mode != "" && mode != l.mode {
+		l.mode = mode
+		go d.saveMode(id, l.mode)
+	}
+	if mode == agent.BypassMode && !d.current().AllowBypass && l.why == "" {
+		l.why = "stopped: the agent switched to " + agent.BypassMode + ", which this station does not allow"
+		go d.halt(id, l)
+	}
+}
+
+// status derives idle, working or waiting. With d.mu held.
+func (d *Driver) status(l *live) {
+	s := "idle"
+	switch {
+	case len(l.requests) > 0:
+		s = "waiting"
+	case len(l.prompts) > 0:
+		s = "working"
+	}
+	if s != l.status {
+		l.status, l.since = s, d.o.Now()
+		go d.o.Changed()
+	}
+}
+
+// saveMode keeps a running session's mode in the registry, so a resume starts in it.
+func (d *Driver) saveMode(id, mode string) {
+	if _, err := d.o.Registry.Update(id, func(e *agent.Entry) { e.Mode = mode }); err != nil && !errors.Is(err, agent.ErrNoEntry) {
+		d.o.Log.Error("driven session: saving its mode", "session", id, "error", err)
+	}
+}
+
+// sent notes a prompt going to the agent: the session works, and the page sees the person's words, which the
+// agent does not echo.
+func (d *Driver) sent(id string, l *live, m acp.Message, text string) {
+	chunk, _ := acp.NewNotification(agent.MethodUpdate, map[string]any{"sessionId": id, "update": map[string]any{
+		"sessionUpdate": "user_message_chunk", "content": map[string]string{"type": "text", "text": text}}})
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	l.prompts[acp.IDKey(m.ID)] = text
+	d.enqueue(id, l, chunk)
+	// the words count in the seq kept: a restart must not give the next message their seq
+	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen})
+	d.status(l)
+}

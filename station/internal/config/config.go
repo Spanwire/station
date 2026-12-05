@@ -36,6 +36,15 @@ type Config struct {
 	// Path is the PATH the station and the sessions it starts get, taken at install: a service starts with
 	// almost none, and Claude Code needs node, git and gh.
 	Path string `json:"path,omitempty"`
+
+	// Driven sessions (protocol 4, ADR 0012).
+	Roots       []string `json:"roots,omitempty"`       // folders a driven session may work in, or below; default [StartDir]
+	AllowBypass bool     `json:"allowBypass,omitempty"` // permit the permission mode bypassPermissions
+	// AllowSlashCommands lets driven sessions' prompts run the agent's own commands ("/…"); nil means yes.
+	AllowSlashCommands *bool  `json:"allowSlashCommands,omitempty"`
+	Runner             string `json:"runner,omitempty"`  // "" (ACP when it can run), "acp" or "stream-json"
+	Node               string `json:"node,omitempty"`    // node, for the ACP adapter; found at install
+	DataDir            string `json:"dataDir,omitempty"` // the registry of driven sessions, the adapter, the supervisor's socket
 }
 
 // Redacted is the configuration with the token cut to its prefix, for printing.
@@ -105,6 +114,12 @@ func (c Config) WithDefaults(home string) Config {
 	if c.StartDir == "" {
 		c.StartDir = c.Home
 	}
+	if len(c.Roots) == 0 {
+		c.Roots = []string{c.StartDir}
+	}
+	if c.DataDir == "" {
+		c.DataDir = DataDirFor(false, c.Home, "")
+	}
 	if c.DoneAfterMinutes <= 0 {
 		c.DoneAfterMinutes = DefaultDoneAfterMinutes
 	}
@@ -128,7 +143,30 @@ func (c Config) Validate() error {
 	if !strings.HasPrefix(c.Token, "sta_") {
 		return errors.New("the token is not a station token (sta_…)")
 	}
+	switch c.Runner {
+	case "", "acp", "stream-json":
+	default:
+		return fmt.Errorf("runner %q: use acp or stream-json, or leave it empty", c.Runner)
+	}
+	for _, r := range c.Roots {
+		if !filepath.IsAbs(r) {
+			return fmt.Errorf("root %q is not an absolute path", r)
+		}
+	}
 	return CheckURL(c.URL, c.AllowHTTP)
+}
+
+// DataDirFor is where a station keeps what it writes itself: /var/lib/spanwire-station[/<name>] as root,
+// ~/.local/share/spanwire-station[/<name>] otherwise.
+func DataDirFor(root bool, home, name string) string {
+	dir := filepath.Join(home, ".local", "share", "spanwire-station")
+	if root {
+		dir = "/var/lib/spanwire-station"
+	}
+	if name != "" {
+		dir = filepath.Join(dir, name)
+	}
+	return dir
 }
 
 // CheckURL accepts https, and plain http only to this machine's loopback, so the token never crosses a network
@@ -256,3 +294,6 @@ func Save(path string, c Config) error {
 	}
 	return os.Rename(tmp.Name(), path)
 }
+
+// SlashCommands says whether driven sessions' prompts may run the agent's own commands: yes unless turned off.
+func (c Config) SlashCommands() bool { return c.AllowSlashCommands == nil || *c.AllowSlashCommands }

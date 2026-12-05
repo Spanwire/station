@@ -1,0 +1,171 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "currentModeId": "auto",
+        "sessionUpdate": "current_mode_update"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "kind": "think",
+        "rawInput": {
+          "description": "Find URL reads after clicks",
+          "prompt": "Find every test that reads page.url() right after a click.",
+          "subagent_type": "Explore"
+        },
+        "sessionUpdate": "tool_call",
+        "status": "pending",
+        "title": "Find URL reads after clicks",
+        "toolCallId": "toolu_01TaskExample"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "description": "Find URL reads after clicks",
+        "sessionId": "toolu_01TaskExample",
+        "sessionUpdate": "subagent_update",
+        "state": {
+          "state": "running"
+        },
+        "title": "Explore"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "toolu_01TaskExample",
+      "update": {
+        "kind": "search",
+        "rawInput": {
+          "pattern": "page\\.url\\(\\)",
+          "path": "tests"
+        },
+        "sessionUpdate": "tool_call",
+        "status": "pending",
+        "title": "Grep page\\.url\\(\\)",
+        "toolCallId": "toolu_01GrepExample"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "toolu_01TaskExample",
+      "update": {
+        "content": [
+          {
+            "content": {
+              "text": "tests/login.spec.ts\ntests/logout.spec.ts\ntests/signup.spec.ts",
+              "type": "text"
+            },
+            "type": "content"
+          }
+        ],
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "toolCallId": "toolu_01GrepExample"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "toolu_01TaskExample",
+      "update": {
+        "content": {
+          "text": "Found 3 tests that read the URL right after a click.",
+          "type": "text"
+        },
+        "sessionUpdate": "agent_message_chunk"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "content": [
+          {
+            "content": {
+              "text": "Found 3 tests that read the URL right after a click: login, logout, signup.",
+              "type": "text"
+            },
+            "type": "content"
+          }
+        ],
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "toolCallId": "toolu_01TaskExample"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "description": "Find URL reads after clicks",
+        "sessionId": "toolu_01TaskExample",
+        "sessionUpdate": "subagent_update",
+        "state": {
+          "state": "completed"
+        },
+        "title": "Explore"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "content": {
+          "text": "Three tests do: login, logout and signup.",
+          "type": "text"
+        },
+        "sessionUpdate": "agent_message_chunk"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "sessionUpdate": "usage_update",
+        "size": 200000,
+        "used": 42096
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "sw-1",
+    "result": {
+      "stopReason": "end_turn"
+    }
+  }
+]

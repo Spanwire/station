@@ -1,0 +1,217 @@
+// Package driver runs the station's driven sessions: it starts and resumes them through a runner, passes what
+// Spanwire sends through the filter, posts what the agent says to Spanwire in batches, keeps the last messages of
+// each session for a replay, and says how each session stands for the snapshot (ADR 0012).
+package driver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// Poster posts batches to Spanwire.
+type Poster interface {
+	PostACP(ctx context.Context, b wire.ACPBatch) error
+}
+
+// TokenSource gets a fresh session token from Spanwire, to resume a session (the old one is revoked there).
+type TokenSource interface {
+	SessionToken(ctx context.Context, sessionID string) (*wire.SessionMCP, error)
+}
+
+// Batching and replay, per Global Constraints of the design.
+var (
+	FlushEvery    = 250 * time.Millisecond
+	FlushBytes    = 64 << 10
+	FlushMessages = 500
+	KeepMessages  = 1000    // per session, for Replay
+	MaxQueued     = 20_000  // waiting for Spanwire; older ones are dropped and replayed on request
+	ReplayBytes   = 4 << 20 // the most one replay batch holds (Spanwire takes 8 MB)
+	// MaxMessageBytes is the largest message Spanwire takes (MAX_ACP_MESSAGE_BYTES, 1 MiB), with room to spare;
+	// a larger one has its long texts cut.
+	MaxMessageBytes = 1000 * 1000
+)
+
+// Options is what a driver is built from.
+type Options struct {
+	Registry     *agent.Registry
+	Agents       map[string]agent.Agent // by runner name
+	Runner       string                 // the runner new sessions start with
+	RunnerReason string                 // why it is not ACP
+	Roots        []string
+	AllowBypass  bool
+	// NoSlashCommands refuses prompts that start with "/" (the station's allowSlashCommands is false).
+	NoSlashCommands bool
+	AllowHTTP       bool   // a session token's MCP address may be plain http as config.CheckURL allows it
+	SettingsPath    string // where Spanwire's settings are kept; "" keeps them in memory only
+	// AwaitListing holds a session's messages until Listed says a snapshot listing it reached Spanwire, which drops
+	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
+	AwaitListing bool
+	History      streamjson.History
+	Spawner      agent.Spawner // for the processes' pids
+	Post         Poster
+	Tokens       TokenSource
+	Changed      func() // called when the snapshot would change
+	Log          *slog.Logger
+	Now          func() time.Time
+}
+
+// Driver runs the driven sessions. Safe for concurrent use.
+type Driver struct {
+	o     Options
+	setMu sync.RWMutex
+	set   wire.StationSettings // Spanwire's settings within the owner's limits (settings.go)
+
+	mu    sync.Mutex
+	live  map[string]*live
+	queue []queued
+	bytes int
+	kick  chan struct{}
+	next  int64 // the driver's own request ids
+
+	unanswered map[string]string // a prompt whose turn the process's end cut off, by session
+	ready      chan struct{}     // the runner was chosen (UseRunner): take over the sessions that waited for it
+	listed     map[string]bool   // sessions a snapshot that reached Spanwire listed (AwaitListing)
+	queued     int64             // the count of queued entries
+	resuming   sync.Map          // session id → *sync.Mutex: one resume at a time per session
+}
+
+// live is a session with a process.
+type live struct {
+	sess     agent.Session
+	agent    agent.Agent
+	seq      int64 // the last seq given
+	posted   int64 // the last seq Spanwire took
+	lineSeq  int64 // the last process line handled whole
+	replayTo int64 // lines up to here came before the station took the process over: pinned, relayed already
+	gen      int64 // the process's generation: the prefix of the agent's request ids
+	ring     []wire.ACPItem
+	prompts  map[string]string        // open prompts by id: their text
+	requests map[string]*openRequest  // open agent requests by id
+	setModes map[string]string        // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
+	subs     map[string]wire.Subagent // running subagents
+	usage    *wire.Usage
+	mode     string
+	model    *string
+	status   string
+	since    time.Time
+	closing  bool
+	why      string        // why the station stopped it, when it did on its own
+	gone     chan struct{} // closed once its end is handled
+}
+
+type openRequest struct {
+	msg  acp.Message
+	req  wire.Request
+	line int64           // the process line it came in, pinned while it is open
+	orig json.RawMessage // the id the agent gave it; msg and req carry it with the generation
+}
+
+// genID is the id the station relays an agent's request with: the process's generation, a colon and the agent's id
+// (a string's text, a number's digits), so ids stay unique across the session's processes.
+func genID(gen int64, id json.RawMessage) json.RawMessage {
+	var s string
+	if json.Unmarshal(id, &s) != nil {
+		s = acp.IDKey(id)
+	}
+	return json.RawMessage(strconv.Quote(strconv.FormatInt(gen, 10) + ":" + s))
+}
+
+// New is a driver; Run starts its work.
+func New(o Options) *Driver {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.Changed == nil {
+		o.Changed = func() {}
+	}
+	d := &Driver{o: o, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
+	d.set = d.loadSettings()
+	return d
+}
+
+// Station is what the snapshot says about driven sessions on this station.
+func (d *Driver) Station() *wire.DrivenStation {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	set, lim := d.current(), d.limits()
+	return &wire.DrivenStation{AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
+		Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
+		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}}
+}
+
+// UseRunner ends "installing": new sessions start with name from now on (with a, when it is a runner the driver
+// doesn't have yet), reason saying why it isn't ACP; the sessions that waited for the runner are taken over.
+func (d *Driver) UseRunner(name string, a agent.Agent, reason string) {
+	d.mu.Lock()
+	if a != nil {
+		agents := map[string]agent.Agent{name: a}
+		for k, v := range d.o.Agents {
+			agents[k] = v
+		}
+		d.o.Agents = agents
+	}
+	d.o.Runner, d.o.RunnerReason = name, reason
+	d.mu.Unlock()
+	select {
+	case d.ready <- struct{}{}:
+	default:
+	}
+	d.o.Changed()
+}
+
+// installing reports whether the ACP adapter is still being installed.
+func (d *Driver) installing() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.o.Runner == RunnerInstalling
+}
+
+// ErrUnknown is a session id that is not one of the station's driven sessions.
+var ErrUnknown = errors.New("not a driven session on this station")
+
+// Has reports whether id is a driven session of this station.
+func (d *Driver) Has(id string) bool {
+	_, ok := d.entry(id)
+	return ok
+}
+
+func (d *Driver) entry(id string) (agent.Entry, bool) {
+	entries, err := d.o.Registry.Load()
+	if err != nil {
+		return agent.Entry{}, false
+	}
+	for _, e := range entries {
+		if e.SessionID == id {
+			return e, true
+		}
+	}
+	return agent.Entry{}, false
+}
+
+func (d *Driver) runnerFor(name string) (agent.Agent, error) {
+	d.mu.Lock()
+	a, ok := d.o.Agents[name]
+	installing := d.o.Runner == RunnerInstalling
+	d.mu.Unlock()
+	if ok {
+		return a, nil
+	}
+	if installing && name == RunnerACP {
+		return nil, errors.New("the ACP adapter is still being installed on this station; try again in a moment")
+	}
+	return nil, fmt.Errorf("the runner %q is not available on this station", name)
+}

@@ -57,12 +57,7 @@ func build(cfg config.Config, version string, runner run.Runner) *Parts {
 
 // Run runs the station until ctx is done.
 func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logger) error {
-	if cfg.Home != "" && os.Getenv("HOME") == "" {
-		_ = os.Setenv("HOME", cfg.Home) // a system service may start without one; claude needs it
-	}
-	if cfg.Path != "" {
-		_ = os.Setenv("PATH", cfg.Path)
-	}
+	setEnv(cfg)
 	p := Build(cfg, version)
 	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log}
 	if cfg.Unencrypted() {
@@ -78,7 +73,39 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	}
 	p.Actions.Changed = l.Changed
 	p.Actions.Log = log
-	return l.Run(ctx)
+	d := Driver(ctx, cfg, version, client, l.Nudge, log)
+	p.Builder.Driven, p.Actions.Driven = d, d
+	l.Posted = func(s wire.Snapshot) { d.Listed(drivenIDs(s)) } // a driven session's messages go once Spanwire knows it
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = d.Run(ctx)
+	}()
+	err := l.Run(ctx)
+	<-done
+	return err
+}
+
+// setEnv sets the HOME (a system service may start without one; claude needs it) and the PATH the station was
+// installed with.
+func setEnv(cfg config.Config) {
+	if cfg.Home != "" && os.Getenv("HOME") == "" {
+		_ = os.Setenv("HOME", cfg.Home)
+	}
+	if cfg.Path != "" {
+		_ = os.Setenv("PATH", cfg.Path)
+	}
+}
+
+// drivenIDs are the driven sessions a snapshot lists.
+func drivenIDs(s wire.Snapshot) []string {
+	var ids []string
+	for _, x := range s.Sessions {
+		if x.Driven != nil {
+			ids = append(ids, x.SessionID)
+		}
+	}
+	return ids
 }
 
 // Builder builds snapshots; fresh lists the sessions again.
@@ -105,6 +132,7 @@ type Loop struct {
 	Hub     Hub
 	Watch   func(ctx context.Context, notify func(fresh bool)) error // nil: no watching
 	Log     *slog.Logger
+	Posted  func(s wire.Snapshot) // called with each snapshot that reached Spanwire; nil: nothing to call
 
 	Every         time.Duration // a snapshot this often even when nothing changed, so "last seen" and timers stay right: 30 s
 	ResultTimeout time.Duration // how long posting one result may take: 20 s
@@ -149,6 +177,9 @@ func (l *Loop) send(force, fresh bool) {
 // Changed asks for a snapshot with a fresh list of sessions, sent even if it looks the same: after an action.
 func (l *Loop) Changed() { l.send(true, true) }
 
+// Nudge asks for a snapshot, sent if it says something new: a driven session changed.
+func (l *Loop) Nudge() { l.send(false, false) }
+
 // Run runs until ctx is done, then waits for the commands still being carried out and their results.
 func (l *Loop) Run(ctx context.Context) error {
 	l.init()
@@ -160,21 +191,7 @@ func (l *Loop) Run(ctx context.Context) error {
 	defer wg.Wait() // commands run on, detached from ctx: a wake cut off halfway would leave its session stopped
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	if l.Watch != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := l.Watch(ctx, func(fresh bool) { l.send(false, fresh) }); err != nil {
-				l.Log.Error("cannot watch Claude Code's files; sending snapshots every 30 s only", "error", err)
-			}
-		}()
-	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		l.Hub.Run(ctx, func() { l.send(true, false) }, func(c wire.Command) { l.handle(ctx, &wg, c) })
-	}()
+	l.listen(ctx, &wg)
 
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -201,7 +218,28 @@ func (l *Loop) Run(ctx context.Context) error {
 			continue
 		}
 		lastErr, last = "", &s
+		if l.Posted != nil {
+			l.Posted(s)
+		}
 	}
+}
+
+// listen watches Claude Code's files and connects to Spanwire for commands, each until ctx is done.
+func (l *Loop) listen(ctx context.Context, wg *sync.WaitGroup) {
+	if l.Watch != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := l.Watch(ctx, func(fresh bool) { l.send(false, fresh) }); err != nil {
+				l.Log.Error("cannot watch Claude Code's files; sending snapshots every 30 s only", "error", err)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		l.Hub.Run(ctx, func() { l.send(true, false) }, func(c wire.Command) { l.handle(ctx, wg, c) })
+	}()
 }
 
 // handle carries out a command once. A command Spanwire sends again (after a reconnect, say) is not carried out

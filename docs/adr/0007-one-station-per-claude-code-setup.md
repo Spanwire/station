@@ -6,6 +6,8 @@ decision-makers: Marcel Bruckner
 
 # One station per Claude Code setup, by name
 
+> Amended by [ADR 0013](0013-one-agent-interface-acp-first-stream-json-fallback-and-a-supervisor.md): each named station also has its own supervisor service, `spanwire-station-sessions-<name>`, and its own data folder.
+
 ## Context and Problem Statement
 
 Some people run several Claude Code setups as one user on one machine, each through its own command with its own configuration folder: for example a wrapper script `work-claude` that runs Claude Code with `CLAUDE_CONFIG_DIR=~/.claude-work`, next to the plain `claude` with `~/.claude`. Each setup has its own account, settings and sessions, and each should be a station of its own in Spanwire (Spanwire/station#5).

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -354,5 +355,62 @@ func TestLocalNetworkHTTP_RefusesAPublicAddressWhenConnecting(t *testing.T) {
 	}
 	if tr := c.HTTP.Transport.(*http.Transport); tr.Proxy != nil {
 		t.Fatal("a proxy for plain http")
+	}
+}
+
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "wire", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestPostACPBatch(t *testing.T) {
+	var got []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wire.PathACP || r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer sta_test" {
+			t.Errorf("%s %s", r.Method, r.URL.Path)
+		}
+		got, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	var batch wire.ACPBatch
+	if err := json.Unmarshal(readFixture(t, "acp-batch.json"), &batch); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{URL: srv.URL, Token: "sta_test", Version: "test"}
+	if err := c.PostACP(context.Background(), batch); err != nil {
+		t.Fatal(err)
+	}
+	var a, b any
+	_ = json.Unmarshal(got, &a)
+	_ = json.Unmarshal(readFixture(t, "acp-batch.json"), &b)
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("posted %s", got)
+	}
+}
+
+func TestSessionTokenNotLogged(t *testing.T) {
+	result := readFixture(t, "session-token-result.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path != wire.PathSessionToken || !strings.Contains(string(body), `"sessionId":"8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84"`) {
+			t.Errorf("%s %s", r.URL.Path, body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(result)
+	}))
+	defer srv.Close()
+	var logs bytes.Buffer
+	c := &Client{URL: srv.URL, Token: "sta_test", Version: "test", Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	mcp, err := c.SessionToken(context.Background(), "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84")
+	if err != nil || mcp == nil || mcp.Token != "sw_ExampleFreshSessionTokenNotRealBBBBBBBBBBBBBBBBBBBBBB" {
+		t.Fatalf("%v %v", mcp, err)
+	}
+	if strings.Contains(logs.String(), mcp.Token) || strings.Contains(mcp.String(), mcp.Token) {
+		t.Fatal("the token is in the log or the string")
 	}
 }

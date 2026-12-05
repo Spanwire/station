@@ -173,3 +173,21 @@ func TestConfig_NamedInstance(t *testing.T) {
 		t.Error("the default and a named instance share a service")
 	}
 }
+
+func TestServiceInstallsSecondUnit(t *testing.T) {
+	s := spec
+	s.Sessions, s.Instance = true, "work"
+	c := s.configFor("linux")
+	unit, _ := c.Option["SystemdScript"].(string)
+	if c.Name != "spanwire-station-sessions-work" || SessionsName("") != "spanwire-station-sessions" || c.Arguments[0] != "sessions" {
+		t.Fatalf("%s %v", c.Name, c.Arguments)
+	}
+	if strings.Contains(unit, "KillMode=process") || !strings.Contains(unit, "Restart=on-failure\n") {
+		t.Fatalf("unit:\n%s", unit)
+	}
+	plist, _ := s.configFor("darwin").Option["LaunchdConfig"].(string)
+	if strings.Contains(plist, "AbandonProcessGroup") {
+		t.Fatal("the supervisor's launchd agent abandons its processes")
+	}
+	renderLaunchd(t, plist)
+}

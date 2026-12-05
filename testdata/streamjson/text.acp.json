@@ -1,0 +1,145 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "sessionUpdate": "session_info_update",
+        "title": "proto-q1b"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "currentModeId": "default",
+        "sessionUpdate": "current_mode_update"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "content": {
+          "text": "STORY:\n\nThe Keeper of Gallow Point\n\nFor forty-one years, the lighthouse at Gallow Point had never gone dark, and Mara intended to keep it that way.\n\nShe had inherited the job from her father, who had inherited it from a stranger named Osric Vane, whose name was carved above the iron door in letters nearly worn smooth by sea wind. Nobody in the village of Tern's Reach remembered why Osric had come, only that he arrived one autumn with a trunk of brass instruments and never left.\n\nEvery evening Mara climbed the hundred and twelve steps, polished the lens, trimmed the wicks, and wound the great clockwork that turned the light. The routine was a kind of prayer. The sea did not care for prayers, but ships did, and so did the families who waited on their docks.\n\nThe storm came in on a Tuesday. Clouds piled over the horizon like bruised fruit, and by dusk the waves were climbing the rocks below the tower. Mara lit the lamp at sunset and watched the beam sweep across the churning water, a pale finger pointing at nothing she could see.\n\nNear midnight, the radio crackled. A fishing boat, the *Lark*, had lost its engine and was drifting toward the reef. Its captain's voice was thin with fear.\n\n\"We can't see your light, Keeper. The rain's too thick.\"\n\nMara pressed her forehead against the cold glass. The beam was there, bright and steady, but the storm swallowed it whole. She climbed to the gallery, braced herself against the railing, and shone the handheld signal lamp into the darkness, counting the pulses the way her father had taught her. Long, long, short. Long, long, short.\n\nFor an hour she signaled. Her arms burned. Rain stung her eyes. Then, faintly, a single answering flash appeared off the port bow.\n\nShe kept signaling until the dawn came gray and quiet, and the *Lark* limped into harbor with its crew alive and shaken.\n\nLater, climbing down the spiral stairs, Mara found Osric's name carved again on the landing wall, smaller and newer than she remembered. Beneath it, someone had scratched a line she had never noticed before: *The light is only useful when someone is watching for the ships.*\n\nShe smiled, touched the cold stone, and went back up to trim the wick.",
+          "type": "text"
+        },
+        "sessionUpdate": "agent_message_chunk"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "sessionUpdate": "usage_update",
+        "size": 1000000,
+        "used": 34723
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "sw-1",
+    "result": {
+      "stopReason": "end_turn"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "currentModeId": "default",
+        "sessionUpdate": "current_mode_update"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "content": {
+          "text": "SECOND-SEEN",
+          "type": "text"
+        },
+        "sessionUpdate": "agent_message_chunk"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "sessionUpdate": "usage_update",
+        "size": 1000000,
+        "used": 121567
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "sw-2",
+    "result": {
+      "stopReason": "end_turn"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "currentModeId": "default",
+        "sessionUpdate": "current_mode_update"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "content": {
+          "text": "THIRD-SEEN",
+          "type": "text"
+        },
+        "sessionUpdate": "agent_message_chunk"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "update": {
+        "sessionUpdate": "usage_update",
+        "size": 1000000,
+        "used": 121624
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "sw-3",
+    "result": {
+      "stopReason": "end_turn"
+    }
+  }
+]

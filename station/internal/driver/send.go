@@ -1,0 +1,229 @@
+package driver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+
+	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// Send passes a message from Spanwire through the filter to the session; a prompt to a stopped session resumes it
+// first, with a fresh session token, and sends the prompt it was working on again.
+func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage) error {
+	m, err := acp.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%w: %v", agent.ErrRefused, err)
+	}
+	e, ok := d.entry(sessionID)
+	if !ok {
+		return ErrUnknown
+	}
+	d.mu.Lock()
+	l := d.live[sessionID]
+	d.mu.Unlock()
+	if l == nil {
+		if l, err = d.sendStopped(ctx, e, m); l == nil {
+			return err
+		}
+	}
+	return d.sendLive(ctx, sessionID, l, m)
+}
+
+// sendStopped takes a message for a session whose process ended: a prompt resumes it, and the live session it
+// returns takes the prompt; a mode or model is kept for the resume; a cancel has nothing to cancel.
+func (d *Driver) sendStopped(ctx context.Context, e agent.Entry, m acp.Message) (*live, error) {
+	if m.Method == agent.MethodCancel {
+		return nil, nil
+	}
+	checked, err := d.filterNow().Inbound(m, e.SessionID, pending(nil))
+	if err != nil {
+		return nil, err
+	}
+	switch m.Method {
+	case agent.MethodPrompt:
+		return d.resumeOnce(ctx, e)
+	case agent.MethodSetMode, agent.MethodSetConfigOption:
+		return nil, d.keepSetting(e.SessionID, checked)
+	}
+	return nil, fmt.Errorf("%w: the session is stopped", agent.ErrRefused)
+}
+
+// keepSetting keeps a stopped session's mode or model in the registry: it takes effect when the session resumes.
+func (d *Driver) keepSetting(sessionID string, checked acp.Message) error {
+	var p struct{ ModeID, ConfigID, Value string }
+	_ = json.Unmarshal(checked.Params, &p)
+	_, err := d.o.Registry.Update(sessionID, func(e *agent.Entry) {
+		if p.ModeID != "" {
+			e.Mode = p.ModeID
+		}
+		if p.ConfigID == "model" {
+			e.Model = &p.Value
+		}
+	})
+	return err
+}
+
+// sendLive passes a message through the filter to a running session.
+func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.Message) error {
+	d.mu.Lock()
+	open := pending(map[string]acp.Message{})
+	for k, r := range l.requests {
+		open[k] = r.msg
+	}
+	d.mu.Unlock()
+	checked, err := d.filterNow().Inbound(m, sessionID, open)
+	if err != nil {
+		return err
+	}
+	if checked.IsResponse() {
+		afterFilter()
+		return d.answer(ctx, l, checked)
+	}
+	d.note(sessionID, l, checked)
+	return l.sess.Send(ctx, checked)
+}
+
+// answer passes the first answer to one of the agent's requests on, with the agent's own id; a later one is refused.
+func (d *Driver) answer(ctx context.Context, l *live, checked acp.Message) error {
+	d.mu.Lock()
+	r := l.requests[acp.IDKey(checked.ID)]
+	if r == nil { // another answer came first
+		d.mu.Unlock()
+		return fmt.Errorf("%w: the request %s was answered already", agent.ErrRefused, acp.IDKey(checked.ID))
+	}
+	delete(l.requests, acp.IDKey(checked.ID))
+	d.status(l)
+	release := r.line > 0 && !l.holds(r.line)
+	d.mu.Unlock()
+	if r.orig != nil {
+		checked.ID = r.orig // the agent's own id, without the generation
+	}
+	if err := l.sess.Send(ctx, checked); err != nil {
+		return err
+	}
+	if release {
+		_ = l.sess.Unpin(r.line)
+	}
+	return nil
+}
+
+// note keeps what a request from Spanwire changes once the agent has it: a prompt's text, a mode asked for (it
+// counts once the agent says yes), the model.
+func (d *Driver) note(sessionID string, l *live, checked acp.Message) {
+	switch checked.Method {
+	case agent.MethodPrompt:
+		var p agent.PromptParams
+		_ = json.Unmarshal(checked.Params, &p)
+		d.sent(sessionID, l, checked, p.Text())
+	case agent.MethodSetMode:
+		var p struct{ ModeID string }
+		_ = json.Unmarshal(checked.Params, &p)
+		d.mu.Lock()
+		l.setModes[acp.IDKey(checked.ID)] = p.ModeID
+		d.mu.Unlock()
+	case agent.MethodSetConfigOption:
+		var p struct{ ConfigID, Value string }
+		_ = json.Unmarshal(checked.Params, &p)
+		if p.ConfigID != "model" {
+			return
+		}
+		d.mu.Lock()
+		v := p.Value
+		l.model = &v
+		d.mu.Unlock()
+	}
+}
+
+// afterFilter runs between the filter and passing an answer on: a test's hook.
+var afterFilter = func() {}
+
+type pending map[string]acp.Message
+
+func (p pending) Lookup(id json.RawMessage) (acp.Message, bool) {
+	m, ok := p[acp.IDKey(id)]
+	return m, ok
+}
+
+// resumeOnce resumes a stopped session unless another call did meanwhile: two prompts at once start one process
+// and ask one token.
+func (d *Driver) resumeOnce(ctx context.Context, e agent.Entry) (*live, error) {
+	mu, _ := d.resuming.LoadOrStore(e.SessionID, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	d.mu.Lock()
+	l := d.live[e.SessionID]
+	d.mu.Unlock()
+	if l != nil {
+		return l, nil
+	}
+	if fresh, ok := d.entry(e.SessionID); ok {
+		e = fresh
+	}
+	return d.resume(ctx, e)
+}
+
+// resume starts a stopped session's process again with a fresh token, and sends the prompt it was working on when
+// its process ended.
+func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
+	runner, err := d.runnerFor(e.Runner)
+	if err != nil {
+		return nil, err
+	}
+	mcp, err := d.freshToken(ctx, e.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	sess, err := runner.Resume(ctx, agent.ResumeSpec{SessionID: e.SessionID, Folder: e.Folder, Mode: e.Mode, Model: e.Model, MCP: mcp, RemoteControl: e.RemoteControl})
+	if err != nil {
+		return nil, err
+	}
+	again := d.takeUnanswered(e.SessionID)
+	e, err = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
+		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey, e.LineSeq = false, "", nil, sess.ProcKey(), 0
+		e.Gen = max(e.Gen, 1) + 1
+	})
+	if err != nil {
+		_ = sess.Close(ctx)
+		return nil, err
+	}
+	l := d.adopt(e, runner, sess)
+	if again != "" {
+		if err := d.prompt(ctx, e.SessionID, l, again); err != nil {
+			return nil, err
+		}
+	}
+	d.o.Changed()
+	return l, nil
+}
+
+// freshToken gets a session token for a resume from Spanwire, nil without a token source; its MCP address is held
+// to the rules of the station's own.
+func (d *Driver) freshToken(ctx context.Context, sessionID string) (*wire.SessionMCP, error) {
+	if d.o.Tokens == nil {
+		return nil, nil
+	}
+	mcp, err := d.o.Tokens.SessionToken(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("a session token for the resume: %w", err)
+	}
+	if mcp != nil {
+		if err := config.CheckURL(mcp.URL, d.o.AllowHTTP); err != nil {
+			return nil, fmt.Errorf("Spanwire's MCP address for the resume: %w", err)
+		}
+	}
+	return mcp, nil
+}
+
+// takeUnanswered is the prompt a session's process left unanswered when it ended, to send again on its resume.
+func (d *Driver) takeUnanswered(id string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	again := d.unanswered[id]
+	delete(d.unanswered, id)
+	return again
+}

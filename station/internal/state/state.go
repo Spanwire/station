@@ -64,7 +64,13 @@ func Derive(in Inputs, now time.Time, doneAfter time.Duration) (wire.State, stri
 	if in.Transcript.LastMove == claude.MoveReply {
 		return wire.NeedsYou, "replied " + duration(now.Sub(since)) + " ago"
 	}
-	return wire.NeedsYou, word + " for " + duration(idle)
+	switch {
+	case idle >= time.Minute:
+		return wire.NeedsYou, word + " for " + duration(idle)
+	case in.Stopped:
+		return wire.NeedsYou, "stopped just now"
+	}
+	return wire.NeedsYou, "idle for under a minute"
 }
 
 func unsaved(clones []wire.Clone) string {

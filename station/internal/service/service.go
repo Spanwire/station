@@ -28,8 +28,18 @@ func Name(instance string) string {
 	return BaseName + "-" + instance
 }
 
+// SessionsName is the instance's second service, the supervisor of its driven sessions (`station sessions`):
+// spanwire-station-sessions or spanwire-station-sessions-<name>.
+func SessionsName(instance string) string {
+	if instance == "" {
+		return BaseName + "-sessions"
+	}
+	return BaseName + "-sessions-" + instance
+}
+
 // Spec is what the service runs.
 type Spec struct {
+	Sessions   bool   // the supervisor of driven sessions (SessionsName), not the station
 	Executable string // the station binary; its PATH name (e.g. /opt/homebrew/bin/station), so upgrades keep working
 	Instance   string // the instance's name; "" for the default instance
 	ConfigPath string
@@ -70,6 +80,23 @@ Restart=always
 RestartSec=5
 TimeoutStopSec=150
 KillMode=process
+{{range EnvVars}}{{.}}
+{{end}}
+[Install]
+WantedBy=%s
+`
+
+// sessionsUnit is the supervisor's unit. Unlike the station's, stopping it ends the driven sessions it holds
+// (nothing else could reach them); it restarts only after a failure, so a station upgrade does not restart it.
+const sessionsUnit = `[Unit]
+Description={{Description}}
+ConditionFileIsExecutable={{Path | cmdEscape}}
+
+[Service]
+ExecStart={{Path | cmdEscape}}{{range Arguments}} {{. | cmd}}{{end}}
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
 {{range EnvVars}}{{.}}
 {{end}}
 [Install]
@@ -122,6 +149,9 @@ func (s Spec) configFor(goos string) *service.Config {
 		opts["UserService"] = true // a launchd agent in the user's session, where `claude` is logged in
 		opts["LogOutput"] = true
 		opts["LaunchdConfig"] = launchdPlist
+		if s.Sessions { // the supervisor's processes end with it
+			opts["LaunchdConfig"] = strings.Replace(launchdPlist, "\t<key>AbandonProcessGroup</key>\n\t<true/>\n", "", 1)
+		}
 	case "linux":
 		target := "multi-user.target"
 		if !s.Root {
@@ -129,6 +159,9 @@ func (s Spec) configFor(goos string) *service.Config {
 			target = "default.target" // a user unit has no multi-user.target
 		}
 		opts["SystemdScript"] = fmt.Sprintf(systemdUnit, target)
+		if s.Sessions {
+			opts["SystemdScript"] = fmt.Sprintf(sessionsUnit, target)
+		}
 	}
 	env := map[string]string{}
 	if s.Home != "" {
@@ -142,10 +175,16 @@ func (s Spec) configFor(goos string) *service.Config {
 		display += " (" + s.Instance + ")"
 		args = []string{"run", "--name", s.Instance, "--config", s.ConfigPath}
 	}
+	name, description := Name(s.Instance), "Lets Spanwire start, wake, watch and stop the Claude Code sessions on this machine."
+	if s.Sessions {
+		name, description = SessionsName(s.Instance), "Holds the Claude Code sessions Spanwire drives on this machine, across station restarts."
+		display += " sessions"
+		args[0] = "sessions"
+	}
 	return &service.Config{
-		Name:        Name(s.Instance),
+		Name:        name,
 		DisplayName: display,
-		Description: "Lets Spanwire start, wake, watch and stop the Claude Code sessions on this machine.",
+		Description: description,
 		Executable:  s.Executable,
 		Arguments:   args,
 		Option:      opts,
