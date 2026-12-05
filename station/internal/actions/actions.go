@@ -100,18 +100,7 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 		}
 		return nil, a.stop(ctx, args.SessionID)
 	case wire.ActionWake:
-		var args wire.WakeArgs
-		if err := decode(c, &args); err != nil {
-			return nil, err
-		}
-		if a.isDriven(args.SessionID) {
-			return nil, errors.New("a driven session takes prompts through acp, not wake")
-		}
-		r, err := a.Claude.Wake(ctx, args.SessionID, args.Message)
-		if err != nil {
-			return nil, err
-		}
-		return wire.WakeResult{ShortID: r.ShortID, Resumed: r.Resumed}, nil
+		return a.wakeCommand(ctx, c)
 	case wire.ActionCleanup:
 		var args wire.CleanupArgs
 		if err := decode(c, &args); err != nil {
@@ -133,16 +122,37 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 	case wire.ActionRefresh:
 		return nil, nil
 	case wire.ActionSettings:
-		if a.Driven == nil {
-			return nil, errNotDriving
-		}
-		var args wire.SettingsArgs
-		if err := decode(c, &args); err != nil {
-			return nil, err
-		}
-		return a.Driven.Settings(ctx, args)
+		return a.settingsCommand(ctx, c)
 	}
 	return nil, fmt.Errorf("this station does not know the action %q; update it if Spanwire is newer", c.Action)
+}
+
+// wakeCommand carries out wake: a prompt for a session started with claude --bg, never for a driven one.
+func (a *Actions) wakeCommand(ctx context.Context, c wire.Command) (any, error) {
+	var args wire.WakeArgs
+	if err := decode(c, &args); err != nil {
+		return nil, err
+	}
+	if a.isDriven(args.SessionID) {
+		return nil, errors.New("a driven session takes prompts through acp, not wake")
+	}
+	r, err := a.Claude.Wake(ctx, args.SessionID, args.Message)
+	if err != nil {
+		return nil, err
+	}
+	return wire.WakeResult{ShortID: r.ShortID, Resumed: r.Resumed}, nil
+}
+
+// settingsCommand carries out settings, which only a station that drives sessions has.
+func (a *Actions) settingsCommand(ctx context.Context, c wire.Command) (any, error) {
+	if a.Driven == nil {
+		return nil, errNotDriving
+	}
+	var args wire.SettingsArgs
+	if err := decode(c, &args); err != nil {
+		return nil, err
+	}
+	return a.Driven.Settings(ctx, args)
 }
 
 // driven carries out acp, history and replay.
