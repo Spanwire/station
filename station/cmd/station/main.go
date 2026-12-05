@@ -223,28 +223,8 @@ func install(args []string, out io.Writer) error {
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
 	}
 	cfg.AllowBypass, cfg.Runner, cfg.DataDir = *allowBypass, *runnerFlag, config.DataDirFor(root(), home(), *name)
-	if *noSlash {
-		off := false
-		cfg.AllowSlashCommands = &off
-	}
-	for _, r := range roots {
-		abs, err := filepath.Abs(expandHome(r))
-		if err != nil {
-			return err
-		}
-		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
-			return fmt.Errorf("--root %s is not a folder", abs)
-		}
-		cfg.Roots = append(cfg.Roots, abs)
-	}
-	node := *nodeCmd
-	if node == "" {
-		node = "node"
-	}
-	if p, err := exec.LookPath(node); err == nil {
-		cfg.Node = p
-	} else if *runnerFlag != "stream-json" {
-		fmt.Fprintf(out, "note: %s is not on PATH; driven sessions run Claude Code through stream-json until Node.js 22 or newer is installed\n", node)
+	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath, out); err != nil {
+		return err
 	}
 	claudePath, err := resolveClaude(*claudeCmd, exec.LookPath)
 	if err != nil {
@@ -407,6 +387,34 @@ func runCmd(args []string) error {
 		return err
 	}
 	return service.Run(sp, func(ctx context.Context) error { return station.Run(ctx, cfg, version, log) })
+}
+
+// drivenConfig sets what driven sessions get from install's flags: slash commands off with noSlash, the roots
+// (absolute, each a folder), and node found on PATH, or a note why sessions run through stream-json.
+func drivenConfig(cfg *config.Config, roots []string, noSlash bool, node string, lookPath func(string) (string, error), out io.Writer) error {
+	if noSlash {
+		off := false
+		cfg.AllowSlashCommands = &off
+	}
+	for _, r := range roots {
+		abs, err := filepath.Abs(expandHome(r))
+		if err != nil {
+			return err
+		}
+		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			return fmt.Errorf("--root %s is not a folder", abs)
+		}
+		cfg.Roots = append(cfg.Roots, abs)
+	}
+	if node == "" {
+		node = "node"
+	}
+	if p, err := lookPath(node); err == nil {
+		cfg.Node = p
+	} else if cfg.Runner != "stream-json" {
+		fmt.Fprintf(out, "note: %s is not on PATH; driven sessions run Claude Code through stream-json until Node.js 22 or newer is installed\n", node)
+	}
+	return nil
 }
 
 // sessionsCmd runs the supervisor of driven sessions on the socket in the station's data folder.
