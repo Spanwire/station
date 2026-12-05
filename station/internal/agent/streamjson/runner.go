@@ -73,15 +73,9 @@ func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode 
 	if mode == "" {
 		mode = agent.DefaultMode
 	}
-	dir, err := agent.CheckFolder(folder, r.cfg.Roots)
+	dir, err := r.check(folder, mode)
 	if err != nil {
 		return nil, err
-	}
-	if err := (agent.Filter{AllowBypass: r.cfg.AllowBypass}).CheckMode(mode); err != nil {
-		return nil, err
-	}
-	if r.cfg.Claude == "" {
-		return nil, errors.New("no claude to run")
 	}
 	argv, err := r.argv(id, resume, mode, model, m)
 	if err != nil {
@@ -98,20 +92,40 @@ func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode 
 		return nil, err
 	}
 	s := newSession(proc, id)
+	if err := s.greet(init, remoteControl); err != nil {
+		_ = s.Close(context.WithoutCancel(ctx))
+		return nil, err
+	}
+	return s, nil
+}
+
+// check is the folder a session may work in, given the mode it starts in.
+func (r *runner) check(folder, mode string) (string, error) {
+	dir, err := agent.CheckFolder(folder, r.cfg.Roots)
+	if err != nil {
+		return "", err
+	}
+	if err := (agent.Filter{AllowBypass: r.cfg.AllowBypass}).CheckMode(mode); err != nil {
+		return "", err
+	}
+	if r.cfg.Claude == "" {
+		return "", errors.New("no claude to run")
+	}
+	return dir, nil
+}
+
+// greet writes Claude Code's first lines: the initialize request (init, when there is one), then Remote Control
+// on when asked; -p starts with it off.
+func (s *session) greet(init []byte, remoteControl bool) error {
 	if init != nil {
-		if err := proc.Write(init); err != nil {
-			_ = s.Close(context.WithoutCancel(ctx))
-			return nil, err
+		if err := s.Proc.Write(init); err != nil {
+			return err
 		}
 	}
 	if remoteControl {
-		// -p starts with Remote Control off; only switching it on needs saying.
-		if err := proc.Write(s.tr.RemoteControl(true)); err != nil {
-			_ = s.Close(context.WithoutCancel(ctx))
-			return nil, err
-		}
+		return s.Proc.Write(s.tr.RemoteControl(true))
 	}
-	return s, nil
+	return nil
 }
 
 func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session, error) {

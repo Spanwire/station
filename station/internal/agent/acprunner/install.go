@@ -35,13 +35,8 @@ func Ensure(ctx context.Context, r run.Runner, node, dir string) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("node: %v", run.Output(err))
 	}
-	v := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
-	major, err := strconv.Atoi(strings.SplitN(v, ".", 2)[0])
-	if err != nil {
-		return "", fmt.Errorf("node --version said %q", strings.TrimSpace(string(out)))
-	}
-	if major < MinNode {
-		return "", fmt.Errorf("node %s is too old: the ACP adapter needs Node.js %d or newer", v, MinNode)
+	if err := checkNode(out); err != nil {
+		return "", err
 	}
 	if installed(dir) == AdapterVersion {
 		return Entry(dir), nil
@@ -74,4 +69,17 @@ func installed(dir string) string {
 	}
 	_ = json.Unmarshal(data, &p)
 	return p.Version
+}
+
+// checkNode checks what node --version said: MinNode or newer.
+func checkNode(out []byte) error {
+	v := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
+	major, err := strconv.Atoi(strings.SplitN(v, ".", 2)[0])
+	if err != nil {
+		return fmt.Errorf("node --version said %q", strings.TrimSpace(string(out)))
+	}
+	if major < MinNode {
+		return fmt.Errorf("node %s is too old: the ACP adapter needs Node.js %d or newer", v, MinNode)
+	}
+	return nil
 }
