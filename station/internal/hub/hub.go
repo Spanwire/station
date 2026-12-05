@@ -192,6 +192,28 @@ func (c *Client) PostSnapshot(ctx context.Context, s wire.Snapshot) error {
 	return c.post(ctx, wire.PathSnapshot, s)
 }
 
+// PostACP posts a batch of driven sessions' messages.
+func (c *Client) PostACP(ctx context.Context, b wire.ACPBatch) error {
+	return c.post(ctx, wire.PathACP, b)
+}
+
+// SessionToken asks Spanwire for a fresh agent token for a driven session it is about to resume; Spanwire revokes
+// the old one. The token goes only to the session's agent: never into a log, a file or an error.
+func (c *Client) SessionToken(ctx context.Context, sessionID string) (*wire.SessionMCP, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := c.request(ctx, http.MethodPost, wire.PathSessionToken, wire.SessionTokenRequest{SessionID: sessionID})
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	var r wire.SessionTokenResult
+	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&r); err != nil {
+		return nil, errors.New("POST " + wire.PathSessionToken + ": the answer is not a session token")
+	}
+	return r.MCP, nil
+}
+
 // PostResult sends a command's result, retrying a failed connection a few times: Spanwire waits for it.
 func (c *Client) PostResult(ctx context.Context, commandID string, r wire.Result) error {
 	var err error

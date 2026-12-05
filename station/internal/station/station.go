@@ -13,12 +13,16 @@ import (
 	"time"
 
 	"github.com/Spanwire/station/station/internal/actions"
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/clones"
 	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/snapshot"
+	"github.com/Spanwire/station/station/internal/supervisor"
 	"github.com/Spanwire/station/station/internal/tmux"
 	"github.com/Spanwire/station/station/internal/watch"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -78,7 +82,49 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	}
 	p.Actions.Changed = l.Changed
 	p.Actions.Log = log
-	return l.Run(ctx)
+	d := Driver(ctx, cfg, version, client, l.Nudge, log)
+	p.Builder.Driven, p.Actions.Driven = d, d
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = d.Run(ctx)
+	}()
+	err := l.Run(ctx)
+	<-done
+	return err
+}
+
+// SocketPath is where the supervisor of the station's driven sessions answers.
+func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "sessions.sock") }
+
+// Driver builds the driver of driven sessions: their processes are held by the supervisor when it answers, else by
+// the station itself (they then end with it), and they run through the ACP adapter when it can run, else
+// stream-json.
+func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), log *slog.Logger) *driver.Driver {
+	var sp agent.Spawner
+	if socket := SocketPath(cfg); supervisor.Available(ctx, socket) {
+		sp = supervisor.Dial(socket)
+		log.Info("driven sessions are held by the supervisor", "socket", socket)
+	} else {
+		sp = agent.Direct()
+		log.Warn("no supervisor answers; driven sessions end when the station stops", "socket", socket)
+	}
+	env := append([]string{}, cfg.ClaudeEnv()...)
+	if cfg.Path != "" {
+		env = append(env, "PATH="+cfg.Path)
+	}
+	prepare, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	agents, chosen, reason := driver.Agents(prepare, driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
+		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}, run.Exec{}, sp)
+	if reason != "" {
+		log.Warn("driven sessions run through stream-json", "reason", reason)
+	}
+	return driver.New(driver.Options{
+		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
+		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
+		Post: client, Tokens: client, Changed: changed, Log: log,
+	})
 }
 
 // Builder builds snapshots; fresh lists the sessions again.
@@ -148,6 +194,9 @@ func (l *Loop) send(force, fresh bool) {
 
 // Changed asks for a snapshot with a fresh list of sessions, sent even if it looks the same: after an action.
 func (l *Loop) Changed() { l.send(true, true) }
+
+// Nudge asks for a snapshot, sent if it says something new: a driven session changed.
+func (l *Loop) Nudge() { l.send(false, false) }
 
 // Run runs until ctx is done, then waits for the commands still being carried out and their results.
 func (l *Loop) Run(ctx context.Context) error {
