@@ -30,6 +30,7 @@ import (
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/service"
 	"github.com/Spanwire/station/station/internal/station"
+	"github.com/Spanwire/station/station/internal/supervisor"
 )
 
 // version is set at build time: -ldflags "-X main.version=v0.1.0".
@@ -39,13 +40,16 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
 
   STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
         [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
-        save the configuration and run the station as a service; the token comes from STATION_TOKEN,
-        or from stdin with --token -
+        [--root <folder>]... [--allow-bypass] [--runner acp|stream-json] [--node <command>]
+        save the configuration and run the station as a service, with a second service that holds
+        its driven sessions; the token comes from STATION_TOKEN, or from stdin with --token -
   station uninstall [--name <name>] [--keep-config]
         stop and remove the service (and its configuration)
   station status [--name <name>]     the configuration (token cut short) and the service
   station run [--name <name>] [--config <file>]
         run in the foreground; what the service runs
+  station sessions [--name <name>] [--config <file>]
+        hold the driven sessions' processes; what the second service runs
   station snapshot [--name <name>] [--config <file>] [--start-dir <dir>]
         print what the station would send, as JSON, without connecting
   station version
@@ -71,6 +75,8 @@ func main() {
 		err = runCmd(args)
 	case "snapshot":
 		err = snapshotCmd(args, os.Stdout)
+	case "sessions":
+		err = sessionsCmd(args)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
@@ -294,6 +300,12 @@ func install(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	sessions := sp
+	sessions.Sessions = true
+	if err := service.Install(sessions); err != nil {
+		return fmt.Errorf("installing the service for driven sessions: %w", err)
+	}
+	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.SessionsName(*name), service.Status(sessions))
 	if err := service.Install(sp); err != nil {
 		return fmt.Errorf("installing the service: %w", err)
 	}
@@ -322,6 +334,12 @@ func uninstall(args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "removed the service %s\n", service.Name(*name))
+	sessions := sp
+	sessions.Sessions = true
+	if err := service.Uninstall(sessions); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "removed the service %s, which ended the driven sessions\n", service.SessionsName(*name))
 	if !*keep {
 		if err := os.Remove(*cfgPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -354,6 +372,9 @@ func status(args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "service   %s: %s\n", service.Name(*name), service.Status(sp))
+	sessions := sp
+	sessions.Sessions = true
+	fmt.Fprintf(out, "service   %s: %s\n", service.SessionsName(*name), service.Status(sessions))
 	return nil
 }
 
@@ -381,6 +402,29 @@ func runCmd(args []string) error {
 		return err
 	}
 	return service.Run(sp, func(ctx context.Context) error { return station.Run(ctx, cfg, version, log) })
+}
+
+// sessionsCmd runs the supervisor of driven sessions on the socket in the station's data folder.
+func sessionsCmd(args []string) error {
+	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
+	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := resolve(); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath, home())
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	sp, err := spec(*name, *cfgPath, cfg)
+	if err != nil {
+		return err
+	}
+	sp.Sessions = true
+	return service.Run(sp, func(ctx context.Context) error { return supervisor.Serve(ctx, station.SocketPath(cfg), log) })
 }
 
 func snapshotCmd(args []string, out io.Writer) error {

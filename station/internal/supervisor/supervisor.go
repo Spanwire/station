@@ -1,0 +1,224 @@
+// Package supervisor holds the processes of driven sessions in a process of its own (`station sessions`, a second
+// service), so a station that restarts or upgrades takes them over again instead of ending them (ADR 0012). The
+// station talks to it over a unix socket only its user may open, newline-delimited JSON:
+//
+//	→ {"op":"spawn","spec":{…}}               ← {"ok":true}, then the process's lines, as attach
+//	→ {"op":"attach","key":"…","afterSeq":n}  ← {"ok":true}, then {"line":{"seq":…,"data":…}}… and {"exit":{…}}
+//	→ {"op":"write","data":…} / {"op":"signal","signal":15}   on a spawn or attach connection
+//	→ {"op":"list"}                           ← {"procs":[…]}
+//
+// What the processes get (argv, environment) stays in memory, never in a file.
+package supervisor
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/agent"
+)
+
+// request is what a client sends.
+type request struct {
+	Op       string          `json:"op"`
+	Spec     *agent.ProcSpec `json:"spec,omitempty"`
+	Key      string          `json:"key,omitempty"`
+	AfterSeq int64           `json:"afterSeq,omitempty"`
+	Data     []byte          `json:"data,omitempty"`
+	Signal   int             `json:"signal,omitempty"`
+}
+
+// reply is what the supervisor sends.
+type reply struct {
+	OK    bool             `json:"ok,omitempty"`
+	Error string           `json:"error,omitempty"`
+	Line  *agent.Line      `json:"line,omitempty"`
+	Exit  *exit            `json:"exit,omitempty"`
+	Procs []agent.ProcInfo `json:"procs,omitempty"`
+	List  bool             `json:"list,omitempty"`
+}
+
+type exit struct {
+	Error string `json:"error,omitempty"` // "" for exit status 0
+}
+
+// maxRequest bounds one request line: a write carries at most one ACP message.
+const maxRequest = 32 << 20
+
+// Serve runs the supervisor on socket until ctx ends; then it ends the processes it holds.
+func Serve(ctx context.Context, socket string, log *slog.Logger) error {
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		return err
+	}
+	if c, err := net.DialTimeout("unix", socket, time.Second); err == nil {
+		c.Close()
+		return fmt.Errorf("a supervisor already answers on %s", socket)
+	}
+	_ = os.Remove(socket) // a socket left by a supervisor that died
+	old := syscall.Umask(0o177)
+	l, err := net.Listen("unix", socket)
+	syscall.Umask(old)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(socket, 0o600); err != nil {
+		l.Close()
+		return err
+	}
+	s := &server{sp: agent.Direct(), log: log}
+	go func() {
+		<-ctx.Done()
+		l.Close()
+	}()
+	log.Info("supervisor listening", "socket", socket)
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				s.endAll()
+				return nil
+			}
+			return err
+		}
+		go s.serve(ctx, c)
+	}
+}
+
+type server struct {
+	sp  agent.Spawner
+	log *slog.Logger
+	mu  sync.Mutex
+}
+
+// endAll ends every process when the supervisor stops: without it nobody could reach them.
+func (s *server) endAll() {
+	infos, _ := s.sp.List(context.Background())
+	var wg sync.WaitGroup
+	for _, p := range infos {
+		if !p.Running {
+			continue
+		}
+		proc, err := s.sp.Attach(context.Background(), p.Key, 1<<62)
+		if err != nil {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = agent.Terminate(proc, agent.KillAfter)
+		}()
+	}
+	wg.Wait()
+}
+
+func (s *server) serve(ctx context.Context, c net.Conn) {
+	defer c.Close()
+	in := bufio.NewReaderSize(c, 64<<10)
+	var wmu sync.Mutex
+	enc := json.NewEncoder(c)
+	send := func(r reply) error {
+		wmu.Lock()
+		defer wmu.Unlock()
+		return enc.Encode(r)
+	}
+	var first request
+	if err := readRequest(in, &first); err != nil {
+		return
+	}
+	var proc agent.Proc
+	var err error
+	switch first.Op {
+	case "list":
+		infos, err := s.sp.List(ctx)
+		if err != nil {
+			_ = send(reply{Error: err.Error()})
+			return
+		}
+		_ = send(reply{List: true, Procs: infos})
+		return
+	case "spawn":
+		if first.Spec == nil {
+			_ = send(reply{Error: "spawn without a spec"})
+			return
+		}
+		proc, err = s.sp.Spawn(ctx, *first.Spec)
+		if err == nil {
+			s.log.Info("process started", "key", first.Spec.Key)
+		}
+	case "attach":
+		proc, err = s.sp.Attach(ctx, first.Key, first.AfterSeq)
+	default:
+		err = fmt.Errorf("unknown op %q", first.Op)
+	}
+	if err != nil {
+		_ = send(reply{Error: err.Error()})
+		return
+	}
+	if send(reply{OK: true}) != nil {
+		proc.Detach()
+		return
+	}
+	// the client's writes and signals
+	go func() {
+		defer proc.Detach() // the client went away: stop following, the process runs on
+		for {
+			var r request
+			if err := readRequest(in, &r); err != nil {
+				return
+			}
+			var err error
+			switch r.Op {
+			case "write":
+				err = proc.Write(r.Data)
+			case "signal":
+				err = proc.Signal(syscall.Signal(r.Signal))
+			}
+			if err != nil {
+				s.log.Warn("process", "op", r.Op, "error", err)
+			}
+		}
+	}()
+	for l := range proc.Lines() {
+		l := l
+		if send(reply{Line: &l}) != nil {
+			proc.Detach()
+			return
+		}
+	}
+	select {
+	case <-proc.Done():
+		e := &exit{}
+		if err := proc.ExitErr(); err != nil {
+			e.Error = err.Error()
+		}
+		_ = send(reply{Exit: e})
+	default: // detached
+	}
+}
+
+func readRequest(in *bufio.Reader, r *request) error {
+	var line []byte
+	for {
+		part, isPrefix, err := in.ReadLine()
+		if err != nil {
+			return err
+		}
+		line = append(line, part...)
+		if len(line) > maxRequest {
+			return errors.New("request too long")
+		}
+		if !isPrefix {
+			break
+		}
+	}
+	return json.Unmarshal(line, r)
+}

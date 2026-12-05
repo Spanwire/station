@@ -163,9 +163,12 @@ func linesBackward(r io.ReaderAt, end int64, fn func(at int64, data []byte) bool
 	var carry []byte
 	pos := end
 	for pos > 0 {
-		n := min(int64(readBlock), pos)
-		pos -= n
-		buf := make([]byte, int(n)+len(carry))
+		n := readBlock
+		if pos < readBlock { // bounded: the conversion below cannot overflow
+			n = int(pos)
+		}
+		pos -= int64(n)
+		buf := make([]byte, n+len(carry))
 		if _, err := r.ReadAt(buf[:n], pos); err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
