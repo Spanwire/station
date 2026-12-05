@@ -21,48 +21,8 @@ import (
 // A permission request asked before the station restarts is still open after it: the snapshot lists it, and the
 // answer reaches the agent (ADR 0012: what needs the person survives a restart).
 func TestOpenRequestSurvivesRestart(t *testing.T) {
-	dir, err := os.MkdirTemp("", "sv") // short: a unix socket's path is limited
-	if err != nil {
-		t.Fatal(err)
-	}
-	socket := filepath.Join(dir, "sessions.sock")
-	svCtx, svStop := context.WithCancel(context.Background())
-	svDone := make(chan struct{})
-	go func() {
-		_ = supervisor.Serve(svCtx, socket, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		close(svDone)
-	}()
-	t.Cleanup(func() {
-		svStop()
-		<-svDone
-		os.RemoveAll(dir)
-	})
-	waitFor(t, "the supervisor", func() bool { return supervisor.Available(context.Background(), socket) })
-
-	base, _ := filepath.EvalSymlinks(t.TempDir())
-	root, logFile := filepath.Join(base, "projects"), filepath.Join(base, "received.jsonl")
-	_ = os.MkdirAll(root, 0o755)
-	reg := &agent.Registry{Path: filepath.Join(base, "data", "sessions.json")}
-	exe, _ := os.Executable()
-	sc, _ := json.Marshal(fakeagent.Script{Prompts: map[string][]fakeagent.Step{"ask": {{Say: "about to push"}, {Permission: "git push -u origin fix-login"}}}})
-	station := func(post *poster) (*Driver, func()) {
-		sp := supervisor.Dial(socket)
-		runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{root},
-			Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + logFile, fakeagent.EnvScript + "=" + string(sc)}}, sp)
-		d := New(Options{Registry: reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{root},
-			History: streamjson.TranscriptHistory(base), Spawner: sp, Post: post, Tokens: &tokens{}})
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan struct{})
-		go func() {
-			_ = d.Run(ctx)
-			close(done)
-		}()
-		return d, func() {
-			cancel()
-			<-done
-		}
-	}
-
+	socket := startSupervisor(t)
+	station := stations(t, socket)
 	before := &poster{}
 	d, restart := station(before)
 	f := &fixture{d: d, post: before}
@@ -90,14 +50,7 @@ func TestOpenRequestSurvivesRestart(t *testing.T) {
 		_ = d2.Stop(context.Background(), id)
 		stop()
 	})
-	waitFor(t, "the session taken over, waiting", func() bool {
-		for _, s := range d2.Sessions(context.Background()) {
-			if s.SessionID == id && s.Status == "waiting" {
-				return true
-			}
-		}
-		return false
-	})
+	waitFor(t, "the session taken over, waiting", func() bool { return g.session(t, id).Status == "waiting" })
 	s := g.session(t, id)
 	if len(s.Requests) != 1 || s.Requests[0].Title != "git push -u origin fix-login" || string(s.Requests[0].ID) != string(acpID(t, asked.Message)) {
 		t.Fatalf("requests after the restart: %+v", s.Requests)
@@ -110,6 +63,56 @@ func TestOpenRequestSurvivesRestart(t *testing.T) {
 	}
 	if items := after.items(); len(items) == 0 || items[0].Seq <= asked.Seq {
 		t.Fatalf("seqs after the restart don't continue: %+v", items)
+	}
+}
+
+// startSupervisor runs a supervisor for the test and returns its socket.
+func startSupervisor(t *testing.T) string {
+	dir, err := os.MkdirTemp("", "sv") // short: a unix socket's path is limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "sessions.sock")
+	svCtx, svStop := context.WithCancel(context.Background())
+	svDone := make(chan struct{})
+	go func() {
+		_ = supervisor.Serve(svCtx, socket, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		close(svDone)
+	}()
+	t.Cleanup(func() {
+		svStop()
+		<-svDone
+		os.RemoveAll(dir)
+	})
+	waitFor(t, "the supervisor", func() bool { return supervisor.Available(context.Background(), socket) })
+	return socket
+}
+
+// stations starts a station's driver posting to post, its sessions held by the supervisor on socket, run through
+// the fake ACP agent that asks for permission on "ask"; the func it returns stops it. All share one registry.
+func stations(t *testing.T, socket string) func(post *poster) (*Driver, func()) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	root, logFile := filepath.Join(base, "projects"), filepath.Join(base, "received.jsonl")
+	_ = os.MkdirAll(root, 0o755)
+	reg := &agent.Registry{Path: filepath.Join(base, "data", "sessions.json")}
+	exe, _ := os.Executable()
+	sc, _ := json.Marshal(fakeagent.Script{Prompts: map[string][]fakeagent.Step{"ask": {{Say: "about to push"}, {Permission: "git push -u origin fix-login"}}}})
+	return func(post *poster) (*Driver, func()) {
+		sp := supervisor.Dial(socket)
+		runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{root},
+			Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + logFile, fakeagent.EnvScript + "=" + string(sc)}}, sp)
+		d := New(Options{Registry: reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{root},
+			History: streamjson.TranscriptHistory(base), Spawner: sp, Post: post, Tokens: &tokens{}})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			_ = d.Run(ctx)
+			close(done)
+		}()
+		return d, func() {
+			cancel()
+			<-done
+		}
 	}
 }
 

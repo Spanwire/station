@@ -262,7 +262,7 @@ func (t *Translator) controlRequest(l line) ([]acp.Message, [][]byte, error) {
 	return []acp.Message{m}, nil, nil
 }
 
-// ask is Claude's AskUserQuestion as an ACP form: one field per question, q1, q2, …
+// ask is Claude's AskUserQuestion as an ACP form: one field per question, named q1, q2 and so on.
 func (t *Translator) ask(requestID string, id json.RawMessage, toolUseID string, input json.RawMessage) acp.Message {
 	var in struct {
 		Questions []question `json:"questions"`
