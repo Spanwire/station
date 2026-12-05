@@ -56,7 +56,7 @@ type Driven interface {
 	Replay(ctx context.Context, sessionID string, afterSeq int64) (wire.ReplayResult, error)
 	Stop(ctx context.Context, sessionID string) error
 	Remove(ctx context.Context, sessionID string) error
-	Settings(ctx context.Context, a wire.SettingsArgs) (wire.SettingsResult, error)
+	Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error)
 }
 
 // errNotDriving answers a driven session's command on a station without a driver.

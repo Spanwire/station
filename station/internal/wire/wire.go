@@ -90,7 +90,8 @@ type StationLimits struct {
 	Roots              []string `json:"roots"`
 }
 
-// SettingsArgs sets what Spanwire configures of a driven station; a field left out stays as it is.
+// SettingsArgs sets what Spanwire configures of a driven station; a field left out stays as it is. The result is
+// the StationSettings that hold; a field beyond the machine owner's limits refuses the whole command.
 type SettingsArgs struct {
 	AllowSlashCommands *bool    `json:"allowSlashCommands,omitempty"`
 	AllowBypass        *bool    `json:"allowBypass,omitempty"`
@@ -104,18 +105,6 @@ type StationSettings struct {
 	AllowBypass        bool     `json:"allowBypass"`
 	DefaultMode        string   `json:"defaultMode"`
 	Roots              []string `json:"roots"`
-}
-
-// SettingRefusal says why one field of a settings command was not set.
-type SettingRefusal struct {
-	Field  string `json:"field"`
-	Reason string `json:"reason"`
-}
-
-// SettingsResult answers the settings command: what holds now, and the fields refused.
-type SettingsResult struct {
-	Settings StationSettings  `json:"settings"`
-	Refused  []SettingRefusal `json:"refused"`
 }
 
 type Session struct {

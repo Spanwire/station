@@ -922,12 +922,12 @@ func TestSettingsWithinLimits(t *testing.T) {
 	sub := filepath.Join(f.root, "sub")
 	_ = os.MkdirAll(sub, 0o755)
 	r, err := f.d.Settings(context.Background(), wire.SettingsArgs{AllowBypass: no(), AllowSlashCommands: no(), DefaultMode: str("plan"), Roots: []string{sub}})
-	if err != nil || len(r.Refused) != 0 {
-		t.Fatalf("%+v %v", r, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	want := wire.StationSettings{DefaultMode: "plan", Roots: []string{sub}}
-	if !reflect.DeepEqual(r.Settings, want) {
-		t.Fatalf("settings %+v", r.Settings)
+	if !reflect.DeepEqual(r, want) {
+		t.Fatalf("settings %+v", r)
 	}
 	st := f.d.Station()
 	if st.AllowBypass || st.AllowSlashCommands || st.DefaultMode != "plan" || !reflect.DeepEqual(st.Roots, []string{sub}) ||
@@ -961,30 +961,26 @@ func TestSettingsWithinLimits(t *testing.T) {
 	}
 }
 
-// A settings command that asks for more than the owner allows is refused for that field, with the reason; the
-// fields within the limits are set.
+// A settings command that asks for more than the owner allows is refused, with the reason for each field, and
+// changes nothing.
 func TestSettingsBeyondLimitsRefused(t *testing.T) {
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.NoSlashCommands = true })
-	r, err := f.d.Settings(context.Background(), wire.SettingsArgs{AllowBypass: yes(), AllowSlashCommands: yes(), DefaultMode: str(agent.BypassMode),
+	before := f.d.current()
+	_, err := f.d.Settings(context.Background(), wire.SettingsArgs{AllowBypass: yes(), AllowSlashCommands: yes(), DefaultMode: str(agent.BypassMode),
 		Roots: []string{"/"}})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, agent.ErrRefused) || !strings.HasPrefix(err.Error(), "refused: ") {
+		t.Fatalf("not refused: %v", err)
 	}
-	fields := map[string]string{}
-	for _, x := range r.Refused {
-		fields[x.Field] = x.Reason
-	}
-	for _, k := range []string{"allowBypass", "allowSlashCommands", "defaultMode", "roots"} {
-		if fields[k] == "" {
-			t.Errorf("%s not refused: %+v", k, r.Refused)
+	for _, k := range []string{"allowBypass:", "allowSlashCommands:", "defaultMode:", "roots:"} {
+		if !strings.Contains(err.Error(), k) {
+			t.Errorf("no reason for %s in %v", k, err)
 		}
 	}
-	if s := r.Settings; s.AllowBypass || s.AllowSlashCommands || s.DefaultMode != agent.DefaultMode || !reflect.DeepEqual(s.Roots, []string{f.root}) {
-		t.Fatalf("settings %+v", s)
+	if _, err := f.d.Settings(context.Background(), wire.SettingsArgs{AllowBypass: yes(), DefaultMode: str("plan")}); err == nil {
+		t.Fatal("a command with one field beyond the limits was carried out")
 	}
-	r, _ = f.d.Settings(context.Background(), wire.SettingsArgs{AllowBypass: yes(), DefaultMode: str("plan")})
-	if len(r.Refused) != 1 || r.Refused[0].Field != "allowBypass" || r.Settings.DefaultMode != "plan" {
-		t.Fatalf("%+v", r)
+	if s := f.d.current(); !reflect.DeepEqual(s, before) {
+		t.Fatalf("a refused command changed the settings: %+v", s)
 	}
 }
 

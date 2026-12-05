@@ -7,15 +7,15 @@
     "doneAfterMinutes": 120,
     "allowBypass": false,
     "allowSlashCommands": true,
+    "defaultMode": "auto",
     "runner": "acp",
     "runnerReason": "",
     "roots": [
       "/home/you/projects"
     ],
-    "defaultMode": "auto",
     "limits": {
-      "allowBypass": false,
       "allowSlashCommands": true,
+      "allowBypass": false,
       "roots": [
         "/home/you/projects"
       ]

@@ -220,6 +220,7 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"command-acp-set-mode.json": true, "command-acp-answer-permission.json": true, "command-acp-answer-elicitation.json": true,
 		"result-acp-refused.json": true, "command-history.json": true, "result-history.json": true, "command-replay.json": true,
 		"result-replay-oldest.json": true, "acp-batch.json": true, "session-token-request.json": true, "session-token-result.json": true, "snapshot-driven.json": true,
+		"command-settings.json": true, "result-settings.json": true, "result-settings-refused.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {
@@ -345,6 +346,21 @@ func TestProtocol4Fixtures(t *testing.T) {
 	}
 	if data, _ = json.Marshal(Ok(oldest.Result)); !jsonEqual(t, data, fixture(t, "result-replay-oldest.json")) {
 		t.Fatalf("Ok(ReplayResult) = %s", data)
+	}
+
+	roundTrip(t, "command-settings.json", &c)
+	var sa SettingsArgs
+	strict(t, c.Args, &sa)
+	if c.Action != ActionSettings || sa.AllowSlashCommands == nil || !*sa.AllowSlashCommands || sa.DefaultMode == nil || *sa.DefaultMode != "acceptEdits" || len(sa.Roots) != 1 {
+		t.Fatalf("settings %+v", sa)
+	}
+	var set struct {
+		OK     bool            `json:"ok"`
+		Result StationSettings `json:"result"`
+	}
+	strict(t, fixture(t, "result-settings.json"), &set)
+	if data, _ = json.Marshal(Ok(set.Result)); !jsonEqual(t, data, fixture(t, "result-settings.json")) {
+		t.Fatalf("Ok(StationSettings) = %s", data)
 	}
 
 	var b ACPBatch

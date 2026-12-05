@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -75,16 +76,17 @@ func (d *Driver) loadSettings() wire.StationSettings {
 	return s
 }
 
-// Settings carries out Spanwire's settings command: each field it names is set, or refused with the reason when it
-// asks for more than the machine's owner allows; the others stay. The result holds what holds now.
-func (d *Driver) Settings(ctx context.Context, a wire.SettingsArgs) (wire.SettingsResult, error) {
+// Settings carries out Spanwire's settings command: the fields it names are set, a field left out stays. A field that
+// asks for more than the machine's owner allows refuses the whole command, with the reasons, and changes nothing.
+// The result is what holds now.
+func (d *Driver) Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error) {
 	lim := d.limits()
 	d.setMu.Lock()
 	next := d.set
 	next.Roots = append([]string{}, d.set.Roots...)
-	refused := []wire.SettingRefusal{}
+	var refused []string
 	no := func(field, format string, args ...any) {
-		refused = append(refused, wire.SettingRefusal{Field: field, Reason: fmt.Sprintf(format, args...)})
+		refused = append(refused, field+": "+fmt.Sprintf(format, args...))
 	}
 	if a.AllowSlashCommands != nil {
 		if *a.AllowSlashCommands && !lim.AllowSlashCommands {
@@ -105,7 +107,7 @@ func (d *Driver) Settings(ctx context.Context, a wire.SettingsArgs) (wire.Settin
 		for _, r := range a.Roots {
 			real, err := agent.CheckFolder(r, lim.Roots)
 			if err != nil {
-				no("roots", "%s: a folder must lie in one of the folders the machine's owner allows (%v)", r, err)
+				no("roots", "%s is not under a folder this machine allows (%s)", r, strings.Join(lim.Roots, ", "))
 				roots = nil
 				break
 			}
@@ -132,9 +134,13 @@ func (d *Driver) Settings(ctx context.Context, a wire.SettingsArgs) (wire.Settin
 	if next.DefaultMode == agent.BypassMode && !next.AllowBypass {
 		next.DefaultMode = agent.DefaultMode
 	}
+	if len(refused) > 0 {
+		d.setMu.Unlock()
+		return wire.StationSettings{}, fmt.Errorf("%w: %s", agent.ErrRefused, strings.Join(refused, "; "))
+	}
 	if err := d.saveSettings(next); err != nil {
 		d.setMu.Unlock()
-		return wire.SettingsResult{}, err
+		return wire.StationSettings{}, err
 	}
 	bypassOff := d.set.AllowBypass && !next.AllowBypass
 	d.set = next
@@ -150,7 +156,7 @@ func (d *Driver) Settings(ctx context.Context, a wire.SettingsArgs) (wire.Settin
 		d.mu.Unlock()
 	}
 	d.o.Changed()
-	return wire.SettingsResult{Settings: d.current(), Refused: refused}, nil
+	return d.current(), nil
 }
 
 // saveSettings keeps the settings in the station's data folder, readable by its user only. They hold no secret.
