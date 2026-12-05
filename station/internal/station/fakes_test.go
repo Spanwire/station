@@ -1,0 +1,171 @@
+package station
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// fakeBuilder returns the snapshot it holds and records whether each build asked for a fresh list.
+type fakeBuilder struct {
+	mu     sync.Mutex
+	reason string
+	builds []bool
+}
+
+func (b *fakeBuilder) Build(_ context.Context, fresh bool) wire.Snapshot {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.builds = append(b.builds, fresh)
+	return wire.Snapshot{Sessions: []wire.Session{{SessionID: "s", StateReason: b.reason}}, At: time.Now().String()}
+}
+
+func (b *fakeBuilder) set(reason string) {
+	b.mu.Lock()
+	b.reason = reason
+	b.mu.Unlock()
+}
+
+func (b *fakeBuilder) freshBuilds() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, f := range b.builds {
+		if f {
+			n++
+		}
+	}
+	return n
+}
+
+// fakeHub opens one "stream" (onOpen once), hands the test a way to send commands, and records posts.
+type fakeHub struct {
+	mu        sync.Mutex
+	snapshots []wire.Snapshot
+	results   map[string][]wire.Result
+	failNext  int // snapshot posts to fail
+	commands  chan wire.Command
+	postedCtx []error // ctx.Err() of result posts when they ran
+}
+
+func newHub() *fakeHub {
+	return &fakeHub{results: map[string][]wire.Result{}, commands: make(chan wire.Command)}
+}
+
+func (h *fakeHub) Run(ctx context.Context, onOpen func(), onCommand func(wire.Command)) {
+	onOpen()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case c := <-h.commands:
+			onCommand(c)
+		}
+	}
+}
+
+func (h *fakeHub) PostSnapshot(_ context.Context, s wire.Snapshot) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.failNext > 0 {
+		h.failNext--
+		return errors.New("connection refused")
+	}
+	h.snapshots = append(h.snapshots, s)
+	return nil
+}
+
+func (h *fakeHub) PostResult(ctx context.Context, id string, r wire.Result) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.results[id] = append(h.results[id], r)
+	h.postedCtx = append(h.postedCtx, ctx.Err())
+	return nil
+}
+
+func (h *fakeHub) posted() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.snapshots)
+}
+
+func (h *fakeHub) resultsFor(id string) []wire.Result {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]wire.Result(nil), h.results[id]...)
+}
+
+// fakeActions counts calls; release, when set, blocks Do until closed.
+type fakeActions struct {
+	calls   atomic.Int32
+	release chan struct{}
+	ctxErr  atomic.Value
+}
+
+func (a *fakeActions) Do(ctx context.Context, c wire.Command) wire.Result {
+	a.calls.Add(1)
+	if a.release != nil {
+		<-a.release
+	}
+	a.ctxErr.Store(errors.New("nil"))
+	if ctx.Err() != nil {
+		a.ctxErr.Store(ctx.Err())
+	}
+	return wire.Ok(wire.StartResult{ShortID: "x"})
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+type harness struct {
+	loop    *Loop
+	builder *fakeBuilder
+	hub     *fakeHub
+	acts    *fakeActions
+	notify  func(fresh bool)
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
+func start(t *testing.T, every time.Duration, acts *fakeActions) *harness {
+	t.Helper()
+	h := &harness{builder: &fakeBuilder{reason: "a"}, hub: newHub(), acts: acts, done: make(chan struct{})}
+	ready := make(chan struct{})
+	h.loop = &Loop{
+		Builder: h.builder, Actions: acts, Hub: h.hub, Every: every,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Watch: func(ctx context.Context, notify func(bool)) error {
+			h.notify = notify
+			close(ready)
+			<-ctx.Done()
+			return nil
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h.cancel = cancel
+	go func() {
+		_ = h.loop.Run(ctx)
+		close(h.done)
+	}()
+	<-ready
+	t.Cleanup(func() {
+		cancel()
+		<-h.done
+	})
+	return h
+}
