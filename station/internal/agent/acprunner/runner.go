@@ -85,32 +85,37 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 	if err != nil {
 		return nil, err
 	}
-	key := "new-" + randomHex(8)
+	return r.launch(ctx, "new-"+randomHex(8), "", dir, func(s *session) error {
+		var res struct {
+			SessionID string     `json:"sessionId"`
+			Modes     *modeState `json:"modes"`
+		}
+		if err := s.call(ctx, "session/new", r.sessionParams(map[string]any{"cwd": dir, "mcpServers": mcpServers(spec.MCP)}), &res); err != nil {
+			return err
+		}
+		if !agent.ValidSessionID(res.SessionID) {
+			return fmt.Errorf("the adapter answered session/new with the session id %q", res.SessionID)
+		}
+		s.setID(res.SessionID, res.Modes)
+		return s.settle(ctx, spec.Mode, spec.Model, spec.RemoteControl, res.Modes)
+	})
+}
+
+// launch starts the adapter under key, initializes it and opens the session with handshake; a session that fails
+// to open is closed again.
+func (r *runner) launch(ctx context.Context, key, id, dir string, handshake func(*session) error) (agent.Session, error) {
 	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: r.env()})
 	if err != nil {
 		return nil, err
 	}
-	s := newSession(proc, key, "")
-	fail := func(err error) (agent.Session, error) {
+	s := newSession(proc, key, id)
+	err = s.initialize(ctx, r.cfg.Version)
+	if err == nil {
+		err = handshake(s)
+	}
+	if err != nil {
 		_ = s.Close(context.WithoutCancel(ctx))
 		return nil, err
-	}
-	if err := s.initialize(ctx, r.cfg.Version); err != nil {
-		return fail(err)
-	}
-	var res struct {
-		SessionID string     `json:"sessionId"`
-		Modes     *modeState `json:"modes"`
-	}
-	if err := s.call(ctx, "session/new", r.sessionParams(map[string]any{"cwd": dir, "mcpServers": mcpServers(spec.MCP)}), &res); err != nil {
-		return fail(err)
-	}
-	if !agent.ValidSessionID(res.SessionID) {
-		return fail(fmt.Errorf("the adapter answered session/new with the session id %q", res.SessionID))
-	}
-	s.setID(res.SessionID, res.Modes)
-	if err := s.settle(ctx, spec.Mode, spec.Model, spec.RemoteControl, res.Modes); err != nil {
-		return fail(err)
 	}
 	return s, nil
 }
@@ -124,29 +129,17 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 	if err != nil {
 		return nil, err
 	}
-	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: spec.SessionID, Argv: r.cfg.Command, Dir: dir, Env: r.env()})
-	if err != nil {
-		return nil, err
-	}
-	s := newSession(proc, spec.SessionID, spec.SessionID)
-	fail := func(err error) (agent.Session, error) {
-		_ = s.Close(context.WithoutCancel(ctx))
-		return nil, err
-	}
-	if err := s.initialize(ctx, r.cfg.Version); err != nil {
-		return fail(err)
-	}
-	var res struct {
-		Modes *modeState `json:"modes"`
-	}
-	if err := s.call(ctx, "session/resume", r.sessionParams(map[string]any{"sessionId": spec.SessionID, "cwd": dir, "mcpServers": mcpServers(spec.MCP)}), &res); err != nil {
-		return fail(err)
-	}
-	s.setID(spec.SessionID, res.Modes)
-	if err := s.settle(ctx, spec.Mode, spec.Model, spec.RemoteControl, res.Modes); err != nil {
-		return fail(err)
-	}
-	return s, nil
+	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, func(s *session) error {
+		var res struct {
+			Modes *modeState `json:"modes"`
+		}
+		params := r.sessionParams(map[string]any{"sessionId": spec.SessionID, "cwd": dir, "mcpServers": mcpServers(spec.MCP)})
+		if err := s.call(ctx, "session/resume", params, &res); err != nil {
+			return err
+		}
+		s.setID(spec.SessionID, res.Modes)
+		return s.settle(ctx, spec.Mode, spec.Model, spec.RemoteControl, res.Modes)
+	})
 }
 
 func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq int64) (agent.Session, error) {
@@ -191,86 +184,79 @@ type modeState struct {
 
 // session is a driven session through the adapter: the process's lines are ACP already.
 type session struct {
-	proc agent.Proc
-	key  string
-	pipe *agent.Pipe
-	done chan struct{}
+	*agent.ProcSession
+	key string
 
-	mu       sync.Mutex
-	id       string
-	modes    []string
-	next     int64
-	calls    map[string]chan acp.Message
-	quiet    atomic.Bool // while the station settles the session: what the agent says to the station's commands is not relayed
-	err      error
-	detached bool
+	mu    sync.Mutex
+	id    string
+	modes []string
+	next  int64
+	calls map[string]chan acp.Message
+	quiet atomic.Bool // while the station settles the session: what the agent says to the station's commands is not relayed
+	ended bool        // the process ended: no more calls
 }
 
 func newSession(proc agent.Proc, key, id string) *session {
-	s := &session{proc: proc, key: key, id: id, pipe: agent.NewPipe(), done: make(chan struct{}), calls: map[string]chan acp.Message{}}
+	s := &session{ProcSession: agent.NewProcSession(proc), key: key, id: id, calls: map[string]chan acp.Message{}}
 	go s.read()
 	return s
 }
 
 func (s *session) read() {
-	for l := range s.proc.Lines() {
-		m, err := acp.Parse(l.Data)
-		if err != nil {
-			continue // not ACP: the adapter's stdout carries nothing else; skipped, never relayed
-		}
-		if m.IsResponse() {
-			s.mu.Lock()
-			ch, ok := s.calls[acp.IDKey(m.ID)]
-			delete(s.calls, acp.IDKey(m.ID))
-			s.mu.Unlock()
-			if ok {
-				ch <- m
-				continue
-			}
-		}
-		if s.quiet.Load() && chatter(m) {
-			s.pipe.Put(agent.Item{Seq: l.Seq, Last: true}) // handled, nothing for the client
-			continue
-		}
-		s.pipe.Put(agent.Item{Seq: l.Seq, Last: true, Message: m})
+	for l := range s.Proc.Lines() {
+		s.route(l)
 	}
+	s.End(s.endCalls)
+}
+
+// route takes one line of the adapter: the answer to one of the station's calls goes to it; what the adapter says
+// to the station's settings is handled, with nothing for the client; the rest goes to the driver.
+func (s *session) route(l agent.Line) {
+	m, err := acp.Parse(l.Data)
+	if err != nil {
+		return // not ACP: the adapter's stdout carries nothing else; skipped, never relayed
+	}
+	if m.IsResponse() && s.answered(m) {
+		return
+	}
+	if s.quiet.Load() && chatter(m) {
+		s.Pipe.Put(agent.Item{Seq: l.Seq, Last: true}) // handled, nothing for the client
+		return
+	}
+	s.Pipe.Put(agent.Item{Seq: l.Seq, Last: true, Message: m})
+}
+
+// answered passes an answer to the call waiting for it; false when none waits.
+func (s *session) answered(m acp.Message) bool {
 	s.mu.Lock()
-	detached := s.detached
+	ch, ok := s.calls[acp.IDKey(m.ID)]
+	delete(s.calls, acp.IDKey(m.ID))
 	s.mu.Unlock()
-	if !detached {
-		<-s.proc.Done()
+	if ok {
+		ch <- m
 	}
+	return ok
+}
+
+// endCalls ends the station's calls still waiting for an answer: none will come.
+func (s *session) endCalls() {
 	s.mu.Lock()
-	if detached {
-		s.err = errors.New("detached")
-	} else if err := s.proc.ExitErr(); err != nil {
-		s.err = err
-	} else {
-		s.err = errors.New("the agent exited")
-	}
+	defer s.mu.Unlock()
+	s.ended = true
 	for k, ch := range s.calls {
 		close(ch)
 		delete(s.calls, k)
 	}
-	s.mu.Unlock()
-	s.pipe.Close()
-	close(s.done)
 }
 
 // call sends one of the station's own requests and waits for its answer, decoding the result into out.
 func (s *session) call(ctx context.Context, method string, params any, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, HandshakeTimeout)
 	defer cancel()
-	s.mu.Lock()
-	if s.err != nil {
-		s.mu.Unlock()
-		return s.err
+	id, ch, err := s.open()
+	if err != nil {
+		return err
 	}
-	s.next++
-	id := acp.StationID(s.next)
-	ch := make(chan acp.Message, 1)
-	s.calls[acp.IDKey(id)] = ch
-	s.mu.Unlock()
 	m, err := acp.NewRequest(id, method, params)
 	if err != nil {
 		return err
@@ -280,16 +266,7 @@ func (s *session) call(ctx context.Context, method string, params any, out any) 
 	}
 	select {
 	case r, ok := <-ch:
-		if !ok {
-			return fmt.Errorf("%s: the agent ended: %v", method, s.Err())
-		}
-		if r.Error != nil {
-			return fmt.Errorf("%s: %s", method, r.Error.Message)
-		}
-		if out != nil && len(r.Result) > 0 {
-			return json.Unmarshal(r.Result, out)
-		}
-		return nil
+		return result(method, r, ok, out, s.Err)
 	case <-ctx.Done():
 		s.mu.Lock()
 		delete(s.calls, acp.IDKey(id))
@@ -298,12 +275,40 @@ func (s *session) call(ctx context.Context, method string, params any, out any) 
 	}
 }
 
+// open is the id of a new call and the channel its answer comes on; an error once the process ended.
+func (s *session) open() (json.RawMessage, chan acp.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return nil, nil, s.Err()
+	}
+	s.next++
+	id := acp.StationID(s.next)
+	ch := make(chan acp.Message, 1)
+	s.calls[acp.IDKey(id)] = ch
+	return id, ch, nil
+}
+
+// result decodes a call's answer into out; ok false means the agent ended first, with the reason why.
+func result(method string, r acp.Message, ok bool, out any, why func() error) error {
+	if !ok {
+		return fmt.Errorf("%s: the agent ended: %v", method, why())
+	}
+	if r.Error != nil {
+		return fmt.Errorf("%s: %s", method, r.Error.Message)
+	}
+	if out != nil && len(r.Result) > 0 {
+		return json.Unmarshal(r.Result, out)
+	}
+	return nil
+}
+
 func (s *session) write(m acp.Message) error {
 	data, err := m.Marshal()
 	if err != nil {
 		return err
 	}
-	return s.proc.Write(data)
+	return s.Proc.Write(data)
 }
 
 // initialize declares form elicitation (so questions arrive) and subagents; never fs or terminal.
@@ -388,35 +393,6 @@ func (s *session) Modes() []string {
 }
 
 func (s *session) Send(_ context.Context, m acp.Message) error { return s.write(m) }
-
-func (s *session) Messages() <-chan agent.Item { return s.pipe.Out() }
-
-func (s *session) Done() <-chan struct{} { return s.done }
-
-func (s *session) Err() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.err
-}
-
-func (s *session) Close(context.Context) error {
-	err := agent.Terminate(s.proc, agent.KillAfter)
-	select {
-	case <-s.done:
-	case <-time.After(15 * time.Second):
-	}
-	return err
-}
-
-func (s *session) Pin(lineSeq int64) error   { return s.proc.Pin(lineSeq) }
-func (s *session) Unpin(lineSeq int64) error { return s.proc.Unpin(lineSeq) }
-
-func (s *session) Detach() {
-	s.mu.Lock()
-	s.detached = true
-	s.mu.Unlock()
-	s.proc.Detach()
-}
 
 // chatter is what the adapter says in answer to the station's settings ("Remote Control is off"): text for a
 // person who typed the command, which nobody did.

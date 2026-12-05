@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
-	"time"
 
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
@@ -154,59 +152,41 @@ func newUUID() string {
 }
 
 type session struct {
-	proc agent.Proc
-	id   string
-	tr   *Translator
-	pipe *agent.Pipe
-	done chan struct{}
-
-	mu       sync.Mutex
-	err      error
-	detached bool
+	*agent.ProcSession
+	id string
+	tr *Translator
 }
 
 func newSession(proc agent.Proc, id string) *session {
-	s := &session{proc: proc, id: id, tr: NewTranslator(id), pipe: agent.NewPipe(), done: make(chan struct{})}
+	s := &session{ProcSession: agent.NewProcSession(proc), id: id, tr: NewTranslator(id)}
 	go s.read()
 	return s
 }
 
 func (s *session) read() {
-	for l := range s.proc.Lines() {
-		msgs, replies, err := s.tr.ToACP(l.Data)
-		if err != nil {
-			continue // not stream-json: skipped, never relayed
-		}
-		for _, r := range replies {
-			_ = s.proc.Write(r)
-		}
-		if len(msgs) == 0 {
-			// nothing for the client, but the line is handled: an empty item carries its seq
-			s.pipe.Put(agent.Item{Seq: l.Seq, Last: true})
-			continue
-		}
-		for i, m := range msgs {
-			s.pipe.Put(agent.Item{Seq: l.Seq, Last: i == len(msgs)-1, Message: m})
-		}
+	for l := range s.Proc.Lines() {
+		s.line(l)
 	}
-	s.mu.Lock()
-	detached := s.detached
-	s.mu.Unlock()
-	if !detached {
-		<-s.proc.Done()
+	s.End(nil)
+}
+
+// line translates one of Claude Code's lines into items; a line with nothing for the client is handled still: an
+// empty item carries its seq.
+func (s *session) line(l agent.Line) {
+	msgs, replies, err := s.tr.ToACP(l.Data)
+	if err != nil {
+		return // not stream-json: skipped, never relayed
 	}
-	s.mu.Lock()
-	switch {
-	case detached:
-		s.err = errors.New("detached")
-	case s.proc.ExitErr() != nil:
-		s.err = s.proc.ExitErr()
-	default:
-		s.err = errors.New("the agent exited")
+	for _, r := range replies {
+		_ = s.Proc.Write(r)
 	}
-	s.mu.Unlock()
-	s.pipe.Close()
-	close(s.done)
+	if len(msgs) == 0 {
+		s.Pipe.Put(agent.Item{Seq: l.Seq, Last: true})
+		return
+	}
+	for i, m := range msgs {
+		s.Pipe.Put(agent.Item{Seq: l.Seq, Last: i == len(msgs)-1, Message: m})
+	}
 }
 
 func (s *session) ID() string      { return s.id }
@@ -219,40 +199,12 @@ func (s *session) Send(_ context.Context, m acp.Message) error {
 		return err
 	}
 	for _, r := range replies {
-		s.pipe.Put(agent.Item{Message: r})
+		s.Pipe.Put(agent.Item{Message: r})
 	}
 	for _, l := range lines {
-		if err := s.proc.Write(l); err != nil {
+		if err := s.Proc.Write(l); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (s *session) Messages() <-chan agent.Item { return s.pipe.Out() }
-func (s *session) Done() <-chan struct{}       { return s.done }
-
-func (s *session) Err() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.err
-}
-
-func (s *session) Close(context.Context) error {
-	err := agent.Terminate(s.proc, agent.KillAfter)
-	select {
-	case <-s.done:
-	case <-time.After(15 * time.Second):
-	}
-	return err
-}
-
-func (s *session) Pin(lineSeq int64) error   { return s.proc.Pin(lineSeq) }
-func (s *session) Unpin(lineSeq int64) error { return s.proc.Unpin(lineSeq) }
-
-func (s *session) Detach() {
-	s.mu.Lock()
-	s.detached = true
-	s.mu.Unlock()
-	s.proc.Detach()
 }

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -34,7 +35,6 @@ func TranscriptHistory(configDir string) History {
 		if limit <= 0 {
 			limit = HistoryLimit
 		}
-		limit = min(limit, HistoryMaxLimit)
 		f, err := os.Open(claude.FindTranscript(configDir, folder, sessionID))
 		if errors.Is(err, os.ErrNotExist) {
 			return page, nil // nothing written yet
@@ -43,45 +43,14 @@ func TranscriptHistory(configDir string) History {
 			return page, err
 		}
 		defer f.Close()
-		info, err := f.Stat()
+		lines, oldest, err := readPage(ctx, f, before, min(limit, HistoryMaxLimit))
 		if err != nil {
 			return page, err
-		}
-		end := info.Size()
-		if before != nil {
-			b, err := strconv.ParseInt(*before, 10, 64)
-			if err != nil || b < 0 || b > end {
-				return page, fmt.Errorf("%q is not a cursor of this history", *before)
-			}
-			end = b
-		}
-		type line struct {
-			at   int64
-			data []byte
-		}
-		var lines []line // newest first
-		count := 0
-		oldest := end
-		err = linesBackward(f, end, func(at int64, data []byte) bool {
-			if ctx.Err() != nil {
-				return false
-			}
-			n := len(entriesOf(data))
-			lines = append(lines, line{at, append([]byte(nil), data...)})
-			oldest = at
-			count += n
-			return count < limit
-		})
-		if err != nil {
-			return page, err
-		}
-		if ctx.Err() != nil {
-			return page, ctx.Err()
 		}
 		tr := NewTranslator(sessionID)
 		tr.History = true
 		for i := len(lines) - 1; i >= 0; i-- {
-			page.Entries = append(page.Entries, translate(tr, lines[i].data)...)
+			page.Entries = append(page.Entries, translate(tr, lines[i])...)
 		}
 		if oldest > 0 {
 			c := strconv.FormatInt(oldest, 10)
@@ -89,6 +58,38 @@ func TranscriptHistory(configDir string) History {
 		}
 		return page, nil
 	}
+}
+
+// readPage reads the transcript's lines backwards from before (its end when nil) until they hold limit entries:
+// the lines, newest first, and the offset of the oldest.
+func readPage(ctx context.Context, f *os.File, before *string, limit int) ([][]byte, int64, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	end := info.Size()
+	if before != nil {
+		b, err := strconv.ParseInt(*before, 10, 64)
+		if err != nil || b < 0 || b > end {
+			return nil, 0, fmt.Errorf("%q is not a cursor of this history", *before)
+		}
+		end = b
+	}
+	var lines [][]byte
+	count, oldest := 0, end
+	err = linesBackward(f, end, func(at int64, data []byte) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		lines = append(lines, append([]byte(nil), data...))
+		oldest = at
+		count += len(entriesOf(data))
+		return count < limit
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return lines, oldest, ctx.Err()
 }
 
 // entriesOf is a cheap guess whether a line yields entries, to count a page while reading backwards.
@@ -117,23 +118,31 @@ func translate(tr *Translator, data []byte) []wire.HistoryEntry {
 	}
 	var out []wire.HistoryEntry
 	for _, m := range msgs {
-		var p struct {
-			Update map[string]any `json:"update"`
+		if u := entryUpdate(m); u != nil {
+			out = append(out, wire.HistoryEntry{At: l.Timestamp, Update: u})
 		}
-		if m.Method != "session/update" || json.Unmarshal(m.Params, &p) != nil || p.Update == nil {
-			continue
-		}
-		cut := false
-		for k, v := range p.Update {
-			p.Update[k] = truncateStrings(v, &cut)
-		}
-		if cut {
-			p.Update["truncated"] = true
-		}
-		u, _ := json.Marshal(p.Update)
-		out = append(out, wire.HistoryEntry{At: l.Timestamp, Update: u})
 	}
 	return out
+}
+
+// entryUpdate is a session/update's update for a history entry, its long texts cut and marked truncated; nil for
+// any other message.
+func entryUpdate(m acp.Message) json.RawMessage {
+	var p struct {
+		Update map[string]any `json:"update"`
+	}
+	if m.Method != "session/update" || json.Unmarshal(m.Params, &p) != nil || p.Update == nil {
+		return nil
+	}
+	cut := false
+	for k, v := range p.Update {
+		p.Update[k] = truncateStrings(v, &cut)
+	}
+	if cut {
+		p.Update["truncated"] = true
+	}
+	u, _ := json.Marshal(p.Update)
+	return u
 }
 
 // truncateStrings cuts every string over HistoryMaxText characters to a preview.
@@ -173,20 +182,28 @@ func linesBackward(r io.ReaderAt, end int64, fn func(at int64, data []byte) bool
 			return err
 		}
 		copy(buf[n:], carry)
-		for {
-			i := bytes.LastIndexByte(buf, '\n')
-			if i < 0 {
-				break
-			}
-			if line := buf[i+1:]; len(bytes.TrimSpace(line)) > 0 && !fn(pos+int64(i)+1, line) {
-				return nil
-			}
-			buf = buf[:i]
+		var more bool
+		if carry, more = eachLineBackward(buf, pos, fn); !more {
+			return nil
 		}
-		carry = buf
 	}
 	if len(bytes.TrimSpace(carry)) > 0 {
 		fn(0, carry)
 	}
 	return nil
+}
+
+// eachLineBackward calls fn for each whole line of buf (read at pos), last first; it returns the part before the
+// first newline, which goes on in the block before, and false once fn said stop.
+func eachLineBackward(buf []byte, pos int64, fn func(at int64, data []byte) bool) ([]byte, bool) {
+	for {
+		i := bytes.LastIndexByte(buf, '\n')
+		if i < 0 {
+			return buf, true
+		}
+		if line := buf[i+1:]; len(bytes.TrimSpace(line)) > 0 && !fn(pos+int64(i)+1, line) {
+			return nil, false
+		}
+		buf = buf[:i]
+	}
 }
