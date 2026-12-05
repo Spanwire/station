@@ -441,3 +441,51 @@ func TestBypassModeStopsSession(t *testing.T) {
 		t.Fatal("the turn was not cancelled")
 	}
 }
+
+// The agent numbers its requests afresh in every process; the station prefixes them with the process's generation,
+// so a request after a resume never has the id of one Spanwire saw answered before, and the answer reaches the
+// agent with the id it gave.
+func TestRequestIDsDifferAcrossResume(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"ask": {{Permission: "git push"}}}}, false)
+	id := f.start(t, "")
+	ids := []string{}
+	for round, rid := range []string{"sw-1", "sw-2"} {
+		f.send(t, id, prompt(id, rid, "ask"))
+		waitFor(t, "waiting", func() bool { return f.session(t, id).Status == "waiting" })
+		r := f.session(t, id).Requests[0]
+		ids = append(ids, string(r.ID))
+		f.send(t, id, acp.Response(r.ID, json.RawMessage(`{"outcome":{"outcome":"selected","optionId":"allow-once"}}`)))
+		waitFor(t, "the agent's answer", func() bool {
+			n := 0
+			for _, it := range f.post.items() {
+				if strings.Contains(string(it.Message), "permission: ") {
+					n++
+				}
+			}
+			return n == round+1
+		})
+		waitFor(t, "idle", func() bool { return f.session(t, id).Status == "idle" })
+		if round == 0 {
+			if err := f.d.Stop(context.Background(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if ids[0] == ids[1] {
+		t.Fatalf("the same request id after a resume: %s", ids[0])
+	}
+	posted := 0
+	for _, it := range f.post.items() {
+		m, _ := acp.Parse(it.Message)
+		if m.Method == agent.MethodRequestPermission {
+			posted++
+			if !strings.HasPrefix(string(m.ID), `"`) || !strings.HasSuffix(string(m.ID), `:1001"`) {
+				t.Fatalf("posted id %s", m.ID)
+			}
+		}
+	}
+	data, _ := os.ReadFile(f.log)
+	if posted != 2 || strings.Count(string(data), `"id":1001,"result"`) != 2 {
+		t.Fatalf("posted %d requests; the agent got: %s", posted, data)
+	}
+}

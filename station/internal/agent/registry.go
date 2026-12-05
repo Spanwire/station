@@ -35,6 +35,9 @@ type Entry struct {
 	ProcKey string `json:"procKey,omitempty"`
 	LineSeq int64  `json:"lineSeq,omitempty"`
 	Seq     int64  `json:"seq,omitempty"`
+	// Gen counts the session's processes (1 for the first, one more per resume): the agent numbers its requests
+	// afresh in each, so the station prefixes their ids with it.
+	Gen int64 `json:"gen,omitempty"`
 }
 
 type registryFile struct {

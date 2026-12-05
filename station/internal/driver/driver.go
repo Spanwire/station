@@ -124,6 +124,7 @@ type live struct {
 	seq      int64 // the last seq given
 	lineSeq  int64 // the last process line handled whole
 	replayTo int64 // lines up to here came before the station took the process over: pinned, relayed already
+	gen      int64 // the process's generation: the prefix of the agent's request ids
 	ring     []wire.ACPItem
 	prompts  map[string]string        // open prompts by id: their text
 	requests map[string]*openRequest  // open agent requests by id
@@ -141,7 +142,18 @@ type live struct {
 type openRequest struct {
 	msg  acp.Message
 	req  wire.Request
-	line int64 // the process line it came in, pinned while it is open
+	line int64           // the process line it came in, pinned while it is open
+	orig json.RawMessage // the id the agent gave it; msg and req carry it with the generation
+}
+
+// genID is the id the station relays an agent's request with: the process's generation, a colon and the agent's id
+// (a string's text, a number's digits), so ids stay unique across the session's processes.
+func genID(gen int64, id json.RawMessage) json.RawMessage {
+	var s string
+	if json.Unmarshal(id, &s) != nil {
+		s = acp.IDKey(id)
+	}
+	return json.RawMessage(strconv.Quote(strconv.FormatInt(gen, 10) + ":" + s))
 }
 
 // queued is a message waiting to be posted, or the mark that a process line is handled whole once what came
@@ -152,6 +164,7 @@ type queued struct {
 	size      int
 	lineSeq   int64 // > 0: line handled whole, at seq seqAt
 	seqAt     int64
+	gen       int64 // of the process the line came from
 }
 
 // New is a driver; Run starts its work.
@@ -237,7 +250,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	}
 	real, _ := agent.CheckFolder(folder, d.o.Roots)
 	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: real, Agent: "claude-code", Runner: runner.Name(), Mode: mode, Model: a.Model,
-		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey()}
+		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1}
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)
 		return wire.StartResult{}, err
@@ -269,7 +282,7 @@ func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) er
 
 // adopt follows a session with a process.
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
-	l := &live{sess: sess, agent: a, seq: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, prompts: map[string]string{}, requests: map[string]*openRequest{},
+	l := &live{sess: sess, agent: a, seq: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now()}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
@@ -324,15 +337,18 @@ func (d *Driver) handle(id string, l *live, it agent.Item) (pin int64) {
 	if it.Seq > 0 && it.Seq <= l.replayTo {
 		// a pinned line, handed over again after a restart: its request is open, and Spanwire has it already
 		if m.IsRequest() && (m.Method == agent.MethodRequestPermission || m.Method == agent.MethodElicitationCreate) {
+			orig := m.ID
+			m.ID = genID(l.gen, orig)
 			d.track(id, l, m)
-			l.requests[acp.IDKey(m.ID)].line = it.Seq
+			r := l.requests[acp.IDKey(m.ID)]
+			r.line, r.orig = it.Seq, orig
 		}
 		return 0
 	}
 	mark := func() {
 		if it.Last && it.Seq > 0 {
 			l.lineSeq = it.Seq
-			d.queue = append(d.queue, queued{sessionID: id, lineSeq: it.Seq, seqAt: l.seq})
+			d.queue = append(d.queue, queued{sessionID: id, lineSeq: it.Seq, seqAt: l.seq, gen: l.gen})
 		}
 	}
 	if m.JSONRPC == "" { // a line that says nothing to the client
@@ -353,12 +369,19 @@ func (d *Driver) handle(id string, l *live, it agent.Item) (pin int64) {
 		mark()
 		return
 	}
+	orig := m.ID
+	if m.IsRequest() {
+		m.ID = genID(l.gen, orig)
+	}
 	d.track(id, l, m)
 	d.enqueue(id, l, m)
 	mark()
-	if r := l.requests[acp.IDKey(m.ID)]; m.IsRequest() && r != nil && it.Seq > 0 {
-		r.line = it.Seq
-		return it.Seq
+	if r := l.requests[acp.IDKey(m.ID)]; m.IsRequest() && r != nil {
+		r.orig = orig
+		if it.Seq > 0 {
+			r.line = it.Seq
+			return it.Seq
+		}
 	}
 	return 0
 }
@@ -625,6 +648,9 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 		d.status(l)
 		release := r != nil && r.line > 0 && !l.holds(r.line)
 		d.mu.Unlock()
+		if r != nil && r.orig != nil {
+			checked.ID = r.orig // the agent's own id, without the generation
+		}
 		if err := l.sess.Send(ctx, checked); err != nil {
 			return err
 		}
@@ -679,6 +705,7 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	d.mu.Unlock()
 	e, err = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
 		e.Stopped, e.StoppedReason, e.ProcKey, e.LineSeq = false, "", sess.ProcKey(), 0
+		e.Gen = max(e.Gen, 1) + 1
 	})
 	if err != nil {
 		_ = sess.Close(ctx)
@@ -909,16 +936,16 @@ func (d *Driver) flush(ctx context.Context) error {
 
 // persist notes per session the last line handled whole and its seq, so a restarted station attaches there.
 func (d *Driver) persist(taken []queued) {
-	type mark struct{ line, seq int64 }
+	type mark struct{ line, seq, gen int64 }
 	marks := map[string]mark{}
 	for _, q := range taken {
 		if q.lineSeq > 0 {
-			marks[q.sessionID] = mark{q.lineSeq, q.seqAt}
+			marks[q.sessionID] = mark{q.lineSeq, q.seqAt, q.gen}
 		}
 	}
 	for id, m := range marks {
 		_, err := d.o.Registry.Update(id, func(e *agent.Entry) {
-			if !e.Stopped {
+			if !e.Stopped && max(e.Gen, 1) == m.gen { // not a mark of a process the session has since left
 				e.LineSeq, e.Seq = m.line, m.seq
 			}
 		})
