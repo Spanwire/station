@@ -50,6 +50,10 @@ var ConfigOptions = []string{"model", "effort"}
 // BypassMode is the mode that never asks: offered only with allowBypass in the station's configuration.
 const BypassMode = "bypassPermissions"
 
+// BypassOptions are the answers to leaving plan mode that switch the session to bypassPermissions (the adapter's
+// ExitPlanMode options): refused like the mode itself.
+var BypassOptions = []string{"exit-plan-bypass", "exit-plan-clear-bypass"}
+
 // DefaultMode is the mode a driven session starts in when none is chosen.
 const DefaultMode = "auto"
 
@@ -270,6 +274,9 @@ func (f Filter) answer(m acp.Message, pending PendingRequests) (acp.Message, err
 		case "selected":
 			if !slices.Contains(permissionOptions(req), r.Outcome.OptionID) {
 				return acp.Message{}, refuse("the permission request offered no option %q", r.Outcome.OptionID)
+			}
+			if slices.Contains(BypassOptions, r.Outcome.OptionID) && !f.AllowBypass {
+				return acp.Message{}, refuse("leaving plan mode for %s is off on this station; its owner can allow it with --allow-bypass", BypassMode)
 			}
 			result = map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": r.Outcome.OptionID}}
 		default:

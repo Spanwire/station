@@ -134,6 +134,7 @@ type live struct {
 	status   string
 	since    time.Time
 	closing  bool
+	why      string        // why the station stopped it, when it did on its own
 	gone     chan struct{} // closed once its end is handled
 }
 
@@ -323,7 +324,7 @@ func (d *Driver) handle(id string, l *live, it agent.Item) (pin int64) {
 	if it.Seq > 0 && it.Seq <= l.replayTo {
 		// a pinned line, handed over again after a restart: its request is open, and Spanwire has it already
 		if m.IsRequest() && (m.Method == agent.MethodRequestPermission || m.Method == agent.MethodElicitationCreate) {
-			d.track(l, m)
+			d.track(id, l, m)
 			l.requests[acp.IDKey(m.ID)].line = it.Seq
 		}
 		return 0
@@ -352,7 +353,7 @@ func (d *Driver) handle(id string, l *live, it agent.Item) (pin int64) {
 		mark()
 		return
 	}
-	d.track(l, m)
+	d.track(id, l, m)
 	d.enqueue(id, l, m)
 	mark()
 	if r := l.requests[acp.IDKey(m.ID)]; m.IsRequest() && r != nil && it.Seq > 0 {
@@ -395,7 +396,7 @@ func (d *Driver) enqueue(id string, l *live, m acp.Message) {
 }
 
 // track keeps what the snapshot says about the session up to date. With d.mu held.
-func (d *Driver) track(l *live, m acp.Message) {
+func (d *Driver) track(id string, l *live, m acp.Message) {
 	now := d.o.Now()
 	switch {
 	case m.IsResponse():
@@ -438,6 +439,10 @@ func (d *Driver) track(l *live, m acp.Message) {
 			if u.CurrentModeID != "" {
 				l.mode = u.CurrentModeID
 			}
+			if u.CurrentModeID == agent.BypassMode && !d.o.AllowBypass && l.why == "" {
+				l.why = "stopped: the agent switched to " + agent.BypassMode + ", which this station does not allow"
+				go d.halt(id, l)
+			}
 		case "usage_update":
 			if u.Size > 0 {
 				l.usage = &wire.Usage{Used: u.Used, Size: u.Size}
@@ -476,6 +481,27 @@ func (d *Driver) status(l *live) {
 	}
 }
 
+// halt cancels the session's turn and stops it, when it got where the station doesn't let it go.
+func (d *Driver) halt(id string, l *live) {
+	d.o.Log.Error("driven session stopped: it switched to a mode this station does not allow", "session", id, "mode", agent.BypassMode)
+	if cancel, err := acp.NewNotification(agent.MethodCancel, map[string]string{"sessionId": id}); err == nil {
+		_ = l.sess.Send(context.Background(), cancel)
+	}
+	// the turn ends on the cancel, as far as the agent manages within a few seconds
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		d.mu.Lock()
+		working := len(l.prompts) > 0
+		d.mu.Unlock()
+		if !working {
+			break
+		}
+	}
+	d.mu.Lock()
+	l.closing = true
+	d.mu.Unlock()
+	_ = l.sess.Close(context.Background())
+}
+
 // sent notes a prompt going to the agent: the session works, and the page sees the person's words, which the
 // agent does not echo.
 func (d *Driver) sent(id string, l *live, m acp.Message, text string) {
@@ -504,6 +530,9 @@ func (d *Driver) ended(id string, l *live) {
 	}
 	if closing {
 		reason = "stopped"
+	}
+	if l.why != "" {
+		reason = l.why
 	}
 	unanswered := ""
 	for key, text := range l.prompts {

@@ -123,6 +123,25 @@ func TestInboundBypassOnlyWhenAllowed(t *testing.T) {
 }
 
 // What is relayed is rebuilt from the fields the filter checked: anything else in the params never reaches the agent.
+// Leaving plan mode for bypass is the same as switching to it: refused unless the station allows bypass.
+func TestExitPlanBypassOnlyWhenAllowed(t *testing.T) {
+	open := pending{"43": msg(t, `{"jsonrpc":"2.0","id":43,"method":"session/request_permission","params":{"sessionId":"`+sid+`","toolCall":{"toolCallId":"t2","title":"Ready to code?"},"options":[{"optionId":"exit-plan-bypass","name":"Yes, bypass","kind":"allow_always"},{"optionId":"exit-plan-clear-bypass","name":"Yes, clear and bypass","kind":"allow_always"},{"optionId":"exit-plan-auto","name":"Yes, auto","kind":"allow_always"}]}}`)}
+	answer := func(option string) acp.Message {
+		return msg(t, `{"jsonrpc":"2.0","id":43,"result":{"outcome":{"outcome":"selected","optionId":"`+option+`"}}}`)
+	}
+	for _, o := range []string{"exit-plan-bypass", "exit-plan-clear-bypass"} {
+		if _, err := (Filter{}).Inbound(answer(o), sid, open); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s relayed without allowBypass: %v", o, err)
+		}
+		if _, err := (Filter{AllowBypass: true}).Inbound(answer(o), sid, open); err != nil {
+			t.Errorf("%s refused with allowBypass: %v", o, err)
+		}
+	}
+	if _, err := (Filter{}).Inbound(answer("exit-plan-auto"), sid, open); err != nil {
+		t.Errorf("exit-plan-auto refused: %v", err)
+	}
+}
+
 func TestInboundRebuildsParams(t *testing.T) {
 	in := msg(t, `{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"`+sid+`","prompt":[{"type":"text","text":"hi","_meta":{"x":1}}],"_meta":{"claudeCode":{"options":{"executable":"/bin/sh"}}}}}`)
 	out, err := (Filter{}).Inbound(in, sid, nil)

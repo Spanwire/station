@@ -297,3 +297,36 @@ func TestEnsureSkipsInstalledVersion(t *testing.T) {
 		t.Fatal("no node, no error")
 	}
 }
+
+// Without --allow-bypass the station tells the adapter to leave bypassPermissions out of the session, on new and on
+// resume: the adapter offers it otherwise, whatever modes the station allows.
+func TestBypassOffInSessionMeta(t *testing.T) {
+	const off = `"_meta":{"claudeCode":{"options":{"allowDangerouslySkipPermissions":false}}}`
+	for _, allow := range []bool{false, true} {
+		f := setup(t)
+		if allow {
+			exe, _ := os.Executable()
+			f.runner = New(Config{Command: []string{exe}, Claude: "/usr/local/bin/claude", Roots: []string{f.root}, AllowBypass: true,
+				Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log}}, f.sp)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		s, err := f.runner.Start(ctx, agent.StartSpec{Folder: f.root, Mode: "auto"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeSession(t, s)
+		r, err := f.runner.Resume(ctx, agent.ResumeSpec{SessionID: s.ID(), Folder: f.root, Mode: "auto"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeSession(t, r)
+		cancel()
+		got := f.received(t)
+		for _, name := range []string{"session/new", "session/resume"} {
+			ms := method(got, name)
+			if len(ms) != 1 || strings.Contains(string(ms[0].Params), off) == allow {
+				t.Errorf("allowBypass %v: %s %s", allow, name, ms[0].Params)
+			}
+		}
+	}
+}

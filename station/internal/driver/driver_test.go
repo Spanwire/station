@@ -424,3 +424,20 @@ func TestStartRefusesSlashCommand(t *testing.T) {
 		t.Fatalf("%d sessions", n)
 	}
 }
+
+// A session that reports bypassPermissions on a station that doesn't allow it is cancelled and stopped.
+func TestBypassModeStopsSession(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{
+		"go": {{Update: json.RawMessage(`{"sessionUpdate":"current_mode_update","currentModeId":"bypassPermissions"}`)}, {Sleep: 5000}},
+	}}, false)
+	id := f.start(t, "")
+	f.send(t, id, prompt(id, "sw-1", "go"))
+	waitFor(t, "stopped", func() bool { return f.session(t, id).Status == "stopped" })
+	if s := f.session(t, id); !strings.Contains(s.StoppedReason, agent.BypassMode) {
+		t.Fatalf("reason %q", s.StoppedReason)
+	}
+	data, _ := os.ReadFile(f.log)
+	if !strings.Contains(string(data), `"method":"session/cancel"`) {
+		t.Fatal("the turn was not cancelled")
+	}
+}

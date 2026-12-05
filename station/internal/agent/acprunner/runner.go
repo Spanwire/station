@@ -102,7 +102,7 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 		SessionID string     `json:"sessionId"`
 		Modes     *modeState `json:"modes"`
 	}
-	if err := s.call(ctx, "session/new", map[string]any{"cwd": dir, "mcpServers": mcpServers(spec.MCP)}, &res); err != nil {
+	if err := s.call(ctx, "session/new", r.sessionParams(map[string]any{"cwd": dir, "mcpServers": mcpServers(spec.MCP)}), &res); err != nil {
 		return fail(err)
 	}
 	if !agent.ValidSessionID(res.SessionID) {
@@ -139,7 +139,7 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 	var res struct {
 		Modes *modeState `json:"modes"`
 	}
-	if err := s.call(ctx, "session/resume", map[string]any{"sessionId": spec.SessionID, "cwd": dir, "mcpServers": mcpServers(spec.MCP)}, &res); err != nil {
+	if err := s.call(ctx, "session/resume", r.sessionParams(map[string]any{"sessionId": spec.SessionID, "cwd": dir, "mcpServers": mcpServers(spec.MCP)}), &res); err != nil {
 		return fail(err)
 	}
 	s.setID(spec.SessionID, res.Modes)
@@ -156,6 +156,16 @@ func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq
 	}
 	s := newSession(proc, procKey, sessionID)
 	return s, nil
+}
+
+// sessionParams adds, on a station that doesn't allow bypass, the adapter's switch that leaves bypassPermissions out
+// of the session (its modes and its "exit plan mode" options): the adapter offers it unless told so, on every new
+// and resumed session.
+func (r *runner) sessionParams(p map[string]any) map[string]any {
+	if !r.cfg.AllowBypass {
+		p["_meta"] = map[string]any{"claudeCode": map[string]any{"options": map[string]any{"allowDangerouslySkipPermissions": false}}}
+	}
+	return p
 }
 
 func mcpServers(m *wire.SessionMCP) []any {
