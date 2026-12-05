@@ -219,7 +219,7 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"command-start-driven.json": true, "result-start-driven.json": true, "command-acp-prompt.json": true, "command-acp-cancel.json": true,
 		"command-acp-set-mode.json": true, "command-acp-answer-permission.json": true, "command-acp-answer-elicitation.json": true,
 		"result-acp-refused.json": true, "command-history.json": true, "result-history.json": true, "command-replay.json": true,
-		"acp-batch.json": true, "session-token-request.json": true, "session-token-result.json": true, "snapshot-driven.json": true,
+		"result-replay-oldest.json": true, "acp-batch.json": true, "session-token-request.json": true, "session-token-result.json": true, "snapshot-driven.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {
@@ -334,6 +334,17 @@ func TestProtocol4Fixtures(t *testing.T) {
 	strict(t, c.Args, &rp)
 	if c.Action != ActionReplay || rp.AfterSeq != 41 {
 		t.Fatalf("replay %+v", rp)
+	}
+	var oldest struct {
+		OK     bool         `json:"ok"`
+		Result ReplayResult `json:"result"`
+	}
+	strict(t, fixture(t, "result-replay-oldest.json"), &oldest)
+	if !oldest.OK || oldest.Result.OldestSeq == nil || *oldest.Result.OldestSeq != 4 {
+		t.Fatalf("replay result %+v", oldest)
+	}
+	if data, _ = json.Marshal(Ok(oldest.Result)); !jsonEqual(t, data, fixture(t, "result-replay-oldest.json")) {
+		t.Fatalf("Ok(ReplayResult) = %s", data)
 	}
 
 	var b ACPBatch
