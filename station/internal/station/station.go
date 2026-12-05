@@ -191,21 +191,7 @@ func (l *Loop) Run(ctx context.Context) error {
 	defer wg.Wait() // commands run on, detached from ctx: a wake cut off halfway would leave its session stopped
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	if l.Watch != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := l.Watch(ctx, func(fresh bool) { l.send(false, fresh) }); err != nil {
-				l.Log.Error("cannot watch Claude Code's files; sending snapshots every 30 s only", "error", err)
-			}
-		}()
-	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		l.Hub.Run(ctx, func() { l.send(true, false) }, func(c wire.Command) { l.handle(ctx, &wg, c) })
-	}()
+	l.listen(ctx, &wg)
 
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -236,6 +222,24 @@ func (l *Loop) Run(ctx context.Context) error {
 			l.Posted(s)
 		}
 	}
+}
+
+// listen watches Claude Code's files and connects to Spanwire for commands, each until ctx is done.
+func (l *Loop) listen(ctx context.Context, wg *sync.WaitGroup) {
+	if l.Watch != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := l.Watch(ctx, func(fresh bool) { l.send(false, fresh) }); err != nil {
+				l.Log.Error("cannot watch Claude Code's files; sending snapshots every 30 s only", "error", err)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		l.Hub.Run(ctx, func() { l.send(true, false) }, func(c wire.Command) { l.handle(ctx, wg, c) })
+	}()
 }
 
 // handle carries out a command once. A command Spanwire sends again (after a reconnect, say) is not carried out
