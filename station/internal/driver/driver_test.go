@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -907,4 +908,106 @@ func TestHistorySeqIsPosted(t *testing.T) {
 	if err != nil || page.Seq == nil || *page.Seq != 14 {
 		t.Fatalf("seq %v (%v)", page.Seq, err)
 	}
+}
+
+func yes() *bool           { b := true; return &b }
+func no() *bool            { b := false; return &b }
+func str(s string) *string { return &s }
+
+// Spanwire's settings narrow what the station allows, are kept (0600) and hold for new starts; the snapshot reports
+// them and the owner's limits.
+func TestSettingsWithinLimits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	f := setup(t, fakeagent.Script{}, true, func(o *Options) { o.SettingsPath = path })
+	sub := filepath.Join(f.root, "sub")
+	_ = os.MkdirAll(sub, 0o755)
+	r, err := f.d.Settings(context.Background(), wire.SettingsArgs{AllowBypass: no(), AllowSlashCommands: no(), DefaultMode: str("plan"), Roots: []string{sub}})
+	if err != nil || len(r.Refused) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	want := wire.StationSettings{DefaultMode: "plan", Roots: []string{sub}}
+	if !reflect.DeepEqual(r.Settings, want) {
+		t.Fatalf("settings %+v", r.Settings)
+	}
+	st := f.d.Station()
+	if st.AllowBypass || st.AllowSlashCommands || st.DefaultMode != "plan" || !reflect.DeepEqual(st.Roots, []string{sub}) ||
+		st.Limits == nil || !st.Limits.AllowBypass || !st.Limits.AllowSlashCommands || !reflect.DeepEqual(st.Limits.Roots, []string{f.root}) {
+		t.Fatalf("snapshot %+v limits %+v", st, st.Limits)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("stored %v %v", info, err)
+	}
+	if _, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: "hi", Name: "x", DrivenStart: &wire.DrivenStart{Driven: true, Folder: &f.root}}); !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("started outside the set roots: %v", err)
+	}
+	if _, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: "/help", Name: "x", DrivenStart: &wire.DrivenStart{Driven: true}}); !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("a slash command with them off: %v", err)
+	}
+	res, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: "hi", Name: "x", DrivenStart: &wire.DrivenStart{Driven: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := f.d.entry(res.SessionID); e.Mode != "plan" || e.Folder != sub {
+		t.Fatalf("started in %s, %s", e.Mode, e.Folder)
+	}
+	again := New(Options{Registry: f.reg, Roots: []string{f.root}, AllowBypass: true, SettingsPath: path})
+	if s := again.current(); !reflect.DeepEqual(s, want) {
+		t.Fatalf("after a restart %+v", s)
+	}
+	// the owner narrowed the limits since: the stored settings are held to them
+	narrower := New(Options{Registry: f.reg, Roots: []string{sub}, NoSlashCommands: true, SettingsPath: path})
+	if s := narrower.current(); s.AllowSlashCommands || !reflect.DeepEqual(s.Roots, []string{sub}) {
+		t.Fatalf("held to narrower limits %+v", s)
+	}
+}
+
+// A settings command that asks for more than the owner allows is refused for that field, with the reason; the
+// fields within the limits are set.
+func TestSettingsBeyondLimitsRefused(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.NoSlashCommands = true })
+	r, err := f.d.Settings(context.Background(), wire.SettingsArgs{AllowBypass: yes(), AllowSlashCommands: yes(), DefaultMode: str(agent.BypassMode),
+		Roots: []string{"/"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]string{}
+	for _, x := range r.Refused {
+		fields[x.Field] = x.Reason
+	}
+	for _, k := range []string{"allowBypass", "allowSlashCommands", "defaultMode", "roots"} {
+		if fields[k] == "" {
+			t.Errorf("%s not refused: %+v", k, r.Refused)
+		}
+	}
+	if s := r.Settings; s.AllowBypass || s.AllowSlashCommands || s.DefaultMode != agent.DefaultMode || !reflect.DeepEqual(s.Roots, []string{f.root}) {
+		t.Fatalf("settings %+v", s)
+	}
+	r, _ = f.d.Settings(context.Background(), wire.SettingsArgs{AllowBypass: yes(), DefaultMode: str("plan")})
+	if len(r.Refused) != 1 || r.Refused[0].Field != "allowBypass" || r.Settings.DefaultMode != "plan" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// The filter reads the settings live: slash commands turned off refuse the next prompt of a running session, and
+// bypassPermissions turned off stops a session running in it.
+func TestSettingsHoldForRunningSessions(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, true)
+	id := f.start(t, "")
+	if _, err := f.d.Settings(context.Background(), wire.SettingsArgs{AllowSlashCommands: no()}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := prompt(id, "sw-s1", "/plugin install x").Marshal()
+	if err := f.d.Send(context.Background(), id, raw); !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("a slash command after they were turned off: %v", err)
+	}
+	m, _ := acp.NewRequest(json.RawMessage(`"sw-m"`), agent.MethodSetMode, map[string]string{"sessionId": id, "modeId": agent.BypassMode})
+	f.send(t, id, m)
+	waitFor(t, "bypassPermissions", func() bool { return f.session(t, id).Mode == agent.BypassMode })
+	if _, err := f.d.Settings(context.Background(), wire.SettingsArgs{AllowBypass: no()}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "stopped", func() bool {
+		s := f.session(t, id)
+		return s.Status == "stopped" && strings.Contains(s.StoppedReason, agent.BypassMode)
+	})
 }

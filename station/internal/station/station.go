@@ -130,7 +130,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
-		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
+		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
 		Post: client, Tokens: client, Changed: changed, Log: log, AwaitListing: true,
 	})
 	if chosen == driver.RunnerInstalling {

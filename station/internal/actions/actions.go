@@ -56,6 +56,7 @@ type Driven interface {
 	Replay(ctx context.Context, sessionID string, afterSeq int64) (wire.ReplayResult, error)
 	Stop(ctx context.Context, sessionID string) error
 	Remove(ctx context.Context, sessionID string) error
+	Settings(ctx context.Context, a wire.SettingsArgs) (wire.SettingsResult, error)
 }
 
 // errNotDriving answers a driven session's command on a station without a driver.
@@ -131,6 +132,15 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 		return a.remove(ctx, args)
 	case wire.ActionRefresh:
 		return nil, nil
+	case wire.ActionSettings:
+		if a.Driven == nil {
+			return nil, errNotDriving
+		}
+		var args wire.SettingsArgs
+		if err := decode(c, &args); err != nil {
+			return nil, err
+		}
+		return a.Driven.Settings(ctx, args)
 	}
 	return nil, fmt.Errorf("this station does not know the action %q; update it if Spanwire is newer", c.Action)
 }

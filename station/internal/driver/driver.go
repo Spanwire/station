@@ -97,7 +97,8 @@ type Options struct {
 	AllowBypass  bool
 	// NoSlashCommands refuses prompts that start with "/" (the station's allowSlashCommands is false).
 	NoSlashCommands bool
-	AllowHTTP       bool // a session token's MCP address may be plain http as config.CheckURL allows it
+	AllowHTTP       bool   // a session token's MCP address may be plain http as config.CheckURL allows it
+	SettingsPath    string // where Spanwire's settings are kept; "" keeps them in memory only
 	// AwaitListing holds a session's messages until Listed says a snapshot listing it reached Spanwire, which drops
 	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
 	AwaitListing bool
@@ -112,8 +113,9 @@ type Options struct {
 
 // Driver runs the driven sessions. Safe for concurrent use.
 type Driver struct {
-	o      Options
-	filter agent.Filter
+	o     Options
+	setMu sync.RWMutex
+	set   wire.StationSettings // Spanwire's settings within the owner's limits (settings.go)
 
 	mu    sync.Mutex
 	live  map[string]*live
@@ -194,14 +196,19 @@ func New(o Options) *Driver {
 	if o.Changed == nil {
 		o.Changed = func() {}
 	}
-	return &Driver{o: o, filter: agent.Filter{AllowBypass: o.AllowBypass, NoSlashCommands: o.NoSlashCommands}, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
+	d := &Driver{o: o, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
+	d.set = d.loadSettings()
+	return d
 }
 
 // Station is what the snapshot says about driven sessions on this station.
 func (d *Driver) Station() *wire.DrivenStation {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return &wire.DrivenStation{AllowBypass: d.o.AllowBypass, AllowSlashCommands: !d.o.NoSlashCommands, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: append([]string{}, d.o.Roots...)}
+	set, lim := d.current(), d.limits()
+	return &wire.DrivenStation{AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
+		Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
+		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}}
 }
 
 // UseRunner ends "installing": new sessions start with name from now on (with a, when it is a runner the driver
@@ -275,22 +282,26 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if n := len([]rune(a.Prompt)); n > run.MaxText {
 		return wire.StartResult{}, fmt.Errorf("%w: the prompt has %d characters; the most a station passes on is %d", agent.ErrRefused, n, run.MaxText)
 	}
-	if err := d.filter.CheckPromptText(a.Prompt); err != nil {
+	set, filter := d.current(), d.filterNow()
+	if err := filter.CheckPromptText(a.Prompt); err != nil {
 		return wire.StartResult{}, err
 	}
 	mode := a.Mode
 	if mode == "" {
-		mode = agent.DefaultMode
+		mode = set.DefaultMode
 	}
-	if err := d.filter.CheckMode(mode); err != nil {
+	if err := filter.CheckMode(mode); err != nil {
 		return wire.StartResult{}, err
 	}
 	folder := ""
 	if a.Folder != nil {
 		folder = *a.Folder
 	}
-	if folder == "" && len(d.o.Roots) > 0 {
-		folder = d.o.Roots[0]
+	if folder == "" && len(set.Roots) > 0 {
+		folder = set.Roots[0]
+	}
+	if _, err := agent.CheckFolder(folder, set.Roots); err != nil {
+		return wire.StartResult{}, err
 	}
 	d.mu.Lock()
 	name := d.o.Runner
@@ -419,7 +430,7 @@ func (d *Driver) handle(id string, l *live, it agent.Item) (pin int64) {
 		mark()
 		return
 	}
-	relay, reply := d.filter.Outbound(m)
+	relay, reply := d.filterNow().Outbound(m)
 	if reply != nil {
 		go func() { _ = l.sess.Send(context.Background(), *reply) }()
 	}
@@ -529,7 +540,7 @@ func (d *Driver) track(id string, l *live, m acp.Message) {
 				l.mode = u.CurrentModeID
 				go d.saveMode(id, l.mode)
 			}
-			if u.CurrentModeID == agent.BypassMode && !d.o.AllowBypass && l.why == "" {
+			if u.CurrentModeID == agent.BypassMode && !d.current().AllowBypass && l.why == "" {
 				l.why = "stopped: the agent switched to " + agent.BypassMode + ", which this station does not allow"
 				go d.halt(id, l)
 			}
@@ -674,7 +685,7 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 	if l == nil {
 		switch m.Method {
 		case agent.MethodPrompt:
-			if _, err := d.filter.Inbound(m, sessionID, pending(nil)); err != nil {
+			if _, err := d.filterNow().Inbound(m, sessionID, pending(nil)); err != nil {
 				return err
 			}
 			if l, err = d.resumeOnce(ctx, e); err != nil {
@@ -682,7 +693,7 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 			}
 		case agent.MethodSetMode, agent.MethodSetConfigOption:
 			// settings of a stopped session take effect when it is resumed
-			checked, err := d.filter.Inbound(m, sessionID, pending(nil))
+			checked, err := d.filterNow().Inbound(m, sessionID, pending(nil))
 			if err != nil {
 				return err
 			}
@@ -700,7 +711,7 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 		case agent.MethodCancel:
 			return nil
 		default:
-			_, err := d.filter.Inbound(m, sessionID, pending(nil))
+			_, err := d.filterNow().Inbound(m, sessionID, pending(nil))
 			if err == nil {
 				err = fmt.Errorf("%w: the session is stopped", agent.ErrRefused)
 			}
@@ -713,7 +724,7 @@ func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage
 		open[k] = r.msg
 	}
 	d.mu.Unlock()
-	checked, err := d.filter.Inbound(m, sessionID, open)
+	checked, err := d.filterNow().Inbound(m, sessionID, open)
 	if err != nil {
 		return err
 	}

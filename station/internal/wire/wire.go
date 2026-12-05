@@ -78,6 +78,44 @@ type DrivenStation struct {
 	Runner             string   `json:"runner"`       // "acp" or "stream-json"
 	RunnerReason       string   `json:"runnerReason"` // why it fell back to stream-json; "" otherwise
 	Roots              []string `json:"roots"`        // the folders a driven session may start in, or below
+	DefaultMode        string   `json:"defaultMode"`  // the mode a start without one gets
+	// Limits are the machine owner's: the settings command can't go beyond them.
+	Limits *StationLimits `json:"limits,omitempty"`
+}
+
+// StationLimits are what the machine's owner allows in the station's configuration.
+type StationLimits struct {
+	AllowBypass        bool     `json:"allowBypass"`
+	AllowSlashCommands bool     `json:"allowSlashCommands"`
+	Roots              []string `json:"roots"`
+}
+
+// SettingsArgs sets what Spanwire configures of a driven station; a field left out stays as it is.
+type SettingsArgs struct {
+	AllowSlashCommands *bool    `json:"allowSlashCommands,omitempty"`
+	AllowBypass        *bool    `json:"allowBypass,omitempty"`
+	DefaultMode        *string  `json:"defaultMode,omitempty"`
+	Roots              []string `json:"roots,omitempty"`
+}
+
+// StationSettings are what holds on a driven station: Spanwire's settings within the owner's limits.
+type StationSettings struct {
+	AllowSlashCommands bool     `json:"allowSlashCommands"`
+	AllowBypass        bool     `json:"allowBypass"`
+	DefaultMode        string   `json:"defaultMode"`
+	Roots              []string `json:"roots"`
+}
+
+// SettingRefusal says why one field of a settings command was not set.
+type SettingRefusal struct {
+	Field  string `json:"field"`
+	Reason string `json:"reason"`
+}
+
+// SettingsResult answers the settings command: what holds now, and the fields refused.
+type SettingsResult struct {
+	Settings StationSettings  `json:"settings"`
+	Refused  []SettingRefusal `json:"refused"`
 }
 
 type Session struct {
@@ -177,10 +215,11 @@ const (
 	ActionCleanup  = "cleanup"
 	ActionKillTmux = "kill_tmux"
 	ActionRefresh  = "refresh"
-	ActionRemove   = "remove"  // protocol 2
-	ActionACP      = "acp"     // protocol 4: one client→agent ACP message for a driven session
-	ActionHistory  = "history" // protocol 4: a page of a driven session's history
-	ActionReplay   = "replay"  // protocol 4: post a driven session's messages after a seq again
+	ActionRemove   = "remove"   // protocol 2
+	ActionACP      = "acp"      // protocol 4: one client→agent ACP message for a driven session
+	ActionHistory  = "history"  // protocol 4: a page of a driven session's history
+	ActionReplay   = "replay"   // protocol 4: post a driven session's messages after a seq again
+	ActionSettings = "settings" // protocol 4: what Spanwire configures of driven sessions, within the owner's limits
 )
 
 // Command is one `command` event of GET PathCommands.
