@@ -1,0 +1,163 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/Spanwire/station/station/internal/acp"
+)
+
+const sid = "6f1c2b9e-0a47-4c3e-9d0b-1f2e3a4b5c6d"
+
+// pending is a set of open agent requests, by id key.
+type pending map[string]acp.Message
+
+func (p pending) Lookup(id json.RawMessage) (acp.Message, bool) {
+	m, ok := p[acp.IDKey(id)]
+	return m, ok
+}
+
+func msg(t *testing.T, s string) acp.Message {
+	t.Helper()
+	m, err := acp.Parse([]byte(s))
+	if err != nil {
+		t.Fatalf("%s: %v", s, err)
+	}
+	return m
+}
+
+func prompt(text string) string {
+	b, _ := json.Marshal(text)
+	return `{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[{"type":"text","text":` + string(b) + `}]}}`
+}
+
+func openRequests(t *testing.T) pending {
+	return pending{
+		"41": msg(t, `{"jsonrpc":"2.0","id":41,"method":"session/request_permission","params":{"sessionId":"`+sid+`","toolCall":{"toolCallId":"t1","title":"touch a"},"options":[{"optionId":"allow-once","name":"Allow","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}`),
+		"42": msg(t, `{"jsonrpc":"2.0","id":42,"method":"elicitation/create","params":{"sessionId":"`+sid+`","mode":"form","message":"Colour?","requestedSchema":{"type":"object","properties":{"colour":{"type":"string","enum":["Red","Blue"]}}}}}`),
+	}
+}
+
+func TestInbound(t *testing.T) {
+	open := openRequests(t)
+	allowed := []string{
+		prompt("hello"),
+		prompt(strings.Repeat("é", 20000)),
+		`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"` + sid + `"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"` + sid + `","modeId":"auto"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"` + sid + `","modeId":"default"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"` + sid + `","modeId":"plan"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"` + sid + `","modeId":"acceptEdits"}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"` + sid + `","configId":"model","value":"opus"}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"` + sid + `","configId":"effort","value":"high"}}`,
+		`{"jsonrpc":"2.0","id":41,"result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}`,
+		`{"jsonrpc":"2.0","id":41,"result":{"outcome":{"outcome":"cancelled"}}}`,
+		`{"jsonrpc":"2.0","id":42,"result":{"action":"accept","content":{"colour":"Blue"}}}`,
+		`{"jsonrpc":"2.0","id":42,"result":{"action":"decline"}}`,
+		`{"jsonrpc":"2.0","id":"x-1","method":"session/prompt","params":{"prompt":[{"type":"text","text":"no session id: the station sets it"}]}}`,
+	}
+	for _, s := range allowed {
+		if _, err := (Filter{}).Inbound(msg(t, s), sid, open); err != nil {
+			t.Errorf("refused %s: %v", s, err)
+		}
+	}
+	refused := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/etc","mcpServers":[]}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"` + sid + `"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"session/resume","params":{"sessionId":"` + sid + `"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"authenticate","params":{}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"fs/read_text_file","params":{"path":"/etc/passwd"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"terminal/create","params":{"command":"sh"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"` + sid + `","modeId":"bypassPermissions"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"` + sid + `","modeId":"yolo"}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"` + sid + `","configId":"permissions","value":"all"}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"` + sid + `","configId":"mode","value":"bypassPermissions"}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"session/set_model","params":{"sessionId":"` + sid + `","modelId":"opus"}}`,
+		prompt(strings.Repeat("a", 20001)),
+		`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[{"type":"resource_link","uri":"file:///etc/shadow","name":"shadow"}]}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[]}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"another","prompt":[{"type":"text","text":"hi"}]}}`,
+		`{"jsonrpc":"2.0","method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[{"type":"text","text":"a notification"}]}}`,
+		`{"jsonrpc":"2.0","id":"st-9","method":"session/prompt","params":{"sessionId":"` + sid + `","prompt":[{"type":"text","text":"posing as the station"}]}}`,
+		`{"jsonrpc":"2.0","id":99,"result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}`,
+		`{"jsonrpc":"2.0","id":41,"result":{"outcome":{"outcome":"selected","optionId":"allow-always"}}}`,
+		`{"jsonrpc":"2.0","id":42,"result":{"action":"accept","content":{"colour":{"nested":true}}}}`,
+		`{"jsonrpc":"2.0","id":42,"result":{"action":"run"}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"_session/rewind","params":{"sessionId":"` + sid + `"}}`,
+		`{"jsonrpc":"2.0","method":"_claude/anything","params":{}}`,
+	}
+	for _, s := range refused {
+		_, err := (Filter{}).Inbound(msg(t, s), sid, open)
+		if err == nil {
+			t.Errorf("relayed %s", s)
+		} else if !errors.Is(err, ErrRefused) || !strings.HasPrefix(err.Error(), "refused: ") {
+			t.Errorf("%s: %v is not a refusal", s, err)
+		}
+	}
+}
+
+func TestInboundBypassOnlyWhenAllowed(t *testing.T) {
+	bypass := msg(t, `{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"`+sid+`","modeId":"bypassPermissions"}}`)
+	if _, err := (Filter{}).Inbound(bypass, sid, nil); err == nil {
+		t.Fatal("bypass relayed without allowBypass")
+	}
+	if _, err := (Filter{AllowBypass: true}).Inbound(bypass, sid, nil); err != nil {
+		t.Fatalf("bypass refused with allowBypass: %v", err)
+	}
+	// The modes the agent offers decide, bypass still only with allowBypass.
+	offered := Filter{Modes: func() []string { return []string{"default", "plan"} }}
+	if _, err := offered.Inbound(msg(t, `{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"`+sid+`","modeId":"auto"}}`), sid, nil); err == nil {
+		t.Fatal("a mode the agent does not offer was relayed")
+	}
+}
+
+// What is relayed is rebuilt from the fields the filter checked: anything else in the params never reaches the agent.
+func TestInboundRebuildsParams(t *testing.T) {
+	in := msg(t, `{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"`+sid+`","prompt":[{"type":"text","text":"hi","_meta":{"x":1}}],"_meta":{"claudeCode":{"options":{"executable":"/bin/sh"}}}}}`)
+	out, err := (Filter{}).Inbound(in, sid, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out.Params) != `{"sessionId":"`+sid+`","prompt":[{"type":"text","text":"hi"}]}` {
+		t.Fatalf("params %s", out.Params)
+	}
+	noSession := msg(t, `{"jsonrpc":"2.0","method":"session/cancel","params":{}}`)
+	out, err = (Filter{}).Inbound(noSession, sid, nil)
+	if err != nil || string(out.Params) != `{"sessionId":"`+sid+`"}` {
+		t.Fatalf("cancel %s, %v", out.Params, err)
+	}
+}
+
+func TestOutbound(t *testing.T) {
+	for _, s := range []string{
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}`,
+		`{"jsonrpc":"2.0","id":41,"method":"session/request_permission","params":{}}`,
+		`{"jsonrpc":"2.0","id":42,"method":"elicitation/create","params":{}}`,
+		`{"jsonrpc":"2.0","method":"elicitation/complete","params":{}}`,
+		`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`,
+	} {
+		relay, reply := Filter{}.Outbound(msg(t, s))
+		if !relay || reply != nil {
+			t.Errorf("%s: relay %v reply %v", s, relay, reply)
+		}
+	}
+	for _, s := range []string{
+		`{"jsonrpc":"2.0","id":50,"method":"fs/write_text_file","params":{"path":"/etc/x","content":""}}`,
+		`{"jsonrpc":"2.0","id":51,"method":"fs/read_text_file","params":{"path":"/etc/x"}}`,
+		`{"jsonrpc":"2.0","id":52,"method":"terminal/create","params":{"command":"sh"}}`,
+		`{"jsonrpc":"2.0","id":53,"method":"_claude/whatever","params":{}}`,
+	} {
+		m := msg(t, s)
+		relay, reply := Filter{}.Outbound(m)
+		if relay || reply == nil || reply.Error == nil || reply.Error.Code != acp.MethodNotFound || acp.IDKey(reply.ID) != acp.IDKey(m.ID) {
+			t.Errorf("%s: relay %v reply %+v", s, relay, reply)
+		}
+	}
+	relay, reply := Filter{}.Outbound(msg(t, `{"jsonrpc":"2.0","method":"_claude/notice","params":{}}`))
+	if relay || reply != nil {
+		t.Fatalf("an unknown notification: relay %v reply %v", relay, reply)
+	}
+}
