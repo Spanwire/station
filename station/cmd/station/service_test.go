@@ -430,7 +430,8 @@ func TestRunLeavesTheSessionsServiceAlone(t *testing.T) {
 			if err := runCmd([]string{"--config", path}); err != nil {
 				t.Fatal(err)
 			}
-			if want := map[bool]int{true: 1, false: 0}[c.fail]; tried != want {
+			want := map[bool]int{true: 1, false: 0}[c.fail]
+			if tried != want {
 				t.Fatalf("tried to install %d times, want %d", tried, want)
 			}
 			if len(services.ran) != 1 || services.ran[0].Sessions {

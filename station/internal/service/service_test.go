@@ -191,3 +191,10 @@ func TestServiceInstallsSecondUnit(t *testing.T) {
 	}
 	renderLaunchd(t, plist)
 }
+
+// go test is not started by systemd or launchd: the station counts as started from a terminal.
+func TestInteractive(t *testing.T) {
+	if !Interactive() {
+		t.Fatal("go test counts as run by the service manager")
+	}
+}
