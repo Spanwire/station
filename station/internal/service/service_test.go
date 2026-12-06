@@ -185,6 +185,10 @@ func TestServiceInstallsSecondUnit(t *testing.T) {
 	if strings.Contains(unit, "KillMode=process") || !strings.Contains(unit, "Restart=on-failure\n") {
 		t.Fatalf("unit:\n%s", unit)
 	}
+	// One session running out of memory must not stop every other session the supervisor holds.
+	if !strings.Contains(unit, "OOMPolicy=continue\n") {
+		t.Fatalf("the supervisor's unit stops all its sessions on one OOM kill:\n%s", unit)
+	}
 	plist, _ := s.configFor("darwin").Option["LaunchdConfig"].(string)
 	if strings.Contains(plist, "AbandonProcessGroup") {
 		t.Fatal("the supervisor's launchd agent abandons its processes")
