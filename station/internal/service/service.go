@@ -88,6 +88,9 @@ WantedBy=%s
 
 // sessionsUnit is the supervisor's unit. Unlike the station's, stopping it ends the driven sessions it holds
 // (nothing else could reach them); it restarts only after a failure, so a station upgrade does not restart it.
+//   - OOMPolicy=continue: the sessions and everything they run (test suites, browsers) share this unit's
+//     cgroup. With systemd's default (stop), the kernel's OOM killer taking one process stopped the whole
+//     unit and with it every session; now only the killed process is gone.
 const sessionsUnit = `[Unit]
 Description={{Description}}
 ConditionFileIsExecutable={{Path | cmdEscape}}
@@ -97,6 +100,7 @@ ExecStart={{Path | cmdEscape}}{{range Arguments}} {{. | cmd}}{{end}}
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
+OOMPolicy=continue
 {{range EnvVars}}{{.}}
 {{end}}
 [Install]
