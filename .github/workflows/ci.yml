@@ -20,7 +20,7 @@ jobs:
     steps:
       - id: select
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: MarcelBruckner-Homelab/self-hosted-runner-selector@v1
+        uses: Marceltov/self-hosted-runner-selector@v1
         with:
           org: Spanwire
           primary-labels: self-hosted,docker
