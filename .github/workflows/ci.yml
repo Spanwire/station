@@ -9,7 +9,7 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  # Checks and Unit Tests run on Spanwire's self-hosted runner (labels self-hosted and docker) while one is online,
+  # Checks, Unit Tests and goreleaser run on Spanwire's self-hosted runner (labels self-hosted and docker) while one is online,
   # and on ubuntu-latest otherwise, so they never queue for a runner that is off. Without RUNNER_CHECK_TOKEN the
   # selector falls back too. A pull request from a fork never asks: its code does not run on the self-hosted runner.
   choose-runner:
@@ -126,7 +126,8 @@ jobs:
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
   # The release, built but not published: a broken package or SBOM step shows here before a tag needs it.
   goreleaser:
-    runs-on: ubuntu-latest
+    needs: [choose-runner]
+    runs-on: ${{ fromJson(needs.choose-runner.outputs.runner) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
