@@ -16,6 +16,9 @@ import (
 // after that. A variable only so tests can shorten it.
 var EndWait = 10 * time.Second
 
+// endSignals are sent in turn until the process is gone.
+var endSignals = []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL}
+
 // takeOver carries out take_over (protocol 5, ADR 0014): a session started with claude in a terminal or with --bg
 // goes on as a driven session. Only a session `claude agents` lists, that is not in the middle of a turn, is taken
 // over; the driver checks the rest (mode, folder) before the terminal session's claude is ended.
@@ -58,7 +61,7 @@ func (a *Actions) end(ctx context.Context, ag claude.Agent) error {
 	if alive == nil {
 		alive = proc.OS{}.Alive
 	}
-	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+	for _, sig := range endSignals {
 		err := signal(ag.Pid, sig)
 		if err != nil {
 			if !alive(ag.Pid) {
