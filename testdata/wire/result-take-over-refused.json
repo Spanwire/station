@@ -1,0 +1,4 @@
+{
+  "ok": false,
+  "error": "refused: coordinator-05 is in the middle of a turn; take it over when it waits"
+}

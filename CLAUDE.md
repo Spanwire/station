@@ -9,9 +9,9 @@ Spanwire Station: the Go binary on each server that lets Spanwire start, wake, w
 
 ## Rules
 
-- Sessions start with `claude --bg` and are listed with `claude agents --json`; never drive a terminal or tmux to run Claude (ADR 0003). Driven sessions are the exception: the station runs them through the ACP adapter or stream-json, behind `internal/agent` (ADR 0012, 0013).
+- Sessions start with `claude --bg` and are listed with `claude agents --json`; never drive a terminal or tmux to run Claude (ADR 0003); `take_over` only ends a terminal session's `claude` (ADR 0014). Driven sessions are the exception: the station runs them through the ACP adapter or stream-json, behind `internal/agent` (ADR 0012, 0013).
 - Spanwire owns the wire. Its fixtures pin it; until Spanwire carries them, the copy in `testdata/wire/` does. A wire change goes to Spanwire first (ADR 0004).
-- A station carries out only its fixed actions (`start`, `stop`, `wake`, `remove`, `cleanup`, `kill_tmux`, `refresh`, `acp`, `history`, `replay`). Never add an action that takes a command or a path. `acp` relays ACP only through the filter (`internal/agent/filter.go`, ADR 0012); widen the filter only with a decision.
+- A station carries out only its fixed actions (`start`, `stop`, `wake`, `remove`, `cleanup`, `kill_tmux`, `refresh`, `acp`, `history`, `replay`, `settings`, `take_over`). Never add an action that takes a command or a path. `acp` relays ACP only through the filter (`internal/agent/filter.go`, ADR 0012); widen the filter only with a decision.
 - Every external command a station runs goes through `station/internal/run` as an argument vector, never a shell.
 - An agent token from Spanwire (`start`'s `mcp`, ADR 0011; a resume's session token, ADR 0012) goes only to that session's agent: never into a file (the registry included), a log or a result.
 - Code, identifiers, logs and docs are English.
