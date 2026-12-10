@@ -13,8 +13,8 @@ import (
 )
 
 // EndWait is how long a terminal session's claude has to end after SIGTERM before it gets SIGKILL, and as long again
-// after that.
-const EndWait = 10 * time.Second
+// after that. A variable only so tests can shorten it.
+var EndWait = 10 * time.Second
 
 // takeOver carries out take_over (protocol 5, ADR 0014): a session started with claude in a terminal or with --bg
 // goes on as a driven session. Only a session `claude agents` lists, that is not in the middle of a turn, is taken
@@ -59,9 +59,11 @@ func (a *Actions) end(ctx context.Context, ag claude.Agent) error {
 		alive = proc.OS{}.Alive
 	}
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-		if err := signal(ag.Pid, sig); err != nil && !alive(ag.Pid) {
-			return nil
-		} else if err != nil {
+		err := signal(ag.Pid, sig)
+		if err != nil {
+			if !alive(ag.Pid) {
+				return nil // it ended on its own meanwhile
+			}
 			return fmt.Errorf("ending %s's claude (pid %d): %w", ag.Name, ag.Pid, err)
 		}
 		if gone(ctx, ag.Pid, alive) {
