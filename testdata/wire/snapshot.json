@@ -14,6 +14,7 @@
       "state": "needs_you",
       "stateReason": "asked a question 3 h ago",
       "firstRequest": "Fix the login of the web app",
+      "activity": "Which branch should the fix go to?",
       "remoteUrl": "https://claude.ai/code/session_01TestTestTestTestTestTest",
       "tmux": "0:0.0",
       "clones": [
@@ -41,6 +42,7 @@
       "state": "working",
       "stateReason": "working for 2 min",
       "firstRequest": "Renew the certificates on the business server",
+      "activity": "Bash: certbot renew --dry-run",
       "remoteUrl": "https://claude.ai/code/session_01TestBackgroundTestTestTe",
       "tmux": null,
       "clones": []
@@ -58,6 +60,7 @@
       "state": "done",
       "stateReason": "idle for 5 h, nothing unsaved",
       "firstRequest": "Update the README of the backup scripts",
+      "activity": "Added the restore steps to the README.",
       "remoteUrl": "https://claude.ai/code/session_01TestStoppedTestTestTestT",
       "tmux": null,
       "clones": []
