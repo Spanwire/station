@@ -1,1 +1,1 @@
-{ "error": "This station speaks protocol 0; Spanwire needs 1 or newer. Update the station.", "minimumProtocol": 1, "protocol": 4 }
+{ "error": "This station speaks protocol 0; Spanwire needs 1 or newer. Update the station.", "minimumProtocol": 1, "protocol": 5 }
