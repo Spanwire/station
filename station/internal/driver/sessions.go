@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/Spanwire/station/station/internal/agent"
@@ -55,6 +56,33 @@ func (d *Driver) Stop(ctx context.Context, sessionID string) error {
 	case <-l.gone:
 	case <-ctx.Done():
 	}
+	return err
+}
+
+// Reload restarts the session's process and resumes it, so the agent reads its settings, plugins, skills and MCP
+// servers again; a stopped session is resumed. Refused while it works on a turn or waits on a request: a running turn
+// is lost on a resume (ADR 0013).
+func (d *Driver) Reload(ctx context.Context, sessionID string) error {
+	e, ok := d.entry(sessionID)
+	if !ok {
+		return ErrUnknown
+	}
+	d.mu.Lock()
+	l := d.live[sessionID]
+	busy := l != nil && (len(l.prompts) > 0 || len(l.requests) > 0)
+	d.mu.Unlock()
+	if busy {
+		return fmt.Errorf("%w: the session is working on a turn or waits on a request; reload it once it is idle", agent.ErrRefused)
+	}
+	if l != nil {
+		if err := d.Stop(ctx, sessionID); err != nil {
+			return err
+		}
+		if e, ok = d.entry(sessionID); !ok {
+			return ErrUnknown
+		}
+	}
+	_, err := d.resumeOnce(ctx, e)
 	return err
 }
 

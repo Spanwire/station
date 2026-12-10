@@ -221,6 +221,8 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"result-acp-refused.json": true, "command-history.json": true, "result-history.json": true, "command-replay.json": true,
 		"result-replay-oldest.json": true, "acp-batch.json": true, "session-token-request.json": true, "session-token-result.json": true, "snapshot-driven.json": true,
 		"command-settings.json": true, "result-settings.json": true, "result-settings-refused.json": true,
+		// protocol 5
+		"command-reload.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {

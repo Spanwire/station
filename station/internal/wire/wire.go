@@ -8,8 +8,9 @@ import "encoding/json"
 // Protocol 2 adds the remove action and has cleanup remove stopped sessions that are done.
 // Protocol 3 adds MCP to start: the session works on Spanwire as an agent (Spanwire ADR 0054).
 // Protocol 4 adds driven sessions: the station runs them and relays their ACP stream (ADR 0012).
+// Protocol 5 adds reload: a driven session's process restarts and resumes, reading its setup again (Spanwire #245).
 const (
-	Protocol       = 4
+	Protocol       = 5
 	ProtocolHeader = "Station-Protocol"
 )
 
@@ -209,6 +210,7 @@ const (
 	ActionHistory  = "history"  // protocol 4: a page of a driven session's history
 	ActionReplay   = "replay"   // protocol 4: post a driven session's messages after a seq again
 	ActionSettings = "settings" // protocol 4: what Spanwire configures of driven sessions, within the owner's limits
+	ActionReload   = "reload"   // protocol 5: restart a driven session's process and resume it
 )
 
 // Command is one `command` event of GET PathCommands.

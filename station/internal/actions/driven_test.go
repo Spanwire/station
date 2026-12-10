@@ -141,6 +141,21 @@ func TestHistoryAction(t *testing.T) {
 	}
 }
 
+func TestReloadAction(t *testing.T) {
+	f := withDriver(t)
+	f.startFixture(t)
+	var cmd wire.Command
+	fixture(t, "command-reload.json", &cmd)
+	// the fixture's session works on its first prompt: refused, since the turn would be lost (the driver's tests reload)
+	if r := f.a.Do(context.Background(), cmd); r.OK || !strings.HasPrefix(r.Error, "refused: ") {
+		t.Fatalf("reload while working: %+v", r)
+	}
+	cmd.Args = json.RawMessage(`{"sessionId":"00000000-0000-4000-8000-000000000000"}`)
+	if r := f.a.Do(context.Background(), cmd); r.OK || !strings.Contains(r.Error, "no driven session") {
+		t.Fatalf("unknown: %+v", r)
+	}
+}
+
 func TestDrivenWithoutDriver(t *testing.T) {
 	var cmd wire.Command
 	fixture(t, "command-acp-prompt.json", &cmd)
