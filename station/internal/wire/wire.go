@@ -10,8 +10,9 @@ import "encoding/json"
 // Protocol 4 adds driven sessions: the station runs them and relays their ACP stream (ADR 0012).
 // Protocol 5 adds take_over: a terminal session goes on as a driven one (ADR 0014).
 // Protocol 6 adds reload: a driven session's process restarts and resumes, reading its setup again (Spanwire #245).
+// Protocol 7 adds going on after /clear: the cleared session stops, a new one goes on from it (Spanwire #267, ADR 0015).
 const (
-	Protocol       = 6
+	Protocol       = 7
 	ProtocolHeader = "Station-Protocol"
 )
 
@@ -142,6 +143,7 @@ type Driven struct {
 	Subagents     []Subagent `json:"subagents"`
 	LastSeq       int64      `json:"lastSeq"` // the last seq posted
 	StoppedReason string     `json:"stoppedReason"`
+	ContinuedAs   string     `json:"continuedAs,omitempty"` // protocol 7: the session it goes on as after /clear
 }
 
 type Mode struct {
@@ -322,6 +324,9 @@ type ACPItem struct {
 // SessionTokenRequest is the body of POST PathSessionToken: a driven session is resumed and needs its MCP server.
 type SessionTokenRequest struct {
 	SessionID string `json:"sessionId"`
+	// Continues names the driven session a new one goes on from after /clear (protocol 7): Spanwire gives the new
+	// session that one's agent.
+	Continues string `json:"continues,omitempty"`
 }
 
 // SessionTokenResult is Spanwire's answer: a fresh session token (the previous one is revoked), or nil when the

@@ -141,7 +141,7 @@ func (d *Driver) pids(ctx context.Context) map[string]int {
 // stoppedSession is a session as the registry has it, stopped.
 func stoppedSession(e agent.Entry) wire.Session {
 	dr := &wire.Driven{Agent: e.Agent, Runner: e.Runner, Model: e.Model, Mode: e.Mode, Modes: modes(e.Modes), Requests: []wire.Request{},
-		Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason}
+		Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason, ContinuedAs: e.ContinuedAs}
 	since := e.Created
 	if e.StoppedAt != nil {
 		since = *e.StoppedAt

@@ -124,8 +124,12 @@ func (d *Driver) status(l *live) {
 		s = "working"
 	}
 	if s != l.status {
+		turnEnded := s == "idle"
 		l.status, l.since = s, d.o.Now()
 		go d.o.Changed()
+		if turnEnded {
+			go d.continueCleared(l.id) // /clear gives the process a new session (ADR 0015)
+		}
 	}
 }
 

@@ -8,9 +8,11 @@ import (
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/hub"
+	"github.com/Spanwire/station/station/internal/proc"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/supervisor"
 )
@@ -36,13 +38,29 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
-		Post: client, Tokens: client, Changed: changed, Log: log, AwaitListing: true,
+		Post: client, Tokens: client, Changed: changed, Log: log, AwaitListing: true, RunningAs: runningAs(cfg.ClaudeConfigDir),
 	})
 	if chosen == driver.RunnerInstalling {
 		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json
 		go installACP(ctx, d, rc, sp, log)
 	}
 	return d
+}
+
+// runningAs reads which Claude Code session a driven session's process runs as now, from Claude Code's session files
+// (the ACP adapter's Claude Code is its child): /clear changes it (ADR 0015).
+func runningAs(configDir string) func(ctx context.Context, pid int) (string, string) {
+	return func(ctx context.Context, pid int) (string, string) {
+		procs, err := proc.List(ctx, run.Exec{})
+		if err != nil {
+			return "", ""
+		}
+		f, ok := claude.RunningAs(claude.SessionsDir(configDir), procs, pid)
+		if !ok {
+			return "", ""
+		}
+		return f.SessionID, f.Name
+	}
 }
 
 // spawner holds the driven sessions' processes: the supervisor whenever it answers, else the station itself. It is

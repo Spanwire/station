@@ -102,7 +102,7 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		}
 	}
 	for _, a := range b.agents {
-		if isDriven[a.SessionID] { // the driver says more about it
+		if isDriven[a.SessionID] || ofDriven(a, driven, procs) { // the driver says more about it
 			continue
 		}
 		var missing []string
@@ -215,6 +215,21 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		sources = append(sources, wire.Source{Name: name, OK: !bad, Error: msg})
 	}
 	return wire.Snapshot{Station: station, Sessions: sessions, Leftovers: leftovers, Sources: sources, At: Timestamp(now)}
+}
+
+// ofDriven reports whether a listed session's process is a driven session's, or under one (the ACP adapter runs
+// Claude Code as its child): after /clear it runs as another session until the station has gone on with that one
+// (ADR 0015), and is not shown twice meanwhile.
+func ofDriven(a claude.Agent, driven []wire.Session, procs proc.Table) bool {
+	if a.Pid <= 0 {
+		return false
+	}
+	for _, d := range driven {
+		if d.Pid > 0 && procs.Descends(a.Pid, d.Pid) {
+			return true
+		}
+	}
+	return false
 }
 
 // drivenSession adds what every session has to a driven session: its state, its first request and its clones.
