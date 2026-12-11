@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +49,17 @@ func TestCLI_PassesItsEnvironmentToClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := fake.Called("claude agents")
-	if len(calls) != 1 || len(calls[0].Env) != 1 || calls[0].Env[0] != "CLAUDE_CONFIG_DIR=/Users/you/.claude-work" {
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0].Env, []string{"CLAUDE_CONFIG_DIR=/Users/you/.claude-work", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"}) {
+		t.Fatalf("calls %+v", calls)
+	}
+}
+
+func TestCLI_ListsAgentsWithoutNonessentialTraffic(t *testing.T) {
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude agents --json --all": {Out: "[]"}}}
+	if _, err := (CLI{Runner: fake}).ListAgents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := fake.Called("claude agents"); len(calls) != 1 || !reflect.DeepEqual(calls[0].Env, []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"}) {
 		t.Fatalf("calls %+v", calls)
 	}
 }

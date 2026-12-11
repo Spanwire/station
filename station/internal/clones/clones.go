@@ -75,12 +75,14 @@ func (f Finder) Find(ctx context.Context, s SessionRef) ([]wire.Clone, Failures)
 type cache[V any] struct {
 	mu      sync.Mutex
 	ttl     time.Duration
+	ttlFor  func(V, error) time.Duration // how long to keep this answer; ttl for every answer when nil
 	now     func() time.Time
 	entries map[string]cached[V]
 }
 
 type cached[V any] struct {
 	at  time.Time
+	ttl time.Duration
 	val V
 	err error
 }
@@ -89,17 +91,21 @@ func newCache[V any](ttl time.Duration) *cache[V] {
 	return &cache[V]{ttl: ttl, now: time.Now, entries: map[string]cached[V]{}}
 }
 
-// get returns the remembered value of key, or computes and remembers it. Errors are remembered too, for the same time.
+// get returns the remembered value of key, or computes and remembers it. Errors are remembered too, for as long as ttlFor says.
 func (c *cache[V]) get(key string, compute func() (V, error)) (V, error) {
 	c.mu.Lock()
 	e, ok := c.entries[key]
 	c.mu.Unlock()
-	if ok && c.now().Sub(e.at) < c.ttl {
+	if ok && c.now().Sub(e.at) < e.ttl {
 		return e.val, e.err
 	}
 	v, err := compute()
+	ttl := c.ttl
+	if c.ttlFor != nil {
+		ttl = c.ttlFor(v, err)
+	}
 	c.mu.Lock()
-	c.entries[key] = cached[V]{at: c.now(), val: v, err: err}
+	c.entries[key] = cached[V]{at: c.now(), ttl: ttl, val: v, err: err}
 	c.mu.Unlock()
 	return v, err
 }

@@ -156,6 +156,45 @@ func TestGH_PRsAndCache(t *testing.T) {
 	}
 }
 
+func TestGH_KeepsAnAnswerAsLongAsItCanStillChange(t *testing.T) {
+	const cmd = "gh pr list --repo example/webapp --head b --state all --json url,number,state,statusCheckRollup"
+	cases := []struct {
+		name, out string
+		keep      time.Duration
+	}{
+		{"checks pending", `[{"url":"u","number":1,"state":"OPEN","statusCheckRollup":[{"status":"IN_PROGRESS"}]}]`, time.Minute},
+		{"checks settled", `[{"url":"u","number":1,"state":"OPEN","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}]`, 5 * time.Minute},
+		{"no pull request yet", `[]`, 5 * time.Minute},
+		{"merged and closed only", `[{"url":"u","number":2,"state":"MERGED"},{"url":"v","number":1,"state":"CLOSED"}]`, time.Hour},
+		{"a merged one beside an open one", `[{"url":"u","number":2,"state":"OPEN"},{"url":"v","number":1,"state":"MERGED"}]`, 5 * time.Minute},
+		{"gh failed", ``, time.Minute},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			reply := runtest.Reply{Out: c.out}
+			if c.out == "" {
+				reply = runtest.Reply{Stderr: "gh: rate limited", Fail: true}
+			}
+			fake := &runtest.Fake{Replies: map[string]runtest.Reply{cmd: reply}}
+			g := &GH{Runner: fake}
+			now := time.Unix(0, 0)
+			g.now = func() time.Time { return now }
+			lookup := func() { _, _ = g.PRs(context.Background(), "example/webapp", "b") }
+			lookup()
+			now = now.Add(c.keep - time.Second)
+			lookup()
+			if n := len(fake.Called("gh ")); n != 1 {
+				t.Fatalf("gh ran %d times before %s", n, c.keep)
+			}
+			now = now.Add(2 * time.Second)
+			lookup()
+			if n := len(fake.Called("gh ")); n != 2 {
+				t.Fatalf("gh ran %d times after %s, want 2", n, c.keep)
+			}
+		})
+	}
+}
+
 func TestCache_Expires(t *testing.T) {
 	c := newCache[int](time.Minute)
 	now := time.Unix(0, 0)

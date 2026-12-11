@@ -24,6 +24,13 @@ func GlobalConfigFile(home, configDir string) string {
 // SessionsDir holds one <pid>.json per running Claude Code process of the configuration folder configDir.
 func SessionsDir(configDir string) string { return filepath.Join(configDir, "sessions") }
 
+// JobsDir holds one <id> folder per background session, whose JobStateFile changes with its state;
+// `claude agents` reads these and SessionsDir, nothing else.
+func JobsDir(configDir string) string { return filepath.Join(configDir, "jobs") }
+
+// JobStateFile is the file in a JobsDir folder that holds the background session's state.
+const JobStateFile = "state.json"
+
 // ProjectsDir holds one folder per working directory, with one <sessionId>.jsonl transcript per session.
 func ProjectsDir(configDir string) string { return filepath.Join(configDir, "projects") }
 
