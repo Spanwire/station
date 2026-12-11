@@ -61,6 +61,7 @@
       "stateReason": "idle for 5 h, nothing unsaved",
       "firstRequest": "Update the README of the backup scripts",
       "activity": "Added the restore steps to the README.",
+      "title": "Document the restore",
       "remoteUrl": "https://claude.ai/code/session_01TestStoppedTestTestTestT",
       "tmux": null,
       "clones": []

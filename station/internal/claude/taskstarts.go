@@ -32,6 +32,9 @@ type TaskScanner struct {
 type scanned struct {
 	offset int64
 	starts []TaskStart
+	// the last titles the transcript gave the session (#37): customTitle when the person renamed it, aiTitle the one
+	// Claude Code made up; Claude Code writes them again and again as the conversation goes on
+	custom, ai string
 }
 
 // Starts lists the tasks started in the transcript at path and in its subagents' transcripts (<path without .jsonl>/subagents/*.jsonl).
@@ -102,6 +105,9 @@ func (st *scanned) scan(path string) error {
 		if bytes.Contains(line, taskStartMarker) {
 			st.starts = append(st.starts, taskStartsIn(line)...)
 		}
+		if bytes.Contains(line, titleMarker) {
+			st.title(line)
+		}
 	}
 	st.offset += int64(end + 1)
 	return nil
@@ -134,4 +140,48 @@ func taskStartsIn(line []byte) []TaskStart {
 		}
 	}
 	return out
+}
+
+// titleMarker is in the lines Claude Code writes a session's title in: "custom-title" and "ai-title".
+var titleMarker = []byte(`-title"`)
+
+// titleMax is the most runes of a title the wire takes.
+const titleMax = 200
+
+// title notes the title a line gives the session.
+func (st *scanned) title(line []byte) {
+	var e struct {
+		Type        string `json:"type"`
+		CustomTitle string `json:"customTitle"`
+		AITitle     string `json:"aiTitle"`
+	}
+	if json.Unmarshal(line, &e) != nil {
+		return
+	}
+	switch {
+	case e.Type == "custom-title" && strings.TrimSpace(e.CustomTitle) != "":
+		st.custom = strings.TrimSpace(e.CustomTitle)
+	case e.Type == "ai-title" && strings.TrimSpace(e.AITitle) != "":
+		st.ai = strings.TrimSpace(e.AITitle)
+	}
+}
+
+// Title is the title Claude Code gives the session of the transcript at path, as the Claude apps show it (#37): the
+// one the person gave it when they renamed it, else the one Claude Code made up; "" while it has none. It is what
+// Starts read of the transcript last.
+func (s *TaskScanner) Title(path string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.files[path]
+	if st == nil {
+		return ""
+	}
+	t := st.custom
+	if t == "" {
+		t = st.ai
+	}
+	if r := []rune(t); len(r) > titleMax {
+		t = string(r[:titleMax])
+	}
+	return t
 }

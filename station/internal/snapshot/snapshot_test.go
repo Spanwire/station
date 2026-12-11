@@ -45,6 +45,9 @@ func TestBuild(t *testing.T) {
 	copyFixture(t, "sessions/23141.json", filepath.Join(claude.SessionsDir(home), "23141.json"))
 	copyFixture(t, "question.jsonl", claude.TranscriptPath(home, "/home/you/projects", idInteractive))
 	copyFixture(t, "reply.jsonl", claude.TranscriptPath(home, "/home/you/projects", idStopped))
+	titled, _ := os.OpenFile(claude.TranscriptPath(home, "/home/you/projects", idStopped), os.O_APPEND|os.O_WRONLY, 0o600)
+	_, _ = titled.WriteString(`{"type":"ai-title","aiTitle":"Restore the backups","sessionId":"` + idStopped + `"}` + "\n")
+	_ = titled.Close()
 	write(t, claude.TranscriptPath(home, "/srv", idHalf), `{"type":"user","message":{"content":"hi"}}`+"\n"+`{"type":"assistant","mess`)
 	write(t, filepath.Join(claude.SessionsDir(home), "777.json"), `{"pid":777,"status":"idle","statusUpdatedAt":1796216975291}`)
 
@@ -75,6 +78,9 @@ func TestBuild(t *testing.T) {
 	}
 	if x := byID[idInteractive]; x.State != wire.NeedsYou || x.Tmux == nil || x.RemoteURL == nil || x.FirstRequest == nil || *x.FirstRequest != "Fix the login of the web app" {
 		t.Errorf("interactive: %+v", x)
+	}
+	if x := byID[idStopped]; x.Title == nil || *x.Title != "Restore the backups" || byID[idInteractive].Title != nil {
+		t.Errorf("titles: %v %v", x.Title, byID[idInteractive].Title)
 	}
 	if x := byID[idStopped]; x.State != wire.Done || x.Pid != 0 || x.Status != "idle" || *x.ShortID != "d1228030" || x.StatusSince != "2026-12-02T20:43:37.109Z" {
 		t.Errorf("stopped: %s %q since %s", x.State, x.StateReason, x.StatusSince)
