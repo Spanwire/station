@@ -18,8 +18,8 @@ import (
 // SocketPath is where the supervisor of the station's driven sessions answers.
 func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "sessions.sock") }
 
-// Driver builds the driver of driven sessions: their processes are held by the supervisor when it answers, else by
-// the station itself (they then end with it), and they run through the ACP adapter when it can run, else
+// Driver builds the driver of driven sessions: their processes are held by the supervisor whenever it answers, else
+// by the station itself (they then end with it), and they run through the ACP adapter when it can run, else
 // stream-json.
 func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), log *slog.Logger) *driver.Driver {
 	sp := spawner(ctx, cfg, log)
@@ -45,16 +45,18 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	return d
 }
 
-// spawner holds the driven sessions' processes: the supervisor when it answers, else the station itself.
+// spawner holds the driven sessions' processes: the supervisor whenever it answers, else the station itself. It is
+// asked for each new process, not once, so a station that started before its supervisor answered (at boot) does not
+// hold every session itself until its next restart, which would end them.
 func spawner(ctx context.Context, cfg config.Config, log *slog.Logger) agent.Spawner {
 	socket := SocketPath(cfg)
 	if supervisor.Available(ctx, socket) {
 		log.Info("driven sessions are held by the supervisor", "socket", socket)
-		return supervisor.Dial(socket)
+	} else {
+		log.Warn("no supervisor answers yet; driven sessions started before it does end when the station stops", "socket", socket,
+			"fix", "station status shows whether the service spanwire-station-sessions runs; station install again installs it (the token from the config with --token -)")
 	}
-	log.Warn("no supervisor answers; driven sessions end when the station stops", "socket", socket,
-		"fix", "station status shows whether the service spanwire-station-sessions runs; station install again installs it (the token from the config with --token -)")
-	return agent.Direct()
+	return supervisor.OrDirect(socket, log)
 }
 
 // installACP installs the ACP adapter and switches the driver to it, or to stream-json when that fails.

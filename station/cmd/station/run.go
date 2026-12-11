@@ -51,28 +51,37 @@ func loadInstance(cfgPath, name string) (config.Config, error) {
 	return cfg.ForInstance(root(), name), nil
 }
 
-// ensureSessionsService installs and starts the service of the supervisor when it is not installed, and waits for it
-// to answer on socket: a station updated from before 0.3.0 by its package and restarted has only its own service.
-// When that fails, the station runs anyway, holding driven sessions itself, and says how to fix it.
+// ensureSessionsService installs and starts the service of the supervisor when it is not installed (a station updated
+// from before 0.3.0 by its package and restarted has only its own service), and waits for it to answer on socket.
+// It waits too when the service is installed: at boot both services start together, and a station that asked
+// before the supervisor listened would start the sessions it resumes in its own process, so its next restart, an
+// update for one, would end them (station#32). When that fails, the station runs anyway, holding driven sessions
+// itself until the supervisor answers, and says how to fix it.
 func ensureSessionsService(sp service.Spec, socket string, log *slog.Logger) {
 	sessions := sp
 	sessions.Sessions = true
-	if serviceStatus(sessions) != "not installed" {
-		return
-	}
 	name := service.SessionsName(sp.Instance)
-	if err := installService(sessions); err != nil {
-		log.Warn("the service for driven sessions is not installed, and installing it failed", "service", name, "err", err,
-			"fix", installAgainFix(sp))
-		return
+	if serviceStatus(sessions) == "not installed" {
+		if err := installService(sessions); err != nil {
+			log.Warn("the service for driven sessions is not installed, and installing it failed", "service", name, "err", err,
+				"fix", installAgainFix(sp))
+			return
+		}
+		log.Info("installed and started the service for driven sessions, which this station's version needs", "service", name)
 	}
-	log.Info("installed and started the service for driven sessions, which this station's version needs", "service", name)
-	ctx, cancel := context.WithTimeout(context.Background(), supervisorWait)
+	waitForSupervisor(socket, supervisorWait, func() {
+		log.Warn("the service for driven sessions does not answer yet", "service", name, "socket", socket)
+	})
+}
+
+// waitForSupervisor waits up to wait for the supervisor to answer on socket, and calls late when it doesn't.
+func waitForSupervisor(socket string, wait time.Duration, late func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	for !supervisor.Available(ctx, socket) {
 		select {
 		case <-ctx.Done():
-			log.Warn("the service for driven sessions does not answer yet", "service", name, "socket", socket)
+			late()
 			return
 		case <-time.After(200 * time.Millisecond):
 		}
