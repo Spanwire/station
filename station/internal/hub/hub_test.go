@@ -406,7 +406,7 @@ func TestSessionTokenNotLogged(t *testing.T) {
 	defer srv.Close()
 	var logs bytes.Buffer
 	c := &Client{URL: srv.URL, Token: "sta_test", Version: "test", Log: slog.New(slog.NewTextHandler(&logs, nil))}
-	mcp, err := c.SessionToken(context.Background(), "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84")
+	mcp, err := c.SessionToken(context.Background(), "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84", "")
 	if err != nil || mcp == nil || mcp.Token != "sw_ExampleFreshSessionTokenNotRealBBBBBBBBBBBBBBBBBBBBBB" {
 		t.Fatalf("%v %v", mcp, err)
 	}

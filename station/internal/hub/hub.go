@@ -167,11 +167,12 @@ func (c *Client) PostACP(ctx context.Context, b wire.ACPBatch) error {
 }
 
 // SessionToken asks Spanwire for a fresh agent token for a driven session it is about to resume; Spanwire revokes
-// the old one. The token goes only to the session's agent: never into a log, a file or an error.
-func (c *Client) SessionToken(ctx context.Context, sessionID string) (*wire.SessionMCP, error) {
+// the old one. The token goes only to the session's agent: never into a log, a file or an error. continues names the
+// driven session a new one goes on from after /clear (protocol 7); "" for any other resume.
+func (c *Client) SessionToken(ctx context.Context, sessionID, continues string) (*wire.SessionMCP, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := c.request(ctx, http.MethodPost, wire.PathSessionToken, wire.SessionTokenRequest{SessionID: sessionID})
+	res, err := c.request(ctx, http.MethodPost, wire.PathSessionToken, wire.SessionTokenRequest{SessionID: sessionID, Continues: continues})
 	if err != nil {
 		return nil, err
 	}

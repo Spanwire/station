@@ -174,7 +174,7 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
-	mcp, err := d.freshToken(ctx, e.SessionID)
+	mcp, err := d.freshToken(ctx, e.SessionID, e.ContinuesFrom)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +185,7 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	again := d.takeUnanswered(e.SessionID)
 	e, err = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
 		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey, e.LineSeq = false, "", nil, sess.ProcKey(), 0
+		e.ContinuesFrom = "" // Spanwire moved the agent over with this token
 		e.Gen = max(e.Gen, 1) + 1
 	})
 	if err != nil {
@@ -203,11 +204,11 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 
 // freshToken gets a session token for a resume from Spanwire, nil without a token source; its MCP address is held
 // to the rules of the station's own.
-func (d *Driver) freshToken(ctx context.Context, sessionID string) (*wire.SessionMCP, error) {
+func (d *Driver) freshToken(ctx context.Context, sessionID, continues string) (*wire.SessionMCP, error) {
 	if d.o.Tokens == nil {
 		return nil, nil
 	}
-	mcp, err := d.o.Tokens.SessionToken(ctx, sessionID)
+	mcp, err := d.o.Tokens.SessionToken(ctx, sessionID, continues)
 	if err != nil {
 		return nil, fmt.Errorf("a session token for the resume: %w", err)
 	}

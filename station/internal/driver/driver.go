@@ -26,7 +26,8 @@ type Poster interface {
 
 // TokenSource gets a fresh session token from Spanwire, to resume a session (the old one is revoked there).
 type TokenSource interface {
-	SessionToken(ctx context.Context, sessionID string) (*wire.SessionMCP, error)
+	// SessionToken asks a fresh token for the session; continues names the session it goes on from after /clear.
+	SessionToken(ctx context.Context, sessionID, continues string) (*wire.SessionMCP, error)
 }
 
 // Batching and replay, per Global Constraints of the design.
@@ -59,11 +60,14 @@ type Options struct {
 	AwaitListing bool
 	History      streamjson.History
 	Spawner      agent.Spawner // for the processes' pids
-	Post         Poster
-	Tokens       TokenSource
-	Changed      func() // called when the snapshot would change
-	Log          *slog.Logger
-	Now          func() time.Time
+	// RunningAs says which Claude Code session the process pid (or one under it) runs as now, and its name; "" when
+	// it can't tell. /clear changes it (continueCleared). Nil: the station never looks.
+	RunningAs func(ctx context.Context, pid int) (sessionID, name string)
+	Post      Poster
+	Tokens    TokenSource
+	Changed   func() // called when the snapshot would change
+	Log       *slog.Logger
+	Now       func() time.Time
 }
 
 // Driver runs the driven sessions. Safe for concurrent use.
@@ -88,6 +92,7 @@ type Driver struct {
 
 // live is a session with a process.
 type live struct {
+	id       string // the session's id
 	sess     agent.Session
 	agent    agent.Agent
 	seq      int64 // the last seq given

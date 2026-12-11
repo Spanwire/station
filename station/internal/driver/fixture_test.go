@@ -68,17 +68,19 @@ func (p *poster) has(parts ...string) func() bool {
 }
 
 type tokens struct {
-	mu    sync.Mutex
-	calls int
-	delay time.Duration
-	url   string
+	mu        sync.Mutex
+	calls     int
+	delay     time.Duration
+	url       string
+	continues []string // what each call named in continues
 }
 
-func (t *tokens) SessionToken(context.Context, string) (*wire.SessionMCP, error) {
+func (t *tokens) SessionToken(_ context.Context, _, continues string) (*wire.SessionMCP, error) {
 	time.Sleep(t.delay)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.calls++
+	t.continues = append(t.continues, continues)
 	url := "https://spanwire.example/mcp"
 	if t.url != "" {
 		url = t.url

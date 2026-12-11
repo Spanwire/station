@@ -218,3 +218,30 @@ func TestBuild_Driven(t *testing.T) {
 		}
 	}
 }
+
+// After /clear a driven session's Claude Code runs as another session, which claude agents lists: it is the driven
+// one's process (under its ACP adapter), not a terminal session, and is not shown twice (ADR 0015).
+func TestBuild_DrivenClearedIsNotListedTwice(t *testing.T) {
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	agents := `[{"pid":23141,"cwd":"/home/you/projects","kind":"interactive","startedAt":1796216975291,"sessionId":"` + idStopped + `","name":"devbox-d1","status":"idle"}]`
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: agents},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n23000 1\n23141 23000\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	driven := wire.Session{SessionID: idInteractive, ShortID: wire.Str("73fa1024"), Name: "devbox-5e", Kind: "driven", Pid: 23000, Cwd: "/home/you/projects",
+		StartedAt: "2026-12-03T08:00:00.000Z", Status: "idle", StatusSince: "2026-12-03T08:59:00.000Z", Clones: []wire.Clone{},
+		Driven: &wire.Driven{Agent: "claude-code", Runner: "acp", Mode: "auto"}}
+	b := &Builder{
+		Station: wire.Station{Hostname: "devbox", OS: "linux", Version: "test", StartDir: "/home/you/projects", DoneAfterMinutes: 120},
+		Claude:  claude.CLI{Runner: fake, ConfigDir: t.TempDir()},
+		Runner:  fake,
+		Tmux:    tmux.Tmux{Runner: fake},
+		Now:     func() time.Time { return now },
+		Driven:  drivenSource{driven},
+	}
+	s := b.Build(context.Background(), true)
+	if len(s.Sessions) != 1 || s.Sessions[0].SessionID != idInteractive || s.Sessions[0].Kind != "driven" {
+		t.Fatalf("%+v", s.Sessions)
+	}
+}
