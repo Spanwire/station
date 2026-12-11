@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/Spanwire/station/station/internal/proc"
 )
 
 // SessionFile is ~/.claude/sessions/<pid>.json, which a running Claude Code process keeps up to date.
@@ -56,4 +59,24 @@ func ReadSessionFile(dir string, pid int) (SessionFile, error) {
 		return s, fmt.Errorf("session file of pid %d: %w", pid, err)
 	}
 	return s, nil
+}
+
+// RunningAs is the session file of the Claude Code process pid, or of one under it (the ACP adapter runs Claude Code
+// as its child): the session it runs as now, which /clear changes. ok is false when none of dir's files is of such
+// a process.
+func RunningAs(dir string, procs proc.Table, pid int) (s SessionFile, ok bool) {
+	if pid <= 0 {
+		return SessionFile{}, false
+	}
+	names, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, n := range names {
+		p, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(n), ".json"))
+		if err != nil || !procs.Descends(p, pid) {
+			continue
+		}
+		if f, err := ReadSessionFile(dir, p); err == nil && f.SessionID != "" {
+			return f, true
+		}
+	}
+	return SessionFile{}, false
 }

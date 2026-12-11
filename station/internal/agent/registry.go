@@ -39,6 +39,10 @@ type Entry struct {
 	// Gen counts the session's processes (1 for the first, one more per resume): the agent numbers its requests
 	// afresh in each, so the station prefixes their ids with it.
 	Gen int64 `json:"gen,omitempty"`
+	// After /clear (ADR 0015): ContinuedAs is the session a cleared one goes on as; ContinuesFrom is the cleared one a
+	// new session goes on from, until its first token was asked with it (Spanwire then moved the agent over).
+	ContinuedAs   string `json:"continuedAs,omitempty"`
+	ContinuesFrom string `json:"continuesFrom,omitempty"`
 }
 
 type registryFile struct {

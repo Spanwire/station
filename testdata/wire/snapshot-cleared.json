@@ -1,0 +1,133 @@
+{
+  "station": {
+    "hostname": "devbox",
+    "os": "linux",
+    "version": "0.1.0",
+    "startDir": "/home/you/projects",
+    "doneAfterMinutes": 120,
+    "allowBypass": false,
+    "allowSlashCommands": true,
+    "defaultMode": "auto",
+    "runner": "acp",
+    "runnerReason": "",
+    "roots": [
+      "/home/you/projects"
+    ],
+    "limits": {
+      "allowSlashCommands": true,
+      "allowBypass": false,
+      "roots": [
+        "/home/you/projects"
+      ]
+    }
+  },
+  "sessions": [
+    {
+      "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",
+      "shortId": "8b0c6f2e",
+      "name": "devbox-5e01",
+      "kind": "driven",
+      "pid": 0,
+      "cwd": "/home/you/projects",
+      "startedAt": "2026-12-04T16:02:44.310Z",
+      "status": "stopped",
+      "statusSince": "2026-12-04T18:30:02.551Z",
+      "state": "done",
+      "stateReason": "stopped just now",
+      "firstRequest": "Fix the login redirect",
+      "remoteUrl": null,
+      "tmux": null,
+      "clones": [],
+      "agent": "claude-code",
+      "runner": "acp",
+      "model": null,
+      "mode": "auto",
+      "modes": [],
+      "requests": [],
+      "usage": null,
+      "subagents": [],
+      "lastSeq": 42,
+      "stoppedReason": "cleared: goes on as devbox-5c1e",
+      "continuedAs": "5c1ea4ed-7a3b-4c2d-9e1f-0a6b2c3d4e5f"
+    },
+    {
+      "sessionId": "5c1ea4ed-7a3b-4c2d-9e1f-0a6b2c3d4e5f",
+      "shortId": "5c1ea4ed",
+      "name": "devbox-5c1e",
+      "kind": "driven",
+      "pid": 48213,
+      "cwd": "/home/you/projects",
+      "startedAt": "2026-12-04T18:30:02.551Z",
+      "status": "idle",
+      "statusSince": "2026-12-04T18:30:03.104Z",
+      "state": "working",
+      "stateReason": "",
+      "firstRequest": null,
+      "remoteUrl": null,
+      "tmux": null,
+      "clones": [],
+      "agent": "claude-code",
+      "runner": "acp",
+      "model": null,
+      "mode": "auto",
+      "modes": [
+        {
+          "id": "auto",
+          "name": "Auto"
+        },
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "acceptEdits",
+          "name": "Accept edits"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        }
+      ],
+      "requests": [],
+      "usage": null,
+      "subagents": [],
+      "lastSeq": 0,
+      "stoppedReason": ""
+    }
+  ],
+  "leftovers": [
+    {
+      "name": "2",
+      "created": "2026-12-02T16:41:48Z",
+      "panes": 1
+    }
+  ],
+  "sources": [
+    {
+      "name": "agents",
+      "ok": true
+    },
+    {
+      "name": "sessions",
+      "ok": true
+    },
+    {
+      "name": "transcripts",
+      "ok": true
+    },
+    {
+      "name": "tasks",
+      "ok": true
+    },
+    {
+      "name": "gh",
+      "ok": false,
+      "error": "gh: not logged in"
+    },
+    {
+      "name": "tmux",
+      "ok": true
+    }
+  ],
+  "at": "2026-12-05T09:21:14.000Z"
+}
