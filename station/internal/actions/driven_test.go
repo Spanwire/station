@@ -42,13 +42,23 @@ type drivenFixture struct {
 // withDriver is a station that drives sessions through the fake ACP agent.
 func withDriver(t *testing.T) *drivenFixture {
 	t.Helper()
+	return withDriverScript(t, nil)
+}
+
+// withDriverScript is withDriver with the fake agent following script (none when nil).
+func withDriverScript(t *testing.T, script *fakeagent.Script) *drivenFixture {
+	t.Helper()
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	f := &drivenFixture{root: filepath.Join(base, "projects"), log: filepath.Join(base, "received.jsonl"), configDir: filepath.Join(base, ".claude"), logs: &bytes.Buffer{}}
 	_ = os.MkdirAll(f.root, 0o755)
 	exe, _ := os.Executable()
 	sp := agent.Direct()
-	runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{f.root},
-		Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log, fakeagent.EnvSession + "=" + drivenID}}, sp)
+	env := []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log, fakeagent.EnvSession + "=" + drivenID}
+	if script != nil {
+		data, _ := json.Marshal(script)
+		env = append(env, fakeagent.EnvScript+"="+string(data))
+	}
+	runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{f.root}, Env: env}, sp)
 	log := slog.New(slog.NewTextHandler(f.logs, nil))
 	d := driver.New(driver.Options{Registry: &agent.Registry{Path: filepath.Join(base, "data", "sessions.json")}, Agents: map[string]agent.Agent{driver.RunnerACP: runner},
 		Runner: driver.RunnerACP, Roots: []string{f.root}, History: streamjson.TranscriptHistory(f.configDir), Spawner: sp, Post: nopPoster{}, Log: log})
@@ -138,6 +148,22 @@ func TestHistoryAction(t *testing.T) {
 	fixture(t, "command-replay.json", &cmd)
 	if r := f.a.Do(context.Background(), cmd); !r.OK {
 		t.Fatalf("replay: %s", r.Error)
+	}
+}
+
+func TestReloadAction(t *testing.T) {
+	// the first prompt's turn runs for two seconds, so the reload below finds it working
+	f := withDriverScript(t, &fakeagent.Script{Default: []fakeagent.Step{{Sleep: 2000}}})
+	f.startFixture(t)
+	var cmd wire.Command
+	fixture(t, "command-reload.json", &cmd)
+	// the session works on its first prompt: refused, since the turn would be lost (the driver's tests reload)
+	if r := f.a.Do(context.Background(), cmd); r.OK || !strings.HasPrefix(r.Error, "refused: ") {
+		t.Fatalf("reload while working: %+v", r)
+	}
+	cmd.Args = json.RawMessage(`{"sessionId":"00000000-0000-4000-8000-000000000000"}`)
+	if r := f.a.Do(context.Background(), cmd); r.OK || !strings.Contains(r.Error, "no driven session") {
+		t.Fatalf("unknown: %+v", r)
 	}
 }
 

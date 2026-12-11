@@ -59,6 +59,7 @@ type Driven interface {
 	History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryPage, error)
 	Replay(ctx context.Context, sessionID string, afterSeq int64) (wire.ReplayResult, error)
 	Stop(ctx context.Context, sessionID string) error
+	Reload(ctx context.Context, sessionID string) error
 	Remove(ctx context.Context, sessionID string) error
 	Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error)
 	TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder string, end func(context.Context) error) (wire.StartResult, error)
@@ -134,6 +135,8 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 			return nil, err
 		}
 		return a.takeOver(ctx, args)
+	case wire.ActionReload:
+		return nil, a.reload(ctx, c)
 	}
 	return nil, fmt.Errorf("this station does not know the action %q; update it if Spanwire is newer", c.Action)
 }
@@ -210,6 +213,22 @@ func (a *Actions) replay(ctx context.Context, c wire.Command) wire.Result {
 		return wire.OkNull()
 	}
 	return wire.Ok(r)
+}
+
+// reload carries out reload: a driven session's process restarts and resumes, so it reads its settings, plugins,
+// skills and MCP servers again (Spanwire #245).
+func (a *Actions) reload(ctx context.Context, c wire.Command) error {
+	var args wire.StopArgs
+	if err := decode(c, &args); err != nil {
+		return err
+	}
+	if !claude.ValidSessionID(args.SessionID) {
+		return fmt.Errorf("%q is not a session id", args.SessionID)
+	}
+	if !a.isDriven(args.SessionID) {
+		return fmt.Errorf("no driven session %s on this station", args.SessionID)
+	}
+	return a.Driven.Reload(ctx, args.SessionID)
 }
 
 func (a *Actions) isDriven(sessionID string) bool { return a.Driven != nil && a.Driven.Has(sessionID) }

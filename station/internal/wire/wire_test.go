@@ -223,6 +223,8 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"command-settings.json": true, "result-settings.json": true, "result-settings-refused.json": true,
 		// protocol 5
 		"command-take-over.json": true, "result-take-over.json": true, "result-take-over-refused.json": true,
+		// protocol 6
+		"command-reload.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {
