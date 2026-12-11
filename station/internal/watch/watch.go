@@ -22,14 +22,19 @@ type Root struct {
 // Watcher watches Roots and their direct subfolders (~/.claude/projects/<folder>), and polls every Poll.
 // Bursts of file events are debounced: notify runs once Debounce after the last event, and at the latest
 // Poll after the first, so a session that writes its transcript all the time is still reported.
+// A poll asks for a fresh list of sessions only once FreshEvery has passed since the last fresh one: the list
+// is `claude agents`, a process and a request to Anthropic each time, and a session that comes or goes
+// asks for one at once anyway; the poll is only the safety net for what file events miss.
 type Watcher struct {
-	Roots    []Root
-	Poll     time.Duration // 10 s when zero
-	Debounce time.Duration // 500 ms when zero
-	Log      *slog.Logger
+	Roots      []Root
+	Poll       time.Duration // 10 s when zero
+	FreshEvery time.Duration // 60 s when zero
+	Debounce   time.Duration // 500 ms when zero
+	Log        *slog.Logger
 }
 
-// Run calls notify until ctx is done, with fresh set on every poll and after a session file came or went.
+// Run calls notify until ctx is done, with fresh set after a session file came or went, and on a poll once
+// FreshEvery has passed since the last fresh notify.
 // It only fails when the system offers no file watching at all; a root that does not exist yet is added once it appears.
 func (w *Watcher) Run(ctx context.Context, notify func(fresh bool)) error {
 	poll, debounce := w.Poll, w.Debounce
@@ -38,6 +43,17 @@ func (w *Watcher) Run(ctx context.Context, notify func(fresh bool)) error {
 	}
 	if debounce <= 0 {
 		debounce = 500 * time.Millisecond
+	}
+	freshEvery := w.FreshEvery
+	if freshEvery <= 0 {
+		freshEvery = time.Minute
+	}
+	var lastFresh time.Time // zero: the first poll asks for one
+	notifyFresh := func(fresh bool) {
+		if fresh {
+			lastFresh = time.Now()
+		}
+		notify(fresh)
 	}
 	log := w.Log
 	if log == nil {
@@ -91,7 +107,7 @@ func (w *Watcher) Run(ctx context.Context, notify func(fresh bool)) error {
 			return nil
 		case <-ticker.C:
 			addRoots() // a root created since, e.g. ~/.claude/sessions on a fresh machine
-			notify(true)
+			notifyFresh(time.Since(lastFresh) >= freshEvery)
 		case ev, ok := <-fw.Events:
 			if !ok {
 				return nil
@@ -119,7 +135,7 @@ func (w *Watcher) Run(ctx context.Context, notify func(fresh bool)) error {
 		case <-timer.C:
 			fresh := pendingFresh
 			first, pendingFresh = time.Time{}, false
-			notify(fresh)
+			notifyFresh(fresh)
 		case err, ok := <-fw.Errors:
 			if !ok {
 				return nil

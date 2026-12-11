@@ -12,7 +12,10 @@ import (
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// GH looks up pull requests with the gh command, remembering each answer for a minute per repository and branch.
+// GH looks up pull requests with the gh command, remembering each answer per repository and branch for as long
+// as it can still change: TTL while a check is pending or gh failed, five times that while a pull request is open
+// or none exists yet, and an hour once every pull request is merged or closed. Every lookup is a DNS query and a
+// call against the GitHub rate limit, and a station asks for every clone of every session.
 type GH struct {
 	Command string // gh; "gh" when empty
 	Runner  run.Runner
@@ -20,6 +23,29 @@ type GH struct {
 
 	once  sync.Once
 	cache *cache[[]wire.PR]
+	now   func() time.Time // time.Now when nil; for tests
+}
+
+// ClosedTTL is how long the pull requests of a branch whose pull requests are all merged or closed are remembered.
+const ClosedTTL = time.Hour
+
+func (g *GH) ttlFor(prs []wire.PR, err error) time.Duration {
+	if err != nil {
+		return g.TTL
+	}
+	closed := len(prs) > 0
+	for _, p := range prs {
+		if p.Checks == "pending" && p.State == "open" {
+			return g.TTL
+		}
+		if p.State == "open" {
+			closed = false
+		}
+	}
+	if closed {
+		return ClosedTTL
+	}
+	return 5 * g.TTL
 }
 
 type ghPR struct {
@@ -36,11 +62,14 @@ type ghPR struct {
 // PRs implements PRLookup.
 func (g *GH) PRs(ctx context.Context, repo, branch string) ([]wire.PR, error) {
 	g.once.Do(func() {
-		ttl := g.TTL
-		if ttl == 0 {
-			ttl = time.Minute
+		if g.TTL == 0 {
+			g.TTL = time.Minute
 		}
-		g.cache = newCache[[]wire.PR](ttl)
+		g.cache = newCache[[]wire.PR](g.TTL)
+		g.cache.ttlFor = g.ttlFor
+		if g.now != nil {
+			g.cache.now = g.now
+		}
 	})
 	return g.cache.get(repo+"\x00"+branch, func() ([]wire.PR, error) {
 		name := g.Command

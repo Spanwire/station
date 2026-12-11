@@ -130,3 +130,16 @@ func TestFreshOnlyWhenASessionComesOrGoes(t *testing.T) {
 	}
 	eventually(t, "a session ending", func() bool { return fresh.Load() == 2 })
 }
+
+func TestPollAsksForAFreshListOnlyEveryFreshEvery(t *testing.T) {
+	root := t.TempDir()
+	n, fresh := startFresh(t, &Watcher{Roots: []Root{{Path: root}}, Poll: 20 * time.Millisecond, FreshEvery: 300 * time.Millisecond})
+	time.Sleep(700 * time.Millisecond)
+	// About 35 polls in 700 ms, but a fresh list at most once per 300 ms: the first poll, then two more at most.
+	if got := n.Load(); got < 15 {
+		t.Fatalf("only %d polls", got)
+	}
+	if got := fresh.Load(); got < 1 || got > 3 {
+		t.Fatalf("%d fresh lists in 700 ms, want 1 to 3", got)
+	}
+}
