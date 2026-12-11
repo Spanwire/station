@@ -398,6 +398,38 @@ func TestRunInstallsTheMissingSessionsService(t *testing.T) {
 	}
 }
 
+// At boot both services start together: run waits for the installed supervisor to answer before it runs the
+// station, or the sessions the station resumes would end with its next restart (station#32).
+func TestRunWaitsForTheInstalledSupervisor(t *testing.T) {
+	services := useFakeServices(t)
+	useServiceManager(t)
+	path, cfg := savedConfig(t)
+	services.status = func(service.Spec) string { return "running" }
+	socket := filepath.Join(cfg.DataDir, "sessions.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	t.Cleanup(func() {
+		cancel()
+		<-served
+	})
+	go func() {
+		time.Sleep(500 * time.Millisecond) // the supervisor listens after the station started
+		served <- supervisor.Serve(ctx, socket, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	services.run = func(context.Context, func(context.Context) error) error {
+		if !supervisor.Available(context.Background(), socket) {
+			t.Error("the station ran before the supervisor answered")
+		}
+		return nil
+	}
+	if err := runCmd([]string{"--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	if len(services.ran) != 1 || len(services.installed) != 0 {
+		t.Fatalf("ran %+v, installed %+v", services.ran, services.installed)
+	}
+}
+
 // run leaves the service for driven sessions alone when it is installed, when run is started from a terminal,
 // and runs the station when installing it fails.
 func TestRunLeavesTheSessionsServiceAlone(t *testing.T) {
@@ -414,6 +446,9 @@ func TestRunLeavesTheSessionsServiceAlone(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			services := useFakeServices(t)
+			waited := supervisorWait
+			t.Cleanup(func() { supervisorWait = waited })
+			supervisorWait = 100 * time.Millisecond // no supervisor answers here
 			was := interactive
 			t.Cleanup(func() { interactive = was })
 			interactive = func() bool { return c.interactive }

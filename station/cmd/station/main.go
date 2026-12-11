@@ -43,7 +43,7 @@ var (
 	serviceStatus    = service.Status
 	runService       = service.Run
 	interactive      = service.Interactive
-	// supervisorWait is how long run waits for the supervisor it has just installed to answer.
+	// supervisorWait is how long run waits for the supervisor to answer before it starts the station.
 	supervisorWait = 10 * time.Second
 )
 
