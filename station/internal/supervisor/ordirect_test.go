@@ -34,7 +34,10 @@ func TestOrDirectMovesToTheSupervisorOnceItAnswers(t *testing.T) {
 	sctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- Serve(sctx, socket, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
-	defer func() { cancel(); <-done }()
+	defer func() {
+		cancel()
+		<-done
+	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for !Available(ctx, socket) {
 		if time.Now().After(deadline) {
