@@ -65,7 +65,7 @@ jobs:
       # The profile names files by import path (github.com/Spanwire/station/station/...); Teamscale knows them by
       # their path in the repository (station/...).
       - run: sed -i 's#^github.com/Spanwire/station/station/#station/#' coverage.out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: unit-coverage
           path: station/coverage.out
@@ -84,7 +84,7 @@ jobs:
     steps:
       - id: download
         continue-on-error: true
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: unit-coverage
           path: station
