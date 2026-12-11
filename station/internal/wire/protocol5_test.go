@@ -1,17 +1,35 @@
 package wire
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
-// Protocol 5 adds reload: a driven session's process restarts and resumes (Spanwire #245).
-func TestProtocol5Reload(t *testing.T) {
-	if Protocol < 5 {
-		t.Fatalf("protocol %d", Protocol)
-	}
+// Protocol 5: taking a terminal session over as a driven one (ADR 0014).
+// TestProtocol5TakeOver round-trips a take_over command, its result and a refusal.
+func TestProtocol5TakeOver(t *testing.T) {
 	var c Command
-	roundTrip(t, "command-reload.json", &c)
-	var a StopArgs
+	roundTrip(t, "command-take-over.json", &c)
+	var a TakeOverArgs
 	strict(t, c.Args, &a)
-	if c.Action != ActionReload || a.SessionID != "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84" {
-		t.Fatalf("reload %+v %+v", c, a)
+	if c.Action != ActionTakeOver || a.SessionID != "faa684c4-e71a-4533-a676-ef883400602c" || a.MCP == nil || a.Mode != "auto" || a.Model != nil || a.RemoteControl {
+		t.Fatalf("take_over %+v", a)
+	}
+	var r struct {
+		OK     bool        `json:"ok"`
+		Result StartResult `json:"result"`
+	}
+	strict(t, fixture(t, "result-take-over.json"), &r)
+	if r.Result.SessionID[:8] != r.Result.ShortID || r.Result.Name != "coordinator-05" {
+		t.Fatalf("result %+v", r.Result)
+	}
+	if data, _ := json.Marshal(Ok(r.Result)); !jsonEqual(t, data, fixture(t, "result-take-over.json")) {
+		t.Fatalf("Ok(StartResult) = %s", data)
+	}
+	var refused Result
+	roundTrip(t, "result-take-over-refused.json", &refused)
+	if refused.OK || !strings.HasPrefix(refused.Error, "refused: ") {
+		t.Fatalf("refusal %+v", refused)
 	}
 }

@@ -29,12 +29,14 @@ type Transcript struct {
 	LastMove     Move      // see Move
 	LastAt       time.Time // time of the last message of the conversation
 	Tool         string    // the tool call LastMove waits on, if any
+	Activity     string    // what it does now, one line: the tool call it is in, or the first line of its last reply; "" when the person spoke last
 }
 
 const (
 	tailBlock       = 64 << 10 // the transcript is read backwards in blocks of this size
 	tailLimit       = 32 << 20 // and no further back than this
 	firstRequestMax = 1000     // runes of the first request kept for the page
+	activityMax     = 200      // runes of the activity line, as the wire allows
 )
 
 // ErrHalfWritten is a transcript whose last line is not complete: Claude Code is writing it, or stopped while writing it.
@@ -72,7 +74,10 @@ func ReadTranscript(path string) (Transcript, error) {
 	if t.FirstRequest, err = firstRequest(f); err != nil {
 		return t, err
 	}
-	t.LastMove, t.LastAt, t.Tool, err = lastMove(f, info.Size())
+	if t.LastMove, t.LastAt, t.Tool, err = lastMove(f, info.Size()); err != nil {
+		return t, err
+	}
+	t.Activity, err = lastActivity(f, info.Size())
 	return t, err
 }
 
@@ -236,6 +241,59 @@ func lastMove(f io.ReaderAt, size int64) (move Move, at time.Time, tool string, 
 		move, tool = toolsMove(open)
 	}
 	return move, at, tool, err
+}
+
+// lastActivity is the conversation's last step as one line (#218): Claude's latest tool call with its main argument, or the first
+// line of its latest reply. Walking back, a line of the person's ends it with "": nothing happened since they spoke.
+func lastActivity(f io.ReaderAt, size int64) (string, error) {
+	activity := ""
+	err := eachLineBackward(f, size, tailLimit, func(line []byte) bool {
+		e, blocks, ok := parseEntry(line)
+		if !ok || (e.Type == "user" && hasType(blocks, "tool_result")) {
+			return true
+		}
+		if e.Type == "user" {
+			return false
+		}
+		activity = stepLine(blocks)
+		return activity == "" // thinking only: look further back
+	})
+	return activity, err
+}
+
+// stepLine is one assistant line as a step: its last tool call, else the first line of its text; "" for thinking only.
+func stepLine(blocks []block) string {
+	for i := len(blocks) - 1; i >= 0; i-- {
+		if blocks[i].Type == "tool_use" {
+			return oneLine(toolLine(blocks[i]))
+		}
+	}
+	text := strings.TrimSpace(lastText(blocks))
+	if first, _, _ := strings.Cut(text, "\n"); first != "" {
+		return oneLine(first)
+	}
+	return ""
+}
+
+// mainArguments are the inputs that say what a tool call is about, the first one a call has wins.
+var mainArguments = []string{"command", "file_path", "path", "pattern", "url", "query", "description", "prompt"}
+
+// toolLine is a tool call as "<tool>: <its main argument>", or the tool's name alone when it has none of them.
+func toolLine(b block) string {
+	var input map[string]any
+	if json.Unmarshal(b.Input, &input) == nil {
+		for _, k := range mainArguments {
+			if v, ok := input[k].(string); ok && strings.TrimSpace(v) != "" {
+				return b.Name + ": " + v
+			}
+		}
+	}
+	return b.Name
+}
+
+// oneLine joins a text's lines with spaces and cuts it to the wire's length.
+func oneLine(s string) string {
+	return truncate(strings.Join(strings.Fields(s), " "), activityMax-1)
 }
 
 // toolsMove is the move of a turn that ended in tool calls: a question or plan waiting on the person comes first.

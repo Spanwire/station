@@ -8,9 +8,10 @@ import "encoding/json"
 // Protocol 2 adds the remove action and has cleanup remove stopped sessions that are done.
 // Protocol 3 adds MCP to start: the session works on Spanwire as an agent (Spanwire ADR 0054).
 // Protocol 4 adds driven sessions: the station runs them and relays their ACP stream (ADR 0012).
-// Protocol 5 adds reload: a driven session's process restarts and resumes, reading its setup again (Spanwire #245).
+// Protocol 5 adds take_over: a terminal session goes on as a driven one (ADR 0014).
+// Protocol 6 adds reload: a driven session's process restarts and resumes, reading its setup again (Spanwire #245).
 const (
-	Protocol       = 5
+	Protocol       = 6
 	ProtocolHeader = "Station-Protocol"
 )
 
@@ -121,6 +122,7 @@ type Session struct {
 	State        State   `json:"state"`
 	StateReason  string  `json:"stateReason"`
 	FirstRequest *string `json:"firstRequest"`
+	Activity     *string `json:"activity,omitempty"` // #218: what it does now, one line from the end of its transcript; at most 200 characters
 	RemoteURL    *string `json:"remoteUrl"`
 	Tmux         *string `json:"tmux"`
 	Clones       []Clone `json:"clones"`
@@ -205,12 +207,13 @@ const (
 	ActionCleanup  = "cleanup"
 	ActionKillTmux = "kill_tmux"
 	ActionRefresh  = "refresh"
-	ActionRemove   = "remove"   // protocol 2
-	ActionACP      = "acp"      // protocol 4: one client→agent ACP message for a driven session
-	ActionHistory  = "history"  // protocol 4: a page of a driven session's history
-	ActionReplay   = "replay"   // protocol 4: post a driven session's messages after a seq again
-	ActionSettings = "settings" // protocol 4: what Spanwire configures of driven sessions, within the owner's limits
-	ActionReload   = "reload"   // protocol 5: restart a driven session's process and resume it
+	ActionRemove   = "remove"    // protocol 2
+	ActionACP      = "acp"       // protocol 4: one client→agent ACP message for a driven session
+	ActionHistory  = "history"   // protocol 4: a page of a driven session's history
+	ActionReplay   = "replay"    // protocol 4: post a driven session's messages after a seq again
+	ActionSettings = "settings"  // protocol 4: what Spanwire configures of driven sessions, within the owner's limits
+	ActionTakeOver = "take_over" // protocol 5: a terminal session goes on as a driven one
+	ActionReload   = "reload"    // protocol 6: restart a driven session's process and resume it
 )
 
 // Command is one `command` event of GET PathCommands.
@@ -253,6 +256,16 @@ type StartResult struct {
 	ShortID   string `json:"shortId"`
 	Name      string `json:"name"`
 	SessionID string `json:"sessionId,omitempty"` // protocol 4, driven: the ACP session id; ShortID is its first 8 characters
+}
+
+// TakeOverArgs takes a terminal session (interactive or background) over as a driven session: its MCP, mode, model
+// and Remote Control as for a driven start; its name and folder stay the terminal session's.
+type TakeOverArgs struct {
+	SessionID     string      `json:"sessionId"`
+	MCP           *SessionMCP `json:"mcp,omitempty"`
+	Mode          string      `json:"mode,omitempty"`
+	Model         *string     `json:"model"`
+	RemoteControl bool        `json:"remoteControl"`
 }
 
 // ACPArgs is one client→agent ACP message for a driven session; the station filters it again.

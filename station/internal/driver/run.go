@@ -173,7 +173,7 @@ func (d *Driver) recover(ctx context.Context) {
 	}
 	for _, e := range entries {
 		if d.recoverable(e) {
-			d.takeOver(ctx, e)
+			d.reattach(ctx, e)
 		}
 	}
 	d.o.Changed()
@@ -190,9 +190,9 @@ func (d *Driver) recoverable(e agent.Entry) bool {
 	return !running && (e.Runner != RunnerACP || !d.installing()) // ACP ones are taken over once the adapter is ready
 }
 
-// takeOver attaches to the session's process if the supervisor still holds it, or else resumes the session; a
+// reattach attaches to the session's process if the supervisor still holds it, or else resumes the session; a
 // session that can't be either is stopped, with the reason.
-func (d *Driver) takeOver(ctx context.Context, e agent.Entry) {
+func (d *Driver) reattach(ctx context.Context, e agent.Entry) {
 	runner, err := d.runnerFor(e.Runner)
 	if err == nil && e.ProcKey != "" {
 		var sess agent.Session

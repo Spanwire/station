@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Spanwire/station/station/internal/claude"
@@ -43,6 +44,9 @@ type Actions struct {
 	Log     *slog.Logger // slog.Default() when nil
 	// Driven runs the driven sessions (protocol 4); nil on a station that runs none.
 	Driven Driven
+	// Signal and Alive end a terminal session's claude for take_over: syscall.Kill and proc.OS when nil.
+	Signal func(pid int, sig syscall.Signal) error
+	Alive  func(pid int) bool
 
 	mu sync.Mutex
 }
@@ -58,6 +62,7 @@ type Driven interface {
 	Reload(ctx context.Context, sessionID string) error
 	Remove(ctx context.Context, sessionID string) error
 	Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error)
+	TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder string, end func(context.Context) error) (wire.StartResult, error)
 }
 
 // errNotDriving answers a driven session's command on a station without a driver.
@@ -124,6 +129,12 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 		return nil, nil
 	case wire.ActionSettings:
 		return a.settingsCommand(ctx, c)
+	case wire.ActionTakeOver:
+		var args wire.TakeOverArgs
+		if err := decode(c, &args); err != nil {
+			return nil, err
+		}
+		return a.takeOver(ctx, args)
 	case wire.ActionReload:
 		return nil, a.reload(ctx, c)
 	}

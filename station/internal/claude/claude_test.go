@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Spanwire/station/station/internal/run/runtest"
 )
@@ -348,5 +349,33 @@ func TestEachLineBackward_MatchesForwardSplit(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("line %d: got %d bytes, want %d", i, len(got[i]), len(want[i]))
 		}
+	}
+}
+
+const toolCall = `{"type":"assistant","isSidechain":false,"timestamp":"2026-12-02T21:00:00.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"tool_use","id":"toolu_y","name":"Bash","input":%s}]}}` + "\n"
+
+func TestTranscript_Activity(t *testing.T) {
+	long := strings.Repeat("word ", 60)
+	cases := []struct {
+		name  string
+		extra []string
+		want  string
+	}{
+		{"the last reply's first line", []string{line(replyText, `Done.\nThe PR is open.`)}, "Done."},
+		{"a running tool call with its command", []string{line(toolCall, `{"command":"npm test","description":"Run the tests"}`)}, "Bash: npm test"},
+		{"a tool call whose result came back", []string{line(toolCall, `{"command":"go vet ./..."}`), line(toolResult, "toolu_y")}, "Bash: go vet ./..."},
+		{"a tool call without a main argument", []string{line(toolCall, `{}`)}, "Bash"},
+		{"a multi-line command on one line", []string{line(toolCall, `{"command":"cd x &&\n  make"}`)}, "Bash: cd x && make"},
+		{"the person spoke last", []string{line(userRequest, "now deploy it")}, ""},
+		{"a subagent's line is not the session's", []string{line(replyText, "Main says hi"), sidechainEnd}, "Main says hi"},
+	}
+	for _, c := range cases {
+		if got := read(t, transcript(t, "reply.jsonl", c.extra...)).Activity; got != c.want {
+			t.Errorf("%s: activity %q, want %q", c.name, got, c.want)
+		}
+	}
+	got := read(t, transcript(t, "reply.jsonl", line(replyText, long))).Activity
+	if n := utf8.RuneCountInString(got); n != activityMax || !strings.HasSuffix(got, "…") {
+		t.Errorf("a long reply: %d runes %q", n, got)
 	}
 }
