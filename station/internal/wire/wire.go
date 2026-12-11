@@ -123,6 +123,7 @@ type Session struct {
 	StateReason  string  `json:"stateReason"`
 	FirstRequest *string `json:"firstRequest"`
 	Activity     *string `json:"activity,omitempty"` // #218: what it does now, one line from the end of its transcript; at most 200 characters
+	Title        *string `json:"title,omitempty"`    // #37: the title Claude Code gives it (customTitle, else aiTitle); at most 200 characters
 	RemoteURL    *string `json:"remoteUrl"`
 	Tmux         *string `json:"tmux"`
 	Clones       []Clone `json:"clones"`

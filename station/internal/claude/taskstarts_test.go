@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -61,5 +62,50 @@ func TestTaskScanner_Missing(t *testing.T) {
 	var s TaskScanner
 	if _, err := s.Starts(filepath.Join(t.TempDir(), "none.jsonl")); err == nil {
 		t.Fatal("want an error")
+	}
+}
+
+// The title is the one the person gave the session when they renamed it, else the one Claude Code made up, as the
+// Claude apps show it; Claude Code writes both again and again, an AI title after a rename too (#37).
+func TestTaskScanner_Title(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s1.jsonl")
+	var s TaskScanner
+	title := func() string {
+		t.Helper()
+		if _, err := s.Starts(path); err != nil {
+			t.Fatal(err)
+		}
+		return s.Title(path)
+	}
+	appendTo(t, path, line(userRequest, `fix the login`))
+	if got := title(); got != "" {
+		t.Fatalf("untitled: %q", got)
+	}
+	appendTo(t, path, `{"type":"ai-title","aiTitle":"Login fix","sessionId":"s1"}`+"\n")
+	appendTo(t, path, `{"type":"ai-title","aiTitle":"Login redirect fix","sessionId":"s1"}`+"\n")
+	if got := title(); got != "Login redirect fix" {
+		t.Fatalf("AI title: %q", got)
+	}
+	appendTo(t, path, `{"type":"custom-title","customTitle":"Webapp login","sessionId":"s1"}`+"\n")
+	appendTo(t, path, `{"type":"ai-title","aiTitle":"Something else","sessionId":"s1"}`+"\n")
+	if got := title(); got != "Webapp login" {
+		t.Fatalf("renamed: %q", got)
+	}
+	appendTo(t, path, line(userRequest, `the title is "-title" and stays`))
+	if got := title(); got != "Webapp login" {
+		t.Fatalf("a person's words changed it: %q", got)
+	}
+	var long TaskScanner
+	other := filepath.Join(dir, "s2.jsonl")
+	appendTo(t, other, `{"type":"custom-title","customTitle":"`+strings.Repeat("ä", 250)+`"}`+"\n")
+	if _, err := long.Starts(other); err != nil {
+		t.Fatal(err)
+	}
+	if got := []rune(long.Title(other)); len(got) != 200 {
+		t.Fatalf("long title kept %d runes", len(got))
+	}
+	if got := long.Title(filepath.Join(dir, "never.jsonl")); got != "" {
+		t.Fatalf("unread transcript: %q", got)
 	}
 }

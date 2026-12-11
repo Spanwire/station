@@ -167,9 +167,9 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		if kind != "background" {
 			kind = "interactive"
 		}
-		var first, activity string
+		var first, activity, title string
 		if trp != nil {
-			first, activity = trp.FirstRequest, trp.Activity
+			first, activity, title = trp.FirstRequest, trp.Activity, b.tasks.Title(path)
 		}
 		sessions = append(sessions, wire.Session{
 			SessionID:    a.SessionID,
@@ -185,6 +185,7 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 			StateReason:  reason,
 			FirstRequest: wire.Str(first),
 			Activity:     wire.Str(activity),
+			Title:        wire.Str(title),
 			RemoteURL:    wire.Str(remote),
 			Tmux:         wire.Str(pane),
 			Clones:       found,
@@ -238,6 +239,7 @@ func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.
 		if started, serr = b.tasks.Starts(path); serr != nil && !errors.Is(serr, os.ErrNotExist) {
 			fail(wire.SourceTranscripts, serr)
 		}
+		s.Title = wire.Str(b.tasks.Title(path))
 	}
 	if procsErr == nil && s.Pid > 0 {
 		found, _ := b.Clones.Find(ctx, clones.SessionRef{Pid: s.Pid, Cwd: s.Cwd, Started: started, Procs: procs})
