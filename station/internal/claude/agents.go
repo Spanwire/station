@@ -50,7 +50,10 @@ func (c CLI) cmd(args ...string) run.Cmd {
 
 // ListAgents lists every Claude Code session of this user, finished background sessions included.
 func (c CLI) ListAgents(ctx context.Context) ([]Agent, error) {
-	out, err := c.Runner.Run(ctx, c.cmd("agents", "--json", "--all"))
+	cmd := c.cmd("agents", "--json", "--all")
+	// Listing reads only local files; without this every run also looks up and calls Anthropic and Datadog.
+	cmd.Env = append(append([]string{}, cmd.Env...), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+	out, err := c.Runner.Run(ctx, cmd)
 	if err != nil {
 		return nil, err
 	}

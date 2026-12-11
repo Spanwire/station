@@ -143,3 +143,22 @@ func TestPollAsksForAFreshListOnlyEveryFreshEvery(t *testing.T) {
 		t.Fatalf("%d fresh lists in 700 ms, want 1 to 3", got)
 	}
 }
+
+func TestFreshWhenAJobsStateChanges(t *testing.T) {
+	jobs := t.TempDir()
+	n, fresh := startFresh(t, &Watcher{Roots: []Root{{Path: jobs, Fresh: true, FreshFile: "state.json"}}, Poll: time.Hour, Debounce: 20 * time.Millisecond})
+	job := filepath.Join(jobs, "f705b83e")
+	if err := os.Mkdir(job, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a new job", func() bool { return fresh.Load() == 1 })
+	time.Sleep(60 * time.Millisecond)
+	touch(t, filepath.Join(job, "timeline.jsonl")) // the job's log: read when needed, no fresh list
+	eventually(t, "a timeline write", func() bool { return n.Load() == 2 })
+	if fresh.Load() != 1 {
+		t.Fatalf("%d fresh after a timeline write", fresh.Load())
+	}
+	time.Sleep(60 * time.Millisecond)
+	touch(t, filepath.Join(job, "state.json")) // the job went idle, blocked or done
+	eventually(t, "a state change", func() bool { return fresh.Load() == 2 })
+}

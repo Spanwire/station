@@ -15,20 +15,21 @@ import (
 // Root is a watched folder. With Fresh, a file appearing in it or going away (a session starting or ending:
 // ~/.claude/sessions/<pid>.json) asks for a fresh list of sessions; other changes don't.
 type Root struct {
-	Path  string
-	Fresh bool
+	Path      string
+	Fresh     bool   // a file or folder that comes or goes directly in Path asks for a fresh list
+	FreshFile string // a change to a file of this name in a subfolder of Path asks for one too; none when empty
 }
 
 // Watcher watches Roots and their direct subfolders (~/.claude/projects/<folder>), and polls every Poll.
 // Bursts of file events are debounced: notify runs once Debounce after the last event, and at the latest
 // Poll after the first, so a session that writes its transcript all the time is still reported.
-// A poll asks for a fresh list of sessions only once FreshEvery has passed since the last fresh one: the list
-// is `claude agents`, a process and a request to Anthropic each time, and a session that comes or goes
-// asks for one at once anyway; the poll is only the safety net for what file events miss.
+// The list of sessions (`claude agents`, a process each time) comes from files only: the session files and each
+// background job's state file. A change there asks for a fresh list at once, so the list is pushed by file
+// events; a poll asks for one only once FreshEvery has passed since the last, as the safety net for a missed event.
 type Watcher struct {
 	Roots      []Root
 	Poll       time.Duration // 10 s when zero
-	FreshEvery time.Duration // 60 s when zero
+	FreshEvery time.Duration // 10 min when zero
 	Debounce   time.Duration // 500 ms when zero
 	Log        *slog.Logger
 }
@@ -46,7 +47,7 @@ func (w *Watcher) Run(ctx context.Context, notify func(fresh bool)) error {
 	}
 	freshEvery := w.FreshEvery
 	if freshEvery <= 0 {
-		freshEvery = time.Minute
+		freshEvery = 10 * time.Minute
 	}
 	var lastFresh time.Time // zero: the first poll asks for one
 	notifyFresh := func(fresh bool) {
@@ -89,10 +90,11 @@ func (w *Watcher) Run(ctx context.Context, notify func(fresh bool)) error {
 		}
 	}
 	addRoots()
-	isRoot, isFresh := map[string]bool{}, map[string]bool{}
+	isRoot, isFresh, freshFile := map[string]bool{}, map[string]bool{}, map[string]string{}
 	for _, r := range w.Roots {
 		isRoot[filepath.Clean(r.Path)] = true
 		isFresh[filepath.Clean(r.Path)] = r.Fresh
+		freshFile[filepath.Clean(r.Path)] = r.FreshFile
 	}
 
 	ticker := time.NewTicker(poll)
@@ -121,6 +123,9 @@ func (w *Watcher) Run(ctx context.Context, notify func(fresh bool)) error {
 				delete(watched, ev.Name)
 			}
 			if ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 && isFresh[filepath.Dir(ev.Name)] {
+				pendingFresh = true
+			}
+			if name := freshFile[filepath.Dir(filepath.Dir(ev.Name))]; name != "" && filepath.Base(ev.Name) == name {
 				pendingFresh = true
 			}
 			now := time.Now()
