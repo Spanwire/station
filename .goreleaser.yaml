@@ -83,9 +83,12 @@ homebrew_casks:
     hooks:
       post:
         # The binary is not notarized yet (ADR 0005): without this, macOS refuses to run it.
+        # Homebrew 7's install steps DSL has no staged_path method; paths in args are {{staged_path}} tokens
+        # it expands itself. xattr fails when there is no quarantine attribute (brew --no-quarantine).
         install_steps: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/station"]
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ "{{" }}staged_path{{ "}}" }}/station"],
+                                  must_succeed: false, print_stderr: false
           end
 
 changelog:
