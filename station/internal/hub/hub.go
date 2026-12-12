@@ -145,26 +145,31 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		return res, nil
 	}
+	return nil, c.failed(res, method, path)
+}
+
+// failed turns a response that is no success into its error, and closes its body.
+func (c *Client) failed(res *http.Response, method, path string) error {
 	defer res.Body.Close()
 	text, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 	switch res.StatusCode {
 	case http.StatusUnauthorized:
-		return nil, ErrUnauthorized
+		return ErrUnauthorized
 	case http.StatusUpgradeRequired:
 		pe := &ProtocolError{}
 		_ = json.Unmarshal(text, &pe.Body)
 		c.block()
-		return nil, pe
+		return pe
 	}
 	if loc := res.Header.Get("Location"); loc != "" {
-		return nil, fmt.Errorf("%s %s: %s to %s; the station follows no redirect: install it with the address it points to", method, path, res.Status, loc)
+		return fmt.Errorf("%s %s: %s to %s; the station follows no redirect: install it with the address it points to", method, path, res.Status, loc)
 	}
-	err = fmt.Errorf("%s %s: %s: %s", method, path, res.Status, strings.TrimSpace(string(text)))
+	err := fmt.Errorf("%s %s: %s: %s", method, path, res.Status, strings.TrimSpace(string(text)))
 	switch res.StatusCode {
 	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
-		return nil, &RejectedError{err: err}
+		return &RejectedError{err: err}
 	}
-	return nil, err
+	return err
 }
 
 // RejectedError is a request Spanwire refused for what it holds: sending it again changes nothing.
