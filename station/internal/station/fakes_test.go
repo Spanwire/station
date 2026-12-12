@@ -3,6 +3,7 @@ package station
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -17,6 +18,7 @@ import (
 type fakeBuilder struct {
 	mu     sync.Mutex
 	reason string
+	needs  int // sessions that need their person, besides "s"; one more that does but is stopped
 	builds []bool
 }
 
@@ -24,7 +26,20 @@ func (b *fakeBuilder) Build(_ context.Context, fresh bool) wire.Snapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.builds = append(b.builds, fresh)
-	return wire.Snapshot{Sessions: []wire.Session{{SessionID: "s", StateReason: b.reason}}, At: time.Now().String()}
+	s := wire.Snapshot{Sessions: []wire.Session{{SessionID: "s", StateReason: b.reason}}, At: time.Now().String()}
+	for i := range b.needs {
+		s.Sessions = append(s.Sessions, wire.Session{SessionID: fmt.Sprint("n", i), Name: "secret name", State: wire.NeedsYou})
+	}
+	if b.needs > 0 {
+		s.Sessions = append(s.Sessions, wire.Session{SessionID: "gone", State: wire.NeedsYou, Status: "stopped"})
+	}
+	return s
+}
+
+func (b *fakeBuilder) setNeeds(n int) {
+	b.mu.Lock()
+	b.needs = n
+	b.mu.Unlock()
 }
 
 func (b *fakeBuilder) set(reason string) {
@@ -49,6 +64,7 @@ func (b *fakeBuilder) freshBuilds() int {
 type fakeHub struct {
 	mu        sync.Mutex
 	snapshots []wire.Snapshot
+	presences []int // the needs-you counts posted
 	results   map[string][]wire.Result
 	failNext  int // snapshot posts to fail
 	commands  chan wire.Command
@@ -80,6 +96,19 @@ func (h *fakeHub) PostSnapshot(_ context.Context, s wire.Snapshot) error {
 	}
 	h.snapshots = append(h.snapshots, s)
 	return nil
+}
+
+func (h *fakeHub) PostPresence(_ context.Context, needsYou int) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.presences = append(h.presences, needsYou)
+	return nil
+}
+
+func (h *fakeHub) presence() []int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]int(nil), h.presences...)
 }
 
 func (h *fakeHub) PostResult(ctx context.Context, id string, r wire.Result) error {
@@ -144,10 +173,16 @@ type harness struct {
 
 func start(t *testing.T, every time.Duration, acts *fakeActions) *harness {
 	t.Helper()
+	return startWith(t, every, acts, false)
+}
+
+// startWith starts the loop, presence-only (ADR 0017) when presence is set.
+func startWith(t *testing.T, every time.Duration, acts *fakeActions, presence bool) *harness {
+	t.Helper()
 	h := &harness{builder: &fakeBuilder{reason: "a"}, hub: newHub(), acts: acts, done: make(chan struct{})}
 	ready := make(chan struct{})
 	h.loop = &Loop{
-		Builder: h.builder, Actions: acts, Hub: h.hub, Every: every,
+		Builder: h.builder, Actions: acts, Hub: h.hub, Every: every, Presence: presence,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Watch: func(ctx context.Context, notify func(bool)) error {
 			h.notify = notify

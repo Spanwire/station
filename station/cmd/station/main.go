@@ -31,6 +31,7 @@ import (
 	"github.com/Spanwire/station/station/internal/service"
 	"github.com/Spanwire/station/station/internal/station"
 	"github.com/Spanwire/station/station/internal/supervisor"
+	"github.com/Spanwire/station/station/internal/wire"
 )
 
 // version is set at build time: -ldflags "-X main.version=v0.1.0".
@@ -52,6 +53,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
   STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
         [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
         [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
+        [--boundary connected|presence|local]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; the token comes from STATION_TOKEN, or from stdin with --token -
   station uninstall [--name <name>] [--keep-config]
@@ -202,6 +204,7 @@ func install(args []string, out io.Writer) error {
 	noSlash := fs.Bool("no-slash-commands", false, "refuse driven sessions' prompts that start with \"/\" (Claude Code's own commands, /plugin among them, which can install programs); by default whoever may direct the station may run them")
 	runnerFlag := fs.String("runner", "", "how driven sessions run Claude Code: acp or stream-json (default: acp when Node.js 22 or newer is installed, else stream-json)")
 	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
+	boundary := fs.String("boundary", "connected", "what reaches Spanwire: connected (everything), presence (only online and how many sessions need you; no commands) or local (nothing: no token, no --url); changed only by installing again")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -209,11 +212,12 @@ func install(args []string, out io.Writer) error {
 	if err := resolve(); err != nil {
 		return err
 	}
-	tok, err := readToken(*token, os.Getenv("STATION_TOKEN"), os.Stdin, out)
+	b := wire.Boundary(*boundary)
+	tok, err := installToken(b, *token, out)
 	if err != nil {
 		return err
 	}
-	if *url == "" || *startDir == "" {
+	if (*url == "" && b != wire.Local) || *startDir == "" {
 		return errors.New("install needs --url and --start-dir")
 	}
 	if runtime.GOOS == "darwin" && root() {
@@ -234,6 +238,9 @@ func install(args []string, out io.Writer) error {
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
 	}
 	cfg.AllowBypass, cfg.Runner, cfg.DataDir = *allowBypass, *runnerFlag, config.DataDirFor(root(), home(), *name)
+	if b != wire.Connected {
+		cfg.Boundary = b // a connected station's file stays as it was
+	}
 	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath, out); err != nil {
 		return err
 	}
@@ -279,18 +286,7 @@ func install(args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "saved %s (readable only by you)\n", *cfgPath)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	snap := station.Build(cfg, version).Builder.Build(ctx, true)
-	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version}
-	if cfg.Unencrypted() {
-		client.HTTP = hub.LocalNetworkHTTP()
-	}
-	if err := client.PostSnapshot(ctx, snap); err != nil {
-		fmt.Fprintf(out, "warning: Spanwire did not take a first snapshot: %v\nThe service is installed anyway and keeps trying.\n", err)
-	} else {
-		fmt.Fprintf(out, "Spanwire has this station's %d sessions\n", len(snap.Sessions))
-	}
+	firstContact(cfg, out)
 
 	sp, err := spec(*name, *cfgPath, cfg)
 	if err != nil {
@@ -360,8 +356,8 @@ func status(args []string, out io.Writer) error {
 		fmt.Fprintf(out, "          %v\n", err)
 	} else {
 		r := cfg.Redacted()
-		fmt.Fprintf(out, "spanwire  %s\ntoken     %s\nstart dir %s\ndone after %d min\nclaude    %s\nclaude config %s\n",
-			r.URL, r.Token, r.StartDir, r.DoneAfterMinutes, r.Claude, r.ClaudeConfigDir)
+		fmt.Fprintf(out, "spanwire  %s\ntoken     %s\nboundary  %s\nstart dir %s\ndone after %d min\nclaude    %s\nclaude config %s\n",
+			r.URL, r.Token, r.Bound(), r.StartDir, r.DoneAfterMinutes, r.Claude, r.ClaudeConfigDir)
 	}
 	sp, err := spec(*name, *cfgPath, cfg)
 	if err != nil {
@@ -450,6 +446,46 @@ func snapshotCmd(args []string, out io.Writer) error {
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
 	return enc.Encode(s)
+}
+
+// installToken reads the token for a station that connects; a local one takes none (ADR 0017).
+func installToken(b wire.Boundary, flagValue string, out io.Writer) (string, error) {
+	if b != wire.Local {
+		return readToken(flagValue, os.Getenv("STATION_TOKEN"), os.Stdin, out)
+	}
+	if flagValue != "" {
+		return "", errors.New("--boundary local: the station never connects, so it takes no --token")
+	}
+	return "", nil
+}
+
+// firstContact sends Spanwire what the boundary lets out, so the station shows there before its service runs: the
+// first snapshot, a presence report, or, for a local station, nothing.
+func firstContact(cfg config.Config, out io.Writer) {
+	if cfg.Bound() == wire.Local {
+		fmt.Fprintln(out, "boundary local: this station never connects to Spanwire; its sessions stay on this machine")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	snap := station.Build(cfg, version).Builder.Build(ctx, true)
+	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Boundary: cfg.Bound()}
+	if cfg.Unencrypted() {
+		client.HTTP = hub.LocalNetworkHTTP()
+	}
+	if cfg.Bound() == wire.PresenceOnly {
+		if err := client.PostPresence(ctx, station.NeedsYou(snap)); err != nil {
+			fmt.Fprintf(out, "warning: Spanwire did not take a first presence report: %v\nThe service is installed anyway and keeps trying.\n", err)
+			return
+		}
+		fmt.Fprintln(out, "Spanwire hears only that this station is online and how many sessions need you; its sessions stay on this machine")
+		return
+	}
+	if err := client.PostSnapshot(ctx, snap); err != nil {
+		fmt.Fprintf(out, "warning: Spanwire did not take a first snapshot: %v\nThe service is installed anyway and keeps trying.\n", err)
+	} else {
+		fmt.Fprintf(out, "Spanwire has this station's %d sessions\n", len(snap.Sessions))
+	}
 }
 
 // readToken takes the token from STATION_TOKEN, from stdin with --token -, or, with a warning, from --token itself,

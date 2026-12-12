@@ -59,7 +59,7 @@ func build(cfg config.Config, version string, runner run.Runner) *Parts {
 func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logger) error {
 	setEnv(cfg)
 	p := Build(cfg, version)
-	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log}
+	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log, Boundary: cfg.Bound()}
 	if cfg.Unencrypted() {
 		client.HTTP = hub.LocalNetworkHTTP() // checks every connection's address, not only the name at start
 	}
@@ -74,6 +74,8 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		Hub:     client,
 		Watch:   w.Run,
 		Log:     log,
+		// presence only: the count of sessions that need their person, never a snapshot (ADR 0017)
+		Presence: cfg.Bound() == wire.PresenceOnly,
 	}
 	p.Actions.Changed = l.Changed
 	p.Actions.Log = log
@@ -92,6 +94,15 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		defer close(done)
 		_ = d.Run(ctx)
 	}()
+	if cfg.Bound() == wire.Local {
+		// no token, no connection: the sessions run here and are seen only on this machine (ADR 0017)
+		log.Info("boundary local: not connecting to Spanwire; this station's sessions stay on this machine")
+		<-done
+		return nil
+	}
+	if cfg.Bound() == wire.PresenceOnly {
+		log.Info("boundary presence: Spanwire hears only that this station is online and how many sessions need you")
+	}
 	err := l.Run(ctx)
 	<-done
 	return err
@@ -133,6 +144,7 @@ type Doer interface {
 type Hub interface {
 	Run(ctx context.Context, onOpen func(), onCommand func(wire.Command))
 	PostSnapshot(ctx context.Context, s wire.Snapshot) error
+	PostPresence(ctx context.Context, needsYou int) error
 	PostResult(ctx context.Context, commandID string, r wire.Result) error
 }
 
@@ -144,6 +156,8 @@ type Loop struct {
 	Watch   func(ctx context.Context, notify func(fresh bool)) error // nil: no watching
 	Log     *slog.Logger
 	Posted  func(s wire.Snapshot) // called with each snapshot that reached Spanwire; nil: nothing to call
+	// Presence sends only the presence report, how many sessions need their person, never a snapshot (ADR 0017).
+	Presence bool
 
 	Every         time.Duration // a snapshot this often even when nothing changed, so "last seen" and timers stay right: 30 s
 	ResultTimeout time.Duration // how long posting one result may take: 20 s
@@ -208,6 +222,7 @@ func (l *Loop) Run(ctx context.Context) error {
 	defer ticker.Stop()
 	var last *wire.Snapshot
 	var lastErr string
+	lastNeeds := -1 // the count last reported, presence-only; -1 before the first
 	for {
 		select {
 		case <-ctx.Done():
@@ -217,7 +232,12 @@ func (l *Loop) Run(ctx context.Context) error {
 		case <-l.kick:
 		}
 		s := l.Builder.Build(ctx, l.fresh.Swap(false))
-		if !l.force.Swap(false) && last != nil && snapshot.Same(*last, s) {
+		force := l.force.Swap(false)
+		if l.Presence {
+			lastNeeds, lastErr = l.report(ctx, NeedsYou(s), lastNeeds, force, lastErr)
+			continue
+		}
+		if !force && last != nil && snapshot.Same(*last, s) {
 			continue
 		}
 		if err := l.Hub.PostSnapshot(ctx, s); err != nil {
@@ -233,6 +253,33 @@ func (l *Loop) Run(ctx context.Context) error {
 			l.Posted(s)
 		}
 	}
+}
+
+// NeedsYou is how many sessions of a snapshot need their person: what a presence-only station reports (ADR 0017).
+// A stopped session doesn't count.
+func NeedsYou(s wire.Snapshot) int {
+	n := 0
+	for _, x := range s.Sessions {
+		if x.State == wire.NeedsYou && x.Status != "stopped" {
+			n++
+		}
+	}
+	return n
+}
+
+// report sends a presence-only station's count when it changed, or when forced (on connecting, every interval);
+// it returns the count last reported (-1 after a failure, so it goes again) and the error last logged.
+func (l *Loop) report(ctx context.Context, needs, last int, force bool, lastErr string) (int, string) {
+	if !force && needs == last {
+		return last, lastErr
+	}
+	if err := l.Hub.PostPresence(ctx, needs); err != nil {
+		if ctx.Err() == nil && err.Error() != lastErr {
+			l.Log.Warn("could not send the presence report", "error", err)
+		}
+		return -1, err.Error()
+	}
+	return needs, ""
 }
 
 // listen watches Claude Code's files and connects to Spanwire for commands, each until ctx is done.

@@ -227,6 +227,8 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"command-reload.json": true,
 		// protocol 7
 		"snapshot-cleared.json": true, "session-token-request-continues.json": true,
+		// protocol 8
+		"presence.json": true, "presence-refused.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {

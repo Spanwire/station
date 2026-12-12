@@ -68,6 +68,9 @@ func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.
 					c.log().Warn("ignoring a command that is not valid JSON", "error", err)
 				} else if cmd.ID == "" {
 					c.log().Warn("ignoring a command without an id", "action", cmd.Action)
+				} else if c.boundary() != wire.Connected {
+					// Spanwire sends a presence-only station none; one that comes anyway is refused unread (ADR 0017).
+					c.log().Warn("refused a command: this station's boundary keeps its sessions on its machine", "action", cmd.Action)
 				} else {
 					onCommand(cmd)
 				}

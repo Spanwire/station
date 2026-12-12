@@ -25,8 +25,10 @@ type Client struct {
 	URL     string // Spanwire's base URL, without a trailing slash
 	Token   string // sta_…; sent only in the Authorization header, never logged
 	Version string // the station's version, in the User-Agent
-	HTTP    *http.Client
-	Log     *slog.Logger
+	// Boundary is what may reach Spanwire (ADR 0017); "" is wire.Connected. request lets nothing else out.
+	Boundary wire.Boundary
+	HTTP     *http.Client
+	Log      *slog.Logger
 
 	MinBackoff    time.Duration // first wait before reconnecting: 1 s
 	MaxBackoff    time.Duration // longest wait between reconnects: 30 s
@@ -39,6 +41,9 @@ type Client struct {
 
 // ErrUnauthorized is Spanwire refusing the token: unknown or revoked.
 var ErrUnauthorized = errors.New("Spanwire refused the station token (401): it is unknown or was revoked; install the station again with a new token")
+
+// ErrKeptOnMachine is returned, without a request, for anything the station's boundary keeps on its machine.
+var ErrKeptOnMachine = errors.New("not sent: this station's boundary keeps it on its machine")
 
 // ErrTooOld is returned without a request while the station waits after a 426.
 var ErrTooOld = errors.New("Spanwire needs a newer station; waiting before trying again")
@@ -86,9 +91,31 @@ func (c *Client) block() {
 	c.mu.Unlock()
 }
 
+func (c *Client) boundary() wire.Boundary {
+	if c.Boundary == "" {
+		return wire.Connected
+	}
+	return c.Boundary
+}
+
+// allowed is the one place that knows what the boundary lets out (ADR 0017). Connected: everything but a presence
+// report. Presence only: the command stream and the presence report. Local: nothing.
+func (c *Client) allowed(method, path string) bool {
+	switch c.boundary() {
+	case wire.Connected:
+		return path != wire.PathPresence
+	case wire.PresenceOnly:
+		return (method == http.MethodGet && path == wire.PathCommands) || (method == http.MethodPost && path == wire.PathPresence)
+	}
+	return false
+}
+
 // request sends one request with the token and the protocol header, and turns 401 and 426 into their errors.
 // On success the caller closes the body.
 func (c *Client) request(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	if !c.allowed(method, path) {
+		return nil, ErrKeptOnMachine
+	}
 	if c.blocked() {
 		return nil, ErrTooOld
 	}
@@ -106,6 +133,7 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set(wire.ProtocolHeader, strconv.Itoa(wire.Protocol))
+	req.Header.Set(wire.BoundaryHeader, string(c.boundary()))
 	req.Header.Set("User-Agent", "spanwire-station/"+c.Version)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -161,6 +189,11 @@ func (c *Client) PostSnapshot(ctx context.Context, s wire.Snapshot) error {
 	return c.post(ctx, wire.PathSnapshot, s)
 }
 
+// PostPresence reports that a presence-only station is online and how many of its sessions need their person.
+func (c *Client) PostPresence(ctx context.Context, needsYou int) error {
+	return c.post(ctx, wire.PathPresence, wire.Presence{Online: true, NeedsYou: needsYou})
+}
+
 // PostACP posts a batch of driven sessions' messages.
 func (c *Client) PostACP(ctx context.Context, b wire.ACPBatch) error {
 	return c.post(ctx, wire.PathACP, b)
@@ -197,7 +230,7 @@ func (c *Client) PostResult(ctx context.Context, commandID string, r wire.Result
 		}
 		err = c.post(ctx, wire.PathResults+url.PathEscape(commandID), r)
 		var pe *ProtocolError
-		if err == nil || errors.Is(err, ErrUnauthorized) || errors.As(err, &pe) || errors.Is(err, ErrTooOld) {
+		if err == nil || errors.Is(err, ErrUnauthorized) || errors.As(err, &pe) || errors.Is(err, ErrTooOld) || errors.Is(err, ErrKeptOnMachine) {
 			return err
 		}
 	}

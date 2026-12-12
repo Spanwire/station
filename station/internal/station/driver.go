@@ -15,6 +15,7 @@ import (
 	"github.com/Spanwire/station/station/internal/proc"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/supervisor"
+	"github.com/Spanwire/station/station/internal/wire"
 )
 
 // SocketPath is where the supervisor of the station's driven sessions answers.
@@ -35,10 +36,18 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	if chosen == driver.RunnerStreamJSON {
 		log.Warn("driven sessions run through stream-json", "reason", reason)
 	}
+	// A presence-only or local station's driven sessions get no session token, so no Spanwire MCP server (ADR 0017),
+	// and their messages stay on this machine.
+	var post driver.Poster = client
+	var tokens driver.TokenSource = client
+	await := true
+	if cfg.Bound() != wire.Connected {
+		post, tokens, await = keptOnMachine{}, nil, false
+	}
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
-		Post: client, Tokens: client, Changed: changed, Log: log, AwaitListing: true, RunningAs: runningAs(cfg.ClaudeConfigDir),
+		Post: post, Tokens: tokens, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 	})
 	if chosen == driver.RunnerInstalling {
 		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json
@@ -46,6 +55,12 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	return d
 }
+
+// keptOnMachine takes driven sessions' messages and sends them nowhere: the station's boundary keeps them here. The
+// driver still keeps the last ones of each session for a replay.
+type keptOnMachine struct{}
+
+func (keptOnMachine) PostACP(context.Context, wire.ACPBatch) error { return nil }
 
 // runningAs reads which Claude Code session a driven session's process runs as now, and whether it is busy, from
 // Claude Code's session files (the ACP adapter's Claude Code is its child): /clear changes it (ADR 0015, 0016).

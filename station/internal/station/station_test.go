@@ -32,6 +32,25 @@ func TestLoop_SendsOnConnectThenOnlyChanges(t *testing.T) {
 	eventually(t, "the changed snapshot", func() bool { return h.hub.posted() == 2 })
 }
 
+// A presence-only station reports only how many sessions need their person (not stopped ones): on connecting, when
+// the count changes, and every interval; never a snapshot.
+func TestLoop_PresenceOnlyReportsOnlyTheCount(t *testing.T) {
+	h := startWith(t, time.Hour, &fakeActions{}, true)
+	eventually(t, "the presence on connect", func() bool { return len(h.hub.presence()) == 1 })
+	h.builder.set("b") // a change the count doesn't see
+	h.notify(false)
+	h.builder.setNeeds(2)
+	h.notify(false)
+	eventually(t, "the new count", func() bool { return len(h.hub.presence()) == 2 })
+	time.Sleep(30 * time.Millisecond)
+	if got := h.hub.presence(); got[0] != 0 || got[1] != 2 || len(got) != 2 {
+		t.Fatalf("presence reports %v, want [0 2]", got)
+	}
+	if n := h.hub.posted(); n != 0 {
+		t.Fatalf("a presence-only station posted %d snapshots", n)
+	}
+}
+
 func TestLoop_FreshOnlyWhenAsked(t *testing.T) {
 	h := start(t, time.Hour, &fakeActions{})
 	eventually(t, "connect", func() bool { return h.hub.posted() == 1 })
