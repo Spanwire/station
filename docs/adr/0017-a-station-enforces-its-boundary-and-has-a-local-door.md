@@ -8,7 +8,7 @@ decision-makers: Marcel Bruckner
 
 ## Context and Problem Statement
 
-A station sends Spanwire everything it sees: its session list with names, first requests and folders, and every ACP message of a driven session (ADR 0012). Some agents' chats must never leave their machine (Spanwire/spanwire#304). Spanwire's ADR 0065 gives each station a boundary (connected, presence only, this machine only) and makes Spanwire a desktop app on a person's own computer, which talks to that computer's stations directly. V13 says the station enforces the boundary before anything leaves the machine; V11 says the station never listens on the network and on its machine answers only its person's Spanwire app. How does the station enforce each boundary, and how does the app reach it?
+A station sends Spanwire everything it sees: its session list with names, first requests and folders, and every ACP message of a driven session (ADR 0012). Some agents' chats must never leave their machine (Spanwire/spanwire#304). Spanwire's ADR 0065 gives each station a boundary (connected, presence only, this machine only) and makes Spanwire a native app on the Mac, which talks to that computer's stations directly. V13 says the station enforces the boundary before anything leaves the machine; V11 says the station never listens on the network and on its machine answers only its person's Spanwire app. How does the station enforce each boundary, and how does the app reach it?
 
 ## Decision Drivers
 
@@ -40,7 +40,7 @@ Chosen option: "a boundary in the configuration, enforced at the one way out, an
 ### The local door
 
 - **A Unix socket, never a TCP port**, in every boundary: `~/Library/Application Support/Spanwire/stations/<name>.sock` on macOS, `$XDG_RUNTIME_DIR/spanwire/stations/<name>.sock` on Linux, in a folder only the station's user can open (0700, the socket 0600). The app finds the computer's stations by listing that folder.
-- **Only the person's Spanwire app.** On macOS the station takes the peer's audit token from the socket and accepts the connection only if the process is validly signed with Spanwire's Team ID and the app's identifier (Security framework, `SecCodeCreateWithAuditToken`). On Linux it checks the peer's uid (`SO_PEERCRED`) and a pairing token the app was given once. Everything else is closed at once, with a log line.
+- **Only the person's Spanwire app.** On macOS the station takes the peer's audit token from the socket and accepts the connection only if the process is validly signed with Spanwire's Team ID and the app's identifier (Security framework, `SecCodeCreateWithAuditToken`). On Linux, when a native app comes there, it will check the peer's uid (`SO_PEERCRED`) and a pairing token; until then the door is opened only on macOS. Everything else is closed at once, with a log line.
 - **The same actions, the same filter.** The door carries the station's fixed actions (`start`, `stop`, `acp`, `history`, `replay`, `settings`, `reload` …) and the relay shapes it sends the hub: numbered ACP batches, history pages up to a seq, replay after a gap, the first answer wins. Every `acp` goes through `internal/agent/filter.go`; roots, `limits` and `--allow-bypass` hold as they do for the hub. The door adds no action and no capability.
 - **Both doors at once.** On a `connected` station the app may use either; a request is claimed once, whichever door answers first.
 
@@ -58,4 +58,4 @@ Tests run each boundary against a fake hub and check that only what this ADR all
 
 ## More Information
 
-Spanwire's half: Spanwire/spanwire ADR 0065 (boundaries, the desktop app, its two stages). Values V11 and V13 in Spanwire/docs.
+Spanwire's half: Spanwire/spanwire ADR 0065 (boundaries, and native apps on Mac and iPhone). Values V11 and V13 in Spanwire/docs.
