@@ -2,6 +2,8 @@
 
 Spanwire Station: the Go binary on each server that lets Spanwire start, wake, watch and stop Claude Code sessions there. Spanwire is the hub (sign-in, page, MCP, REST); this repository is only the station. Why: `docs/adr/`.
 
+Before designing anything, read where Spanwire is heading and what it stands for: the vision and values in Spanwire/docs (`docs/vision.md`, `docs/values.md`; https://docs.spanwire.app/vision/). The station is where boundaries are enforced (V13) and what it may relay and listen on is V11. A design a value rules out is raised before it is built; a value the vision has outgrown is changed there, not followed. The plan is `docs/roadmap.yml` in Spanwire/docs.
+
 ## Commands
 
 - Go is not installed on the coordinator; use the image from the repository root, which must be mounted because the tests read `testdata/wire/`: `docker run --rm -v "$PWD":/src -w /src/station golang:1 go test -race ./...` (and `go vet ./...`, `go build ./cmd/station`).
