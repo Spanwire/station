@@ -52,6 +52,18 @@ func newDoor(path string, cfg config.Config, name, version string, p *Parts, dri
 	}
 }
 
+// frontDoor makes the local door where this OS has one, and shows it each new snapshot the loop builds; nil
+// elsewhere. driven is read only once the door serves, after the driver exists.
+func frontDoor(cfg config.Config, name, version string, p *Parts, l *Loop, driven func() *wire.DrivenStation, log *slog.Logger) (*door.Server, driver.Poster) {
+	path := DoorPath(runtime.GOOS, home(cfg), name)
+	if path == "" {
+		return nil, nil
+	}
+	front := newDoor(path, cfg, name, version, p, driven, log)
+	l.Built = changes(front.SessionsChanged)
+	return front, front
+}
+
 // serveDoor opens the door and serves it until ctx is done; a door that can't open is logged, and the station
 // runs on without it. The returned function waits for it to close.
 func serveDoor(ctx context.Context, s *door.Server, log *slog.Logger) (wait func()) {
@@ -100,7 +112,10 @@ func (t tee) PostACP(ctx context.Context, b wire.ACPBatch) error {
 // for the door.
 type offline struct{}
 
-func (offline) Run(ctx context.Context, onOpen func(), _ func(wire.Command)) { onOpen(); <-ctx.Done() }
-func (offline) PostSnapshot(context.Context, wire.Snapshot) error            { return nil }
-func (offline) PostPresence(context.Context, int) error                      { return nil }
-func (offline) PostResult(context.Context, string, wire.Result) error        { return nil }
+func (offline) Run(ctx context.Context, onOpen func(), _ func(wire.Command)) {
+	onOpen()
+	<-ctx.Done()
+}
+func (offline) PostSnapshot(context.Context, wire.Snapshot) error     { return nil }
+func (offline) PostPresence(context.Context, int) error               { return nil }
+func (offline) PostResult(context.Context, string, wire.Result) error { return nil }

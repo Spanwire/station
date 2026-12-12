@@ -82,8 +82,14 @@ func open(t *testing.T, v Verifier, do Doer, logs io.Writer) (*Server, string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = s.Serve(ctx, l); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
+	go func() {
+		defer close(done)
+		_ = s.Serve(ctx, l)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 	return s, s.Path
 }
 
@@ -119,7 +125,11 @@ func (c *client) frame(t *testing.T) map[string]any {
 // The socket's folder is the station user's alone, and the socket too.
 func TestListen_OnlyTheUser(t *testing.T) {
 	_, path := open(t, verdict{}, &recorder{}, io.Discard)
-	for p, want := range map[string]os.FileMode{filepath.Dir(path): 0o700, path: 0o600} {
+	modes := map[string]os.FileMode{
+		filepath.Dir(path): 0o700,
+		path:               0o600,
+	}
+	for p, want := range modes {
 		info, err := os.Stat(p)
 		if err != nil {
 			t.Fatal(err)
@@ -134,7 +144,11 @@ func TestListen_OnlyTheUser(t *testing.T) {
 func TestRefusedPeerIsClosed(t *testing.T) {
 	var logs bytes.Buffer
 	var mu sync.Mutex
-	w := writerFunc(func(p []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return logs.Write(p) })
+	w := writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return logs.Write(p)
+	})
 	rec := &recorder{}
 	_, path := open(t, verdict{err: ErrNotSigned}, rec, w)
 	c := dial(t, path)
@@ -207,8 +221,8 @@ func TestRefusedRequests(t *testing.T) {
 // Driven sessions' messages and a changed session list go to every app connected.
 func TestPushes(t *testing.T) {
 	s, path := open(t, verdict{}, &recorder{}, io.Discard)
-	a, b := dial(t, path), dial(t, path)
-	for _, c := range []*client{a, b} {
+	apps := []*client{dial(t, path), dial(t, path)}
+	for _, c := range apps {
 		c.frame(t)
 		c.frame(t)
 	}
@@ -217,7 +231,7 @@ func TestPushes(t *testing.T) {
 	_ = json.Unmarshal(data, &batch)
 	_ = s.PostACP(context.Background(), wire.ACPBatch{Messages: batch.Messages})
 	s.SessionsChanged(wire.Snapshot{})
-	for _, c := range []*client{a, b} {
+	for _, c := range apps {
 		if f := c.frame(t); f["type"] != "acp" || len(f["messages"].([]any)) != len(batch.Messages) {
 			t.Fatalf("acp frame %v", f)
 		}

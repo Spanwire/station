@@ -16,7 +16,6 @@ import (
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/clones"
 	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/door"
 	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/run"
@@ -83,13 +82,7 @@ func Run(ctx context.Context, cfg config.Config, name, version string, log *slog
 	p.Actions.Changed = l.Changed
 	p.Actions.Log = log
 	var d *driver.Driver
-	var front *door.Server
-	var local driver.Poster
-	if path := DoorPath(runtime.GOOS, home(cfg), name); path != "" {
-		front = newDoor(path, cfg, name, version, p, func() *wire.DrivenStation { return d.Station() }, log)
-		local = front
-		l.Built = changes(front.SessionsChanged)
-	}
+	front, local := frontDoor(cfg, name, version, p, l, func() *wire.DrivenStation { return d.Station() }, log)
 	d = Driver(ctx, cfg, version, client, l.Nudge, local, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
 	// a /clear from Remote Control or the terminal only rewrites the process's session file (ADR 0016)
@@ -108,20 +101,22 @@ func Run(ctx context.Context, cfg config.Config, name, version string, log *slog
 	if front != nil {
 		defer serveDoor(ctx, front, log)()
 	}
-	if cfg.Bound() == wire.Local {
-		// no token, no connection: the sessions run here and are seen only on this machine (ADR 0017)
-		log.Info("boundary local: not connecting to Spanwire; this station's sessions stay on this machine")
-		l.Hub, l.Posted = offline{}, nil
-		err := l.Run(ctx)
-		<-done
-		return err
-	}
-	if cfg.Bound() == wire.PresenceOnly {
-		log.Info("boundary presence: Spanwire hears only that this station is online and how many sessions need you")
-	}
-	err := l.Run(ctx)
+	err := runBounded(ctx, cfg.Bound(), l, log)
 	<-done
 	return err
+}
+
+// runBounded runs the loop within the station's boundary (ADR 0017).
+func runBounded(ctx context.Context, b wire.Boundary, l *Loop, log *slog.Logger) error {
+	switch b {
+	case wire.Local:
+		// no token, no connection: the sessions run here and are seen only on this machine
+		log.Info("boundary local: not connecting to Spanwire; this station's sessions stay on this machine")
+		l.Hub, l.Posted = offline{}, nil
+	case wire.PresenceOnly:
+		log.Info("boundary presence: Spanwire hears only that this station is online and how many sessions need you")
+	}
+	return l.Run(ctx)
 }
 
 // home is the station user's home folder: the configuration's, else the process's.

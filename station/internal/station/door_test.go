@@ -2,7 +2,12 @@ package station
 
 import (
 	"context"
+	"io"
+	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Spanwire/station/station/internal/config"
@@ -12,20 +17,25 @@ import (
 
 // The door opens in Application Support on macOS, named after the instance, and nowhere elsewhere.
 func TestDoorPath(t *testing.T) {
-	for _, tc := range []struct{ goos, name, want string }{
+	type want struct{ goos, name, path string }
+	cases := []want{
 		{"darwin", "", "/Users/you/Library/Application Support/Spanwire/stations/default.sock"},
 		{"darwin", "work", "/Users/you/Library/Application Support/Spanwire/stations/work.sock"},
 		{"linux", "work", ""},
-	} {
-		if got := DoorPath(tc.goos, "/Users/you", tc.name); got != filepath.FromSlash(tc.want) {
-			t.Errorf("%s %q: %q, want %q", tc.goos, tc.name, got, tc.want)
+	}
+	for _, tc := range cases {
+		if got := DoorPath(tc.goos, "/Users/you", tc.name); got != filepath.FromSlash(tc.path) {
+			t.Errorf("%s %q: %q, want %q", tc.goos, tc.name, got, tc.path)
 		}
 	}
 }
 
 type posts struct{ n int }
 
-func (p *posts) PostACP(context.Context, wire.ACPBatch) error { p.n++; return nil }
+func (p *posts) PostACP(context.Context, wire.ACPBatch) error {
+	p.n++
+	return nil
+}
 
 // Driven sessions' messages reach the door and the hub's poster alike: a presence-only station's still reach the app.
 func TestTee(t *testing.T) {
@@ -65,5 +75,67 @@ func TestNewDoor_SameActionsAsTheHub(t *testing.T) {
 	h := s.Hello()
 	if h.Name != "work" || h.Boundary != wire.Connected || h.Protocol != wire.LocalProtocol || h.Settings.DefaultMode != "plan" || h.Limits.Roots[0] != "/srv" {
 		t.Fatalf("hello %+v", h)
+	}
+}
+
+// A local station's loop still builds snapshots, for the door, against a hub that never connects.
+func TestRunBounded_LocalBuildsForTheDoor(t *testing.T) {
+	var mu sync.Mutex
+	built := 0
+	l := &Loop{Builder: &fakeBuilder{}, Actions: &fakeActions{}, Hub: newHub(), Posted: func(wire.Snapshot) { t.Error("posted") }}
+	l.Built = func(wire.Snapshot) {
+		mu.Lock()
+		defer mu.Unlock()
+		built++
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runBounded(ctx, wire.Local, l, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	eventually(t, "a snapshot built", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return built > 0
+	})
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := l.Hub.(offline); !ok {
+		t.Fatalf("a local station's hub is %T", l.Hub)
+	}
+	if err := (offline{}).PostSnapshot(ctx, wire.Snapshot{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = (offline{}).PostPresence(ctx, 1)
+	_ = (offline{}).PostResult(ctx, "c1", wire.Result{})
+}
+
+// The door opens at its path and closes with the station; one that can't open leaves the station running.
+func TestServeDoor(t *testing.T) {
+	dir := shortDir(t)
+	p := build(config.Config{StartDir: t.TempDir()}, "v-test", nil)
+	s := newDoor(filepath.Join(dir, "d", "work.sock"), config.Config{}, "", "v-test", p, func() *wire.DrivenStation { return nil }, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	var logs strings.Builder
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	wait := serveDoor(ctx, s, log)
+	if _, err := os.Stat(s.Path); err != nil {
+		t.Fatalf("no socket: %v", err)
+	}
+	cancel()
+	wait()
+	blocked := filepath.Join(dir, "file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Path = blocked
+	serveDoor(context.Background(), s, log)()
+	if !strings.Contains(logs.String(), "cannot open") {
+		t.Fatalf("logs: %s", logs.String())
+	}
+	if h := s.Hello(); h.Name == "" {
+		t.Fatal("the default instance's hello has no name")
 	}
 }

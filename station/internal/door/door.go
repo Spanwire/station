@@ -105,7 +105,10 @@ func (s *Server) Serve(ctx context.Context, l *net.UnixListener) error {
 			return err
 		}
 		wg.Add(1)
-		go func() { defer wg.Done(); s.handle(ctx, c) }()
+		go func() {
+			defer wg.Done()
+			s.handle(ctx, c)
+		}()
 	}
 }
 
