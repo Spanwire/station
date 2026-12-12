@@ -53,12 +53,12 @@ func TestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{URL: hubServer.URL, Token: "sta_0123456789abcdef", StartDir: t.TempDir(), Claude: claudeScript,
-		ClaudeConfigDir: t.TempDir(), DataDir: shortDir(t), Runner: "stream-json", Roots: []string{t.TempDir()}}
+		ClaudeConfigDir: t.TempDir(), DataDir: shortDir(t), Home: shortDir(t), Runner: "stream-json", Roots: []string{t.TempDir()}}
 	var log syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, cfg, "v-test", slog.New(slog.NewTextHandler(&log, nil))) }()
+	go func() { done <- Run(ctx, cfg, "", "v-test", slog.New(slog.NewTextHandler(&log, nil))) }()
 
 	select {
 	case s := <-snapshots:

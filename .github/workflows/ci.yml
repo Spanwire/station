@@ -48,6 +48,21 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o "dist/station-${target%/*}-${target#*/}" ./cmd/station
           done
+  # The local door's signature check is cgo on macOS (Security.framework): only a macOS runner builds and tests it.
+  macos-door:
+    name: Door on macOS
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: station
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: station/go.mod
+      - run: CGO_ENABLED=1 go vet ./internal/door/ ./internal/station/
+      - run: CGO_ENABLED=1 go test -race ./internal/door/ ./internal/station/
   unit-tests:
     name: Unit Tests
     needs: [choose-runner]
