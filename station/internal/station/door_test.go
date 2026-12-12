@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/door"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -44,5 +46,24 @@ func TestChanges(t *testing.T) {
 	push(wire.Snapshot{})
 	if got != 2 {
 		t.Fatalf("pushed %d times, want 2", got)
+	}
+}
+
+// The door's requests go to the very actions the hub's commands go to, so every acp passes the driver's filter and
+// roots, limits and --allow-bypass hold as for the hub; and its peers pass the built-in signature check.
+func TestNewDoor_SameActionsAsTheHub(t *testing.T) {
+	p := build(config.Config{StartDir: t.TempDir()}, "v-test", nil)
+	s := newDoor("/tmp/x.sock", config.Config{}, "work", "v-test", p, func() *wire.DrivenStation {
+		return &wire.DrivenStation{DefaultMode: "plan", Limits: &wire.StationLimits{Roots: []string{"/srv"}}}
+	}, nil)
+	if s.Actions != p.Actions {
+		t.Fatal("the door has actions of its own")
+	}
+	if _, ok := s.Verify.(door.Signed); !ok {
+		t.Fatalf("verifier %T", s.Verify)
+	}
+	h := s.Hello()
+	if h.Name != "work" || h.Boundary != wire.Connected || h.Protocol != wire.LocalProtocol || h.Settings.DefaultMode != "plan" || h.Limits.Roots[0] != "/srv" {
+		t.Fatalf("hello %+v", h)
 	}
 }
