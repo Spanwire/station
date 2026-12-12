@@ -60,8 +60,10 @@ func (d *Driver) Stop(ctx context.Context, sessionID string) error {
 }
 
 // Reload restarts the session's process and resumes it, so the agent reads its settings, plugins, skills and MCP
-// servers again; a stopped session is resumed. Refused while it works on a turn or waits on a request: a running turn
-// is lost on a resume (ADR 0013).
+// servers again; a stopped session is resumed. Refused while it works on a turn or waits on a request, the station's
+// or one from Remote Control or the terminal: a running turn is lost on a resume (ADR 0013). A process that runs as
+// another session after a /clear is split instead (ADR 0016): the session it runs as is resumed, so a reload never
+// takes the process back to the conversation before the clear.
 func (d *Driver) Reload(ctx context.Context, sessionID string) error {
 	e, ok := d.entry(sessionID)
 	if !ok {
@@ -70,11 +72,21 @@ func (d *Driver) Reload(ctx context.Context, sessionID string) error {
 	d.mu.Lock()
 	l := d.live[sessionID]
 	busy := l != nil && (len(l.prompts) > 0 || len(l.requests) > 0)
+	key := ""
+	if l != nil {
+		key = l.sess.ProcKey()
+	}
 	d.mu.Unlock()
+	if !busy && l != nil && d.o.RunningAs != nil {
+		busy = d.o.RunningAs(ctx, d.pids(ctx)[key]).Busy
+	}
 	if busy {
 		return fmt.Errorf("%w: the session is working on a turn or waits on a request; reload it once it is idle", agent.ErrRefused)
 	}
 	if l != nil {
+		if done, err := d.split(ctx, sessionID); done {
+			return err
+		}
 		if err := d.Stop(ctx, sessionID); err != nil {
 			return err
 		}

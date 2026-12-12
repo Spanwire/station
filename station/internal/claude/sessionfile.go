@@ -26,6 +26,10 @@ type SessionFile struct {
 	JobID             string `json:"jobId"`
 }
 
+// Busy says Claude Code works on a turn, whoever sent it (a Spanwire prompt, Remote Control or the terminal), or
+// is in any state but idle, such as waiting on a permission. No status at all (an older Claude Code) is not busy.
+func (s SessionFile) Busy() bool { return s.Status != "" && s.Status != "idle" }
+
 // StatusSince is when the session became busy or idle.
 func (s SessionFile) StatusSince() time.Time { return time.UnixMilli(s.StatusUpdatedAtMs).UTC() }
 

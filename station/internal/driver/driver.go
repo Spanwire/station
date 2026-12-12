@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Spanwire/station/station/internal/acp"
@@ -60,9 +61,10 @@ type Options struct {
 	AwaitListing bool
 	History      streamjson.History
 	Spawner      agent.Spawner // for the processes' pids
-	// RunningAs says which Claude Code session the process pid (or one under it) runs as now, and its name; "" when
-	// it can't tell. /clear changes it (continueCleared). Nil: the station never looks.
-	RunningAs func(ctx context.Context, pid int) (sessionID, name string)
+	// RunningAs says which Claude Code session the process pid (or one under it) runs as now, its name and whether
+	// Claude Code works on a turn; a zero Running when it can't tell. /clear changes the session (split, ADR 0015,
+	// 0016). Nil: the station never looks.
+	RunningAs func(ctx context.Context, pid int) Running
 	Post      Poster
 	Tokens    TokenSource
 	Changed   func() // called when the snapshot would change
@@ -88,6 +90,19 @@ type Driver struct {
 	listed     map[string]bool   // sessions a snapshot that reached Spanwire listed (AwaitListing)
 	queued     int64             // the count of queued entries
 	resuming   sync.Map          // session id → *sync.Mutex: one resume at a time per session
+
+	splitMu  sync.Mutex  // one split at a time
+	checking atomic.Bool // CheckCleared runs
+	recheck  atomic.Bool // CheckCleared was asked again while it ran
+}
+
+// Running is what Claude Code's session file says of a driven session's process: the session it runs as now, the
+// name Claude Code gave it, and whether it works on a turn, whoever sent it (a Spanwire prompt, Remote Control or
+// the terminal).
+type Running struct {
+	SessionID string
+	Name      string
+	Busy      bool
 }
 
 // live is a session with a process.

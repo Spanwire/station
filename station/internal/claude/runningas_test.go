@@ -34,3 +34,27 @@ func TestRunningAs(t *testing.T) {
 		t.Fatal("found a session for no process")
 	}
 }
+
+// Anything but idle is busy: a turn from Remote Control or the terminal, or a wait on a permission (#41).
+func TestSessionFileBusy(t *testing.T) {
+	for status, want := range map[string]bool{"busy": true, "waiting": true, "idle": false, "": false} {
+		if got := (SessionFile{Status: status}).Busy(); got != want {
+			t.Errorf("Busy() with status %q = %v", status, got)
+		}
+	}
+}
+
+// A session file that is gone or half-written tells nothing: no session, so no split (#41).
+func TestRunningAsUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	procs := proc.Table{100: 50, 50: 1}
+	if _, ok := RunningAs(dir, procs, 50); ok {
+		t.Fatal("found a session without a session file")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "100.json"), []byte(`{"pid":100,"sessionId":"5c1ea4ed-7a3b`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := RunningAs(dir, procs, 50); ok {
+		t.Fatalf("found a session in a half-written file: %+v", f)
+	}
+}

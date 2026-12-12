@@ -2,11 +2,13 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/fakeagent"
 )
 
@@ -16,11 +18,11 @@ func TestClearGoesOnAsANewSession(t *testing.T) {
 	const cleared = "5c1ea4ed-7a3b-4c2d-9e1f-0a6b2c3d4e5f"
 	var clearedNow atomic.Bool
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) {
-		o.RunningAs = func(_ context.Context, pid int) (string, string) {
+		o.RunningAs = func(_ context.Context, pid int) Running {
 			if pid <= 0 || !clearedNow.Load() {
-				return "", ""
+				return Running{}
 			}
-			return cleared, "devbox-5c1e"
+			return Running{SessionID: cleared, Name: "devbox-5c1e"}
 		}
 	})
 	id := f.start(t, "")
@@ -61,6 +63,110 @@ func TestClearGoesOnAsANewSession(t *testing.T) {
 	waitFor(t, "the new session's turn", f.post.has("echo: after"))
 	if s := f.session(t, cleared); s.Status == "stopped" {
 		t.Fatalf("the new session was split again: %+v", s.Driven)
+	}
+}
+
+// clearedOutside is a session whose Claude Code can be cleared and kept busy from outside the station: from Remote
+// Control or the terminal, which the station's prompts never see (ADR 0016).
+type clearedOutside struct {
+	cleared atomic.Bool
+	busy    atomic.Bool
+}
+
+const outsideID = "36e931d1-4ccd-45b8-a36c-897600e59069"
+
+func (c *clearedOutside) runningAs(_ context.Context, pid int) Running {
+	if pid <= 0 || !c.cleared.Load() {
+		return Running{}
+	}
+	return Running{SessionID: outsideID, Busy: c.busy.Load()}
+}
+
+// waitChecked waits until CheckCleared's run is over.
+func waitChecked(t *testing.T, f *fixture) {
+	t.Helper()
+	waitFor(t, "the check", func() bool { return !f.d.checking.Load() })
+}
+
+// A /clear from Remote Control or the terminal ends no turn the station tracked; the session file changing is
+// enough: the session splits, and the new one runs as a driven session (#41).
+func TestClearFromOutsideSplitsOnSessionFileChange(t *testing.T) {
+	var c clearedOutside
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.RunningAs = c.runningAs })
+	id := f.start(t, "")
+	f.d.CheckCleared()
+	waitChecked(t, f)
+	if f.d.Has(outsideID) {
+		t.Fatal("split before the session was cleared")
+	}
+
+	c.cleared.Store(true)
+	f.d.CheckCleared()
+	waitFor(t, "the new session", func() bool { return f.d.Has(outsideID) && f.session(t, outsideID).Status != "stopped" })
+	if old := f.session(t, id); old.Status != "stopped" || old.ContinuedAs != outsideID {
+		t.Fatalf("cleared session %+v", old.Driven)
+	}
+}
+
+// When the session file can't be read (gone, half-written) RunningAs tells nothing; that is no change, never a split.
+func TestClearUnreadableSessionFileIsNoChange(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) {
+		o.RunningAs = func(context.Context, int) Running { return Running{} }
+	})
+	id := f.start(t, "")
+	f.d.CheckCleared()
+	waitChecked(t, f)
+	if err := f.d.Reload(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.session(t, id); s.Status == "stopped" || s.ContinuedAs != "" {
+		t.Fatalf("session %+v", s.Driven)
+	}
+}
+
+// While Claude Code works on a turn the station didn't send, the session isn't stopped for the split: the turn
+// would be cut off. Its end rewrites the session file, and the split follows.
+func TestClearWaitsWhileClaudeCodeIsBusy(t *testing.T) {
+	var c clearedOutside
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.RunningAs = c.runningAs })
+	id := f.start(t, "")
+	c.cleared.Store(true)
+	c.busy.Store(true)
+	f.d.CheckCleared()
+	waitChecked(t, f)
+	if f.d.Has(outsideID) || f.session(t, id).Status == "stopped" {
+		t.Fatal("split while Claude Code was busy")
+	}
+
+	c.busy.Store(false)
+	f.d.CheckCleared()
+	waitFor(t, "the split", func() bool { return f.d.Has(outsideID) && f.session(t, id).Status == "stopped" })
+}
+
+// Reload of a session whose process runs as another one after a /clear resumes that one, never the session before
+// the clear (#41); while Claude Code is busy it is refused.
+func TestReloadFollowsTheClearedSession(t *testing.T) {
+	var c clearedOutside
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.RunningAs = c.runningAs })
+	id := f.start(t, "")
+	c.cleared.Store(true)
+	c.busy.Store(true)
+	if err := f.d.Reload(context.Background(), id); !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("reload while Claude Code is busy: %v", err)
+	}
+	c.busy.Store(false)
+	if err := f.d.Reload(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if old := f.session(t, id); old.Status != "stopped" || old.ContinuedAs != outsideID {
+		t.Fatalf("reloaded session %+v", old.Driven)
+	}
+	if next := f.session(t, outsideID); next.Status == "stopped" {
+		t.Fatalf("the session the process ran as is not running: %+v", next.Driven)
+	}
+	data, _ := os.ReadFile(f.log)
+	if strings.Count(string(data), `"method":"session/resume"`) != 1 || !strings.Contains(string(data), `"sessionId":"`+outsideID+`"`) {
+		t.Fatalf("expected one resume, of the new session, in %s", data)
 	}
 }
 
