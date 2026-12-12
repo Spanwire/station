@@ -63,17 +63,7 @@ func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.
 		switch {
 		case line == "":
 			if event == "command" && len(data) > 0 {
-				var cmd wire.Command
-				if err := json.Unmarshal([]byte(strings.Join(data, "\n")), &cmd); err != nil {
-					c.log().Warn("ignoring a command that is not valid JSON", "error", err)
-				} else if cmd.ID == "" {
-					c.log().Warn("ignoring a command without an id", "action", cmd.Action)
-				} else if c.boundary() != wire.Connected {
-					// Spanwire sends a presence-only station none; one that comes anyway is refused unread (ADR 0017).
-					c.log().Warn("refused a command: this station's boundary keeps its sessions on its machine", "action", cmd.Action)
-				} else {
-					onCommand(cmd)
-				}
+				c.command(strings.Join(data, "\n"), onCommand)
 			}
 			event, data = "", nil
 		case strings.HasPrefix(line, ":"): // a ping
@@ -149,4 +139,23 @@ func (c *Client) blockedUntilTime() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.blockedUntil
+}
+
+// command passes on one command event's data, unless it is no valid command or the boundary refuses it.
+func (c *Client) command(data string, onCommand func(wire.Command)) {
+	var cmd wire.Command
+	if err := json.Unmarshal([]byte(data), &cmd); err != nil {
+		c.log().Warn("ignoring a command that is not valid JSON", "error", err)
+		return
+	}
+	if cmd.ID == "" {
+		c.log().Warn("ignoring a command without an id", "action", cmd.Action)
+		return
+	}
+	if c.boundary() != wire.Connected {
+		// Spanwire sends a presence-only station none; one that comes anyway is refused unread (ADR 0017).
+		c.log().Warn("refused a command: this station's boundary keeps its sessions on its machine", "action", cmd.Action)
+		return
+	}
+	onCommand(cmd)
 }

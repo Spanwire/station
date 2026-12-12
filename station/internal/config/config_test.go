@@ -137,22 +137,24 @@ func TestValidate(t *testing.T) {
 // The boundary (ADR 0017): connected by default; presence needs what connected needs; local holds no token and no
 // address, and a boundary the station doesn't know is refused.
 func TestValidate_Boundary(t *testing.T) {
-	for _, c := range []Config{
+	valid := []Config{
 		{URL: "https://x", Token: "sta_x"},
 		{URL: "https://x", Token: "sta_x", Boundary: wire.Connected},
 		{URL: "https://x", Token: "sta_x", Boundary: wire.PresenceOnly},
 		{Boundary: wire.Local},
-	} {
+	}
+	for _, c := range valid {
 		if err := c.Validate(); err != nil {
 			t.Errorf("%+v: %v", c.Redacted(), err)
 		}
 	}
-	for _, c := range []Config{
+	refused := []Config{
 		{Boundary: wire.PresenceOnly},
 		{URL: "https://x", Token: "sta_x", Boundary: wire.Local},
 		{URL: "https://x", Boundary: wire.Local},
 		{URL: "https://x", Token: "sta_x", Boundary: "secret"},
-	} {
+	}
+	for _, c := range refused {
 		if err := c.Validate(); err == nil {
 			t.Errorf("%+v: accepted", c.Redacted())
 		}

@@ -128,3 +128,10 @@ func TestLoop_Nudge(t *testing.T) {
 	h.loop.Nudge()
 	eventually(t, "the changed snapshot", func() bool { return h.hub.posted() == 2 })
 }
+
+// A presence-only or local station's driven sessions' messages are taken and go nowhere (ADR 0017).
+func TestKeptOnMachine(t *testing.T) {
+	if err := (keptOnMachine{}).PostACP(context.Background(), wire.ACPBatch{}); err != nil {
+		t.Fatal(err)
+	}
+}
