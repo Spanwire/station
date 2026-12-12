@@ -34,3 +34,12 @@ func TestRunningAs(t *testing.T) {
 		t.Fatal("found a session for no process")
 	}
 }
+
+// Anything but idle is busy: a turn from Remote Control or the terminal, or a wait on a permission (#41).
+func TestSessionFileBusy(t *testing.T) {
+	for status, want := range map[string]bool{"busy": true, "waiting": true, "idle": false, "": false} {
+		if got := (SessionFile{Status: status}).Busy(); got != want {
+			t.Errorf("Busy() with status %q = %v", status, got)
+		}
+	}
+}

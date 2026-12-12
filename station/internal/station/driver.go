@@ -47,19 +47,22 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	return d
 }
 
-// runningAs reads which Claude Code session a driven session's process runs as now, from Claude Code's session files
-// (the ACP adapter's Claude Code is its child): /clear changes it (ADR 0015).
-func runningAs(configDir string) func(ctx context.Context, pid int) (string, string) {
-	return func(ctx context.Context, pid int) (string, string) {
+// runningAs reads which Claude Code session a driven session's process runs as now, and whether it is busy, from
+// Claude Code's session files (the ACP adapter's Claude Code is its child): /clear changes it (ADR 0015, 0016).
+func runningAs(configDir string) func(ctx context.Context, pid int) driver.Running {
+	return func(ctx context.Context, pid int) driver.Running {
+		if pid <= 0 {
+			return driver.Running{}
+		}
 		procs, err := proc.List(ctx, run.Exec{})
 		if err != nil {
-			return "", ""
+			return driver.Running{}
 		}
 		f, ok := claude.RunningAs(claude.SessionsDir(configDir), procs, pid)
 		if !ok {
-			return "", ""
+			return driver.Running{}
 		}
-		return f.SessionID, f.Name
+		return driver.Running{SessionID: f.SessionID, Name: f.Name, Busy: f.Busy()}
 	}
 }
 

@@ -9,15 +9,59 @@ import (
 )
 
 // continueCleared goes on after /clear (ADR 0015): Claude Code gives the process a new session when its context is
-// cleared, so the session the station drives is no longer the one Claude Code writes. The cleared session stops,
-// continuedAs the new one, and the new one is resumed as a driven session of its own, with the cleared one's agent.
-// Checked whenever a turn ended; a session that runs as itself is left alone.
+// cleared, so the session the station drives is no longer the one Claude Code writes. Checked whenever a turn the
+// station tracked ended; CheckCleared covers a /clear from Remote Control or the terminal (ADR 0016).
 func (d *Driver) continueCleared(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_, _ = d.split(ctx, id)
+}
+
+// CheckCleared looks whether a running driven session's process runs as another session now, and splits it, as
+// continueCleared does when a turn ends. The station calls it when Claude Code's files change: a /clear from
+// Remote Control or the terminal ends no turn the station tracked, but it rewrites the process's session file
+// (ADR 0016). It returns at once; a call while a check runs makes that check run once more.
+func (d *Driver) CheckCleared() {
 	if d.o.RunningAs == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	d.recheck.Store(true)
+	if !d.checking.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		for {
+			for d.recheck.Swap(false) {
+				d.mu.Lock()
+				ids := make([]string, 0, len(d.live))
+				for id := range d.live {
+					ids = append(ids, id)
+				}
+				d.mu.Unlock()
+				for _, id := range ids {
+					d.continueCleared(id)
+				}
+			}
+			d.checking.Store(false)
+			// asked again between the last look and now: run once more, unless another check took over
+			if !d.recheck.Load() || !d.checking.CompareAndSwap(false, true) {
+				return
+			}
+		}
+	}()
+}
+
+// split stops the session id when its process runs as another session now (/clear), and resumes that one as a
+// driven session of its own with the cleared one's agent; the cleared one stops continuedAs it. Only while the
+// station and Claude Code both say the session is idle: a turn from Remote Control or the terminal is one the
+// station doesn't track, and a stop would cut it off; its end rewrites the session file, and CheckCleared comes
+// back. A session that runs as itself is left alone. done says whether it split; err is the new session's resume.
+func (d *Driver) split(ctx context.Context, id string) (done bool, err error) {
+	if d.o.RunningAs == nil {
+		return false, nil
+	}
+	d.splitMu.Lock()
+	defer d.splitMu.Unlock()
 	d.mu.Lock()
 	l := d.live[id]
 	idle := l != nil && !l.closing && len(l.prompts) == 0 && len(l.requests) == 0
@@ -27,12 +71,13 @@ func (d *Driver) continueCleared(id string) {
 	}
 	d.mu.Unlock()
 	if !idle {
-		return
+		return false, nil
 	}
-	now, name := d.o.RunningAs(ctx, d.pids(ctx)[key])
+	r := d.o.RunningAs(ctx, d.pids(ctx)[key])
+	now, name := r.SessionID, r.Name
 	e, ok := d.entry(id)
-	if !ok || !agent.ValidSessionID(now) || now == id || d.Has(now) {
-		return
+	if r.Busy || !ok || !agent.ValidSessionID(now) || now == id || d.Has(now) {
+		return false, nil
 	}
 	if name == "" || name == e.Name {
 		name = nextName(e.Name, now)
@@ -41,7 +86,7 @@ func (d *Driver) continueCleared(id string) {
 		Created: d.o.Now().UTC(), Stopped: true, RemoteControl: e.RemoteControl, ContinuesFrom: id}
 	if err := d.o.Registry.Put(next); err != nil {
 		d.o.Log.Error("driven session cleared: keeping the session it goes on as", "session", id, "error", err)
-		return
+		return false, err
 	}
 	d.mu.Lock()
 	l.why = "cleared: goes on as " + name
@@ -56,7 +101,9 @@ func (d *Driver) continueCleared(id string) {
 	d.o.Changed()
 	if _, err := d.resumeOnce(ctx, next); err != nil {
 		d.o.Log.Warn("driven session cleared: resuming the new one; a prompt resumes it", "session", now, "error", agent.Redact(err.Error()))
+		return true, err
 	}
+	return true, nil
 }
 
 // nextName names the session a cleared one goes on as when Claude Code gave it none of its own: the cleared one's
