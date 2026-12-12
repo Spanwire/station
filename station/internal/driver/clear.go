@@ -26,29 +26,36 @@ func (d *Driver) CheckCleared() {
 		return
 	}
 	d.recheck.Store(true)
-	if !d.checking.CompareAndSwap(false, true) {
-		return
+	if d.checking.CompareAndSwap(false, true) {
+		go d.checkLoop()
 	}
-	go func() {
-		for {
-			for d.recheck.Swap(false) {
-				d.mu.Lock()
-				ids := make([]string, 0, len(d.live))
-				for id := range d.live {
-					ids = append(ids, id)
-				}
-				d.mu.Unlock()
-				for _, id := range ids {
-					d.continueCleared(id)
-				}
-			}
-			d.checking.Store(false)
-			// asked again between the last look and now: run once more, unless another check took over
-			if !d.recheck.Load() || !d.checking.CompareAndSwap(false, true) {
-				return
+}
+
+// checkLoop checks the running sessions until no CheckCleared asked again meanwhile.
+func (d *Driver) checkLoop() {
+	for {
+		for d.recheck.Swap(false) {
+			for _, id := range d.liveIDs() {
+				d.continueCleared(id)
 			}
 		}
-	}()
+		d.checking.Store(false)
+		// asked again between the last look and now: run once more, unless another check took over
+		if !d.recheck.Load() || !d.checking.CompareAndSwap(false, true) {
+			return
+		}
+	}
+}
+
+// liveIDs are the sessions with a process.
+func (d *Driver) liveIDs() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ids := make([]string, 0, len(d.live))
+	for id := range d.live {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // split stops the session id when its process runs as another session now (/clear), and resumes that one as a

@@ -81,7 +81,10 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	p.Builder.Driven, p.Actions.Driven = d, d
 	// a /clear from Remote Control or the terminal only rewrites the process's session file (ADR 0016)
 	l.Watch = func(ctx context.Context, notify func(fresh bool)) error {
-		return w.Run(ctx, func(fresh bool) { notify(fresh); d.CheckCleared() })
+		return w.Run(ctx, func(fresh bool) {
+			notify(fresh)
+			d.CheckCleared()
+		})
 	}
 	l.Posted = func(s wire.Snapshot) { d.Listed(drivenIDs(s)) } // a driven session's messages go once Spanwire knows it
 	done := make(chan struct{})

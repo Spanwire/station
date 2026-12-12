@@ -108,6 +108,22 @@ func TestClearFromOutsideSplitsOnSessionFileChange(t *testing.T) {
 	}
 }
 
+// When the session file can't be read (gone, half-written) RunningAs tells nothing; that is no change, never a split.
+func TestClearUnreadableSessionFileIsNoChange(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) {
+		o.RunningAs = func(context.Context, int) Running { return Running{} }
+	})
+	id := f.start(t, "")
+	f.d.CheckCleared()
+	waitChecked(t, f)
+	if err := f.d.Reload(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.session(t, id); s.Status == "stopped" || s.ContinuedAs != "" {
+		t.Fatalf("session %+v", s.Driven)
+	}
+}
+
 // While Claude Code works on a turn the station didn't send, the session isn't stopped for the split: the turn
 // would be cut off. Its end rewrites the session file, and the split follows.
 func TestClearWaitsWhileClaudeCodeIsBusy(t *testing.T) {
