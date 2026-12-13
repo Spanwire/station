@@ -207,6 +207,40 @@ func TestSettingsBeyondLimitsRefused(t *testing.T) {
 	}
 }
 
+// A root that is missing, a file, or outside the limits is refused with what is wrong with it (#43), and only one
+// that lies outside is said to be not under an allowed folder.
+func TestSettingsRootRefusedWithReason(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	file := filepath.Join(f.root, "notes.txt")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	const allows = "is not under a folder this machine allows"
+	type rootCase struct {
+		name, root, want string
+	}
+	for _, c := range []rootCase{
+		{"missing", filepath.Join(f.root, "Apple-Test"), filepath.Join(f.root, "Apple-Test") + " does not exist on this machine"},
+		{"file", file, file + " is not a folder on this machine"},
+		{"outside", outside, outside + " " + allows + " (" + f.root + ")"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			before := f.d.current()
+			_, err := f.d.Settings(context.Background(), wire.SettingsArgs{Roots: []string{c.root}})
+			if !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), "roots: "+c.want) {
+				t.Fatalf("got %v, want roots: %s", err, c.want)
+			}
+			if c.name != "outside" && strings.Contains(err.Error(), allows) {
+				t.Fatalf("%v says it lies outside", err)
+			}
+			if s := f.d.current(); !reflect.DeepEqual(s, before) {
+				t.Fatalf("a refused root changed the settings: %+v", s)
+			}
+		})
+	}
+}
+
 // The filter reads the settings live: slash commands turned off refuse the next prompt of a running session, and
 // bypassPermissions turned off stops a session running in it.
 func TestSettingsHoldForRunningSessions(t *testing.T) {
