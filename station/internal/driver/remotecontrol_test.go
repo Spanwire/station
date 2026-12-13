@@ -59,7 +59,10 @@ func TestTakeOverRefusesRemoteControlBeforeEndingTheTerminalSession(t *testing.T
 	f := setup(t, fakeagent.Script{}, false, withClaude("2.1.322", nil))
 	ended := false
 	_, err := f.d.TakeOver(context.Background(), wire.TakeOverArgs{SessionID: "73fa1024-c63a-4eed-9340-35723ddac6c1", RemoteControl: true}, "devbox-5e", f.root,
-		func(context.Context) error { ended = true; return nil })
+		func(context.Context) error {
+			ended = true
+			return nil
+		})
 	if !errors.Is(err, agent.ErrRefused) || ended {
 		t.Fatalf("err = %v, ended = %v", err, ended)
 	}
