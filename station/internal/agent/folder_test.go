@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,8 +39,31 @@ func TestCheckFolder(t *testing.T) {
 	for _, folder := range []string{outside, sibling, filepath.Join(root, "escape"), inside + "/../../secrets", "/etc", "relative/path", ""} {
 		if got, err := CheckFolder(folder, []string{root}); err == nil {
 			t.Errorf("%s accepted as %s", folder, got)
-		} else if folder == outside && !errors.Is(err, ErrRefused) {
-			t.Errorf("%s: %v is not a refusal", folder, err)
+		} else if folder == outside && (!errors.Is(err, ErrRefused) || !errors.Is(err, ErrOutside)) {
+			t.Errorf("%s: %v is not a refusal for lying outside", folder, err)
+		}
+	}
+}
+
+// A folder that is missing or a file is refused for that reason, not for lying outside the roots.
+func TestCheckFolderSaysWhy(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	file := filepath.Join(root, "notes.txt")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for folder, want := range map[string]error{
+		filepath.Join(root, "missing"):          fs.ErrNotExist,
+		filepath.Join(root, "missing", "below"): fs.ErrNotExist,
+		file:                                    ErrNotFolder,
+		filepath.Dir(root):                      ErrOutside,
+	} {
+		_, err := CheckFolder(folder, []string{root})
+		if !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", folder, err, want)
+		}
+		if want != ErrOutside && errors.Is(err, ErrOutside) {
+			t.Errorf("%s: %v said it lies outside", folder, err)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,7 +149,8 @@ func setFlag(flag *bool, want *bool, limit bool, refused string) string {
 	return ""
 }
 
-// setRoots sets the roots, each of which must lie in one of the limit's; the reason when one doesn't.
+// setRoots sets the roots, each of which must be a folder on this machine that lies in one of the limit's; the
+// reason when one isn't.
 func setRoots(next *wire.StationSettings, want, limit []string) string {
 	if want == nil {
 		return ""
@@ -159,8 +161,16 @@ func setRoots(next *wire.StationSettings, want, limit []string) string {
 	var roots []string
 	for _, r := range want {
 		dir, err := agent.CheckFolder(r, limit)
-		if err != nil {
+		switch {
+		case err == nil:
+		case errors.Is(err, fs.ErrNotExist):
+			return fmt.Sprintf("roots: %s does not exist on this machine", r)
+		case errors.Is(err, agent.ErrNotFolder):
+			return fmt.Sprintf("roots: %s is not a folder on this machine", r)
+		case errors.Is(err, agent.ErrOutside):
 			return fmt.Sprintf("roots: %s is not under a folder this machine allows (%s)", r, strings.Join(limit, ", "))
+		default:
+			return fmt.Sprintf("roots: %s cannot be used (%v)", r, err)
 		}
 		if !slices.Contains(roots, dir) {
 			roots = append(roots, dir)
