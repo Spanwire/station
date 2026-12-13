@@ -1,11 +1,19 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+)
+
+// ErrNotFolder and ErrOutside say why CheckFolder refused a folder that exists: it is a file, or it lies outside
+// the roots. A folder that does not exist is fs.ErrNotExist.
+var (
+	ErrNotFolder = errors.New("not a folder")
+	ErrOutside   = errors.New("not in one of the station's folders")
 )
 
 // CheckFolder returns the folder a driven session may work in: folder after cleaning and resolving symlinks,
@@ -20,7 +28,7 @@ func CheckFolder(folder string, roots []string) (string, error) {
 		return "", fmt.Errorf("the folder %s: %w", folder, err)
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return "", fmt.Errorf("%s is not a folder", folder)
+		return "", fmt.Errorf("%s is %w", folder, ErrNotFolder)
 	}
 	for _, root := range roots {
 		r, err := filepath.EvalSymlinks(filepath.Clean(root))
@@ -31,7 +39,7 @@ func CheckFolder(folder string, roots []string) (string, error) {
 			return dir, nil
 		}
 	}
-	return "", fmt.Errorf("%w: %s is not in one of the station's folders (%s)", ErrRefused, folder, strings.Join(roots, ", "))
+	return "", fmt.Errorf("%w: %s is %w (%s)", ErrRefused, folder, ErrOutside, strings.Join(roots, ", "))
 }
 
 // tokenRe is what a session token looks like: it goes into JSON and a header, so nothing else is let through.
