@@ -58,3 +58,12 @@ func TestExitOnAStoppedSessionDoesNotResumeIt(t *testing.T) {
 		t.Fatalf("status %s", s.Status)
 	}
 }
+
+func TestExitWorksWithSlashCommandsOff(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.NoSlashCommands = true })
+	id := f.start(t, "")
+	f.send(t, id, prompt(id, "r-exit", "/exit"))
+	if s := f.session(t, id); s.Status != "stopped" {
+		t.Fatalf("status %s", s.Status)
+	}
+}
