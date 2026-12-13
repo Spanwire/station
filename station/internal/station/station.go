@@ -16,6 +16,7 @@ import (
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/clones"
 	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/snapshot"
@@ -56,7 +57,8 @@ func build(cfg config.Config, version string, runner run.Runner) *Parts {
 }
 
 // Run runs the station until ctx is done.
-func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logger) error {
+// name is the instance's, "" for the default one; on macOS the station also opens its local door (ADR 0017).
+func Run(ctx context.Context, cfg config.Config, name, version string, log *slog.Logger) error {
 	setEnv(cfg)
 	p := Build(cfg, version)
 	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log, Boundary: cfg.Bound()}
@@ -79,7 +81,9 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	}
 	p.Actions.Changed = l.Changed
 	p.Actions.Log = log
-	d := Driver(ctx, cfg, version, client, l.Nudge, log)
+	var d *driver.Driver
+	front, local := frontDoor(cfg, name, version, p, l, func() *wire.DrivenStation { return d.Station() }, log)
+	d = Driver(ctx, cfg, version, client, l.Nudge, local, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
 	// a /clear from Remote Control or the terminal only rewrites the process's session file (ADR 0016)
 	l.Watch = func(ctx context.Context, notify func(fresh bool)) error {
@@ -94,18 +98,34 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		defer close(done)
 		_ = d.Run(ctx)
 	}()
-	if cfg.Bound() == wire.Local {
-		// no token, no connection: the sessions run here and are seen only on this machine (ADR 0017)
-		log.Info("boundary local: not connecting to Spanwire; this station's sessions stay on this machine")
-		<-done
-		return nil
+	if front != nil {
+		defer serveDoor(ctx, front, log)()
 	}
-	if cfg.Bound() == wire.PresenceOnly {
-		log.Info("boundary presence: Spanwire hears only that this station is online and how many sessions need you")
-	}
-	err := l.Run(ctx)
+	err := runBounded(ctx, cfg.Bound(), l, log)
 	<-done
 	return err
+}
+
+// runBounded runs the loop within the station's boundary (ADR 0017).
+func runBounded(ctx context.Context, b wire.Boundary, l *Loop, log *slog.Logger) error {
+	switch b {
+	case wire.Local:
+		// no token, no connection: the sessions run here and are seen only on this machine
+		log.Info("boundary local: not connecting to Spanwire; this station's sessions stay on this machine")
+		l.Hub, l.Posted = offline{}, nil
+	case wire.PresenceOnly:
+		log.Info("boundary presence: Spanwire hears only that this station is online and how many sessions need you")
+	}
+	return l.Run(ctx)
+}
+
+// home is the station user's home folder: the configuration's, else the process's.
+func home(cfg config.Config) string {
+	if cfg.Home != "" {
+		return cfg.Home
+	}
+	h, _ := os.UserHomeDir()
+	return h
 }
 
 // setEnv sets the HOME (a system service may start without one; claude needs it) and the PATH the station was
@@ -156,6 +176,7 @@ type Loop struct {
 	Watch   func(ctx context.Context, notify func(fresh bool)) error // nil: no watching
 	Log     *slog.Logger
 	Posted  func(s wire.Snapshot) // called with each snapshot that reached Spanwire; nil: nothing to call
+	Built   func(s wire.Snapshot) // called with each snapshot built, sent or not: the local door's; nil: nothing to call
 	// Presence sends only the presence report, how many sessions need their person, never a snapshot (ADR 0017).
 	Presence bool
 
@@ -233,6 +254,9 @@ func (l *Loop) Run(ctx context.Context) error {
 		}
 		s := l.Builder.Build(ctx, l.fresh.Swap(false))
 		force := l.force.Swap(false)
+		if l.Built != nil {
+			l.Built(s)
+		}
 		if l.Presence {
 			lastNeeds, lastErr = l.report(ctx, NeedsYou(s), lastNeeds, force, lastErr)
 			continue

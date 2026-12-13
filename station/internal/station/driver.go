@@ -24,7 +24,8 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 // Driver builds the driver of driven sessions: their processes are held by the supervisor whenever it answers, else
 // by the station itself (they then end with it), and they run through the ACP adapter when it can run, else
 // stream-json.
-func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), log *slog.Logger) *driver.Driver {
+// local, when not nil, gets driven sessions' messages too: the local door's.
+func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, log *slog.Logger) *driver.Driver {
 	sp := spawner(ctx, cfg, log)
 	env := append([]string{}, cfg.ClaudeEnv()...)
 	if cfg.Path != "" {
@@ -43,6 +44,9 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	await := true
 	if cfg.Bound() != wire.Connected {
 		post, tokens, await = keptOnMachine{}, nil, false
+	}
+	if local != nil {
+		post = tee{hub: post, local: local}
 	}
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,

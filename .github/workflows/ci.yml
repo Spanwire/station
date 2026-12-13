@@ -48,6 +48,28 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o "dist/station-${target%/*}-${target#*/}" ./cmd/station
           done
+  # The local door's signature check is cgo on macOS (Security.framework): only a macOS runner builds and tests it.
+  macos-door:
+    name: Door on macOS
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: station
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: station/go.mod
+      - run: CGO_ENABLED=1 go vet ./internal/door/ ./internal/station/
+      # Its coverage goes to Teamscale with Unit Tests': no other job runs signed_darwin.go.
+      - run: CGO_ENABLED=1 go test -race -coverprofile=coverage-macos.out -covermode=atomic -coverpkg=./... ./internal/door/ ./internal/station/
+      - run: sed -i '' 's#^github.com/Spanwire/station/station/#station/#' coverage-macos.out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-coverage
+          path: station/coverage-macos.out
+          retention-days: 3
   unit-tests:
     name: Unit Tests
     needs: [choose-runner]
@@ -75,7 +97,7 @@ jobs:
   # build poll. This job is not in Teamscale's "Included build jobs".
   coverage-upload:
     name: Coverage Upload
-    needs: [unit-tests]
+    needs: [unit-tests, macos-door]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     env:
@@ -87,6 +109,11 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: unit-coverage
+          path: station
+      - continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-coverage
           path: station
       # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale
       # never sees. An upload error never fails the job; the job summary says how it went.
@@ -102,7 +129,7 @@ jobs:
           accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
           partition: Unit Tests
           format: GOLANG_COVERAGE
-          files: station/coverage.out
+          files: station/coverage*.out
           revision: ${{ github.event.pull_request.head.sha || github.sha }}
           message: Unit Tests coverage
       - name: Report the upload
