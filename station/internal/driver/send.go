@@ -46,6 +46,9 @@ func (d *Driver) sendStopped(ctx context.Context, e agent.Entry, m acp.Message) 
 	}
 	switch m.Method {
 	case agent.MethodPrompt:
+		if endsSession(checked) {
+			return nil, fmt.Errorf("%w: the session is stopped already", agent.ErrRefused)
+		}
 		return d.resumeOnce(ctx, e)
 	case agent.MethodSetMode, agent.MethodSetConfigOption:
 		return nil, d.keepSetting(e.SessionID, checked)
@@ -83,6 +86,9 @@ func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.
 	if checked.IsResponse() {
 		afterFilter()
 		return d.answer(ctx, l, checked)
+	}
+	if endsSession(checked) {
+		return d.exit(ctx, sessionID, l, checked)
 	}
 	d.note(sessionID, l, checked)
 	return l.sess.Send(ctx, checked)
