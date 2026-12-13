@@ -66,7 +66,7 @@ type Options struct {
 	// 0016). Nil: the station never looks.
 	RunningAs func(ctx context.Context, pid int) Running
 	// ClaudeVersion says which Claude Code version this machine's driven sessions run; a new session with Remote
-	// Control is refused below claude.MinRemoteControl (ADR 0018). Nil: the station never checks.
+	// Control is refused below claude.MinRemoteControl (ADR 0019). Nil: the station never checks.
 	ClaudeVersion func(ctx context.Context) (string, error)
 	Post          Poster
 	Tokens        TokenSource

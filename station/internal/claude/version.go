@@ -9,7 +9,7 @@ import (
 
 // MinRemoteControl is the oldest Claude Code a driven session may use Remote Control with. A /clear splits a driven
 // session into a new process (ADR 0015); from this version on the new process keeps the Claude app's conversation,
-// while 2.1.322 opened a new one and left the app's conversation disconnected (station#54, ADR 0018).
+// while 2.1.322 opened a new one and left the app's conversation disconnected (station#54, ADR 0019).
 const MinRemoteControl = "2.1.337"
 
 var versionRe = regexp.MustCompile(`^\s*(\d+)\.(\d+)\.(\d+)`)
