@@ -30,31 +30,14 @@ var CheckTimeout = 3 * time.Minute
 // CheckClear checks /clear on this machine, with its real Claude Code (#57): it starts a driven session with Remote
 // Control in a driver of its own, which holds its sessions in a temporary folder and sends nothing to Spanwire, lets
 // it answer, sends /clear and checks the split (ADR 0015) and that the new session kept the Claude app's
-// conversation (ADR 0018). It says each step to out, the driver's log goes to log (nil: nowhere), stops and forgets its sessions, and returns the first failure.
-func CheckClear(ctx context.Context, cfg config.Config, version string, out io.Writer, log *slog.Logger) (err error) {
+// conversation (ADR 0018). It says each step to out, sends the driver's log to log (nil: nowhere), stops and forgets
+// its sessions, and returns the first failure.
+func CheckClear(ctx context.Context, cfg config.Config, version string, out io.Writer, log *slog.Logger) error {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	env := append([]string{}, cfg.ClaudeEnv()...)
-	if cfg.Path != "" {
-		env = append(env, "PATH="+cfg.Path)
-	}
-	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
-		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}
 	sp := agent.Direct()
-	agents, chosen, _ := driver.Agents(rc, sp)
-	if chosen == driver.RunnerInstalling {
-		// as the station does at its start, but waited for: the adapter is in the station's data folder already
-		prepare, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		a, err := driver.InstallACP(prepare, rc, run.Exec{}, sp)
-		cancel()
-		if err != nil {
-			fmt.Fprintf(out, "The ACP adapter can't run (%v); checking through stream-json, as the station would.\n", err)
-			chosen = driver.RunnerStreamJSON
-		} else {
-			agents[driver.RunnerACP], chosen = a, driver.RunnerACP
-		}
-	}
+	agents, chosen := checkAgents(ctx, cfg, version, sp, out)
 	tmp, err := os.MkdirTemp("", "station-check-")
 	if err != nil {
 		return err
@@ -81,81 +64,70 @@ func CheckClear(ctx context.Context, cfg config.Config, version string, out io.W
 		cancel()
 		<-running
 	}()
-	c := &clearCheck{d: d, post: post, cfg: cfg, out: out}
 	fmt.Fprintf(out, "Checking /clear with Claude Code through %s (%s)\n", chosen, cfg.Claude)
-	return c.run(ctx)
+	links := func(cwd, id string) (string, bool, error) {
+		return claude.RemoteControlLink(claude.FindTranscript(cfg.ClaudeConfigDir, cwd, id))
+	}
+	return (&clearCheck{d: d, post: post, links: links, out: out}).run(ctx)
 }
 
+// checkAgents builds the runners as the station does at its start, but waits for the ACP adapter, which is in the
+// station's data folder already; without it the check goes through stream-json, as the station would.
+func checkAgents(ctx context.Context, cfg config.Config, version string, sp agent.Spawner, out io.Writer) (map[string]agent.Agent, string) {
+	env := append([]string{}, cfg.ClaudeEnv()...)
+	if cfg.Path != "" {
+		env = append(env, "PATH="+cfg.Path)
+	}
+	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
+		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}
+	agents, chosen, _ := driver.Agents(rc, sp)
+	if chosen != driver.RunnerInstalling {
+		return agents, chosen
+	}
+	prepare, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	a, err := driver.InstallACP(prepare, rc, run.Exec{}, sp)
+	if err != nil {
+		fmt.Fprintf(out, "The ACP adapter can't run (%v); checking through stream-json, as the station would.\n", err)
+		return agents, driver.RunnerStreamJSON
+	}
+	agents[driver.RunnerACP] = a
+	return agents, driver.RunnerACP
+}
+
+// checkDriver is what the check needs of the driver.
+type checkDriver interface {
+	Start(ctx context.Context, a wire.StartArgs) (wire.StartResult, error)
+	Send(ctx context.Context, sessionID string, raw json.RawMessage) error
+	Sessions(ctx context.Context) []wire.Session
+	CheckCleared()
+}
+
+// clearCheck is one run of the check: the cleared session, the one it goes on as, and its Remote Control link.
 type clearCheck struct {
-	d    *driver.Driver
-	post *checkPoster
-	cfg  config.Config
-	out  io.Writer
-	n    int
+	d     checkDriver
+	post  *checkPoster
+	links func(cwd, id string) (link string, named bool, err error) // the transcript's last Remote Control link
+	out   io.Writer
+	n     int // the check's prompts so far
+
+	old, now, link string
 }
 
 func (c *clearCheck) run(ctx context.Context) error {
-	var old, now, link string
 	steps := []struct {
 		what string
-		do   func() error
+		do   func(context.Context) error
 	}{
-		{"start a driven session with Remote Control, and it answers", func() (err error) {
-			r, err := c.d.Start(ctx, wire.StartArgs{Prompt: checkPrompt("one"), Name: "station-check",
-				DrivenStart: &wire.DrivenStart{Driven: true, RemoteControl: true}})
-			if err != nil {
-				return err
-			}
-			old = r.SessionID
-			return c.answered(ctx, old)
-		}},
-		{"Remote Control links it to the Claude app", func() (err error) {
-			link, err = c.link(ctx, old, func(l string) bool { return l != "" })
-			return err
-		}},
-		{"/clear stops it and goes on as a new session", func() error {
-			if err := c.prompt(ctx, old, "/clear"); err != nil {
-				return err
-			}
-			return waitUntil(ctx, func() (bool, error) {
-				// the station looks again whenever Claude Code's files change (ADR 0016); the check has no watcher
-				c.d.CheckCleared()
-				s, ok := c.session(ctx, old)
-				if !ok || s.Driven == nil || s.Driven.ContinuedAs == "" {
-					return false, nil
-				}
-				if s.Status != "stopped" || !strings.HasPrefix(s.Driven.StoppedReason, "cleared: goes on as ") {
-					return false, fmt.Errorf("the cleared session is %s (%q)", s.Status, s.Driven.StoppedReason)
-				}
-				now = s.Driven.ContinuedAs
-				return true, nil
-			})
-		}},
-		{"the new session runs as a driven session", func() error {
-			return waitUntil(ctx, func() (bool, error) {
-				s, ok := c.session(ctx, now)
-				return ok && s.Status != "stopped", nil
-			})
-		}},
-		{"the new session kept the Claude app's conversation", func() error {
-			got, err := c.link(ctx, now, func(l string) bool { return l != "" })
-			if err != nil {
-				return err
-			}
-			if got != link {
-				return fmt.Errorf("its Remote Control link is %s, the cleared session's was %s: the Claude app's conversation is left disconnected", got, link)
-			}
-			return nil
-		}},
-		{"the new session answers", func() error {
-			if err := c.prompt(ctx, now, checkPrompt("two")); err != nil {
-				return err
-			}
-			return c.answered(ctx, now)
-		}},
+		{"start a driven session with Remote Control, and it answers", c.start},
+		{"Remote Control links it to the Claude app", c.linked},
+		{"/clear stops it and goes on as a new session", c.clear},
+		{"the new session runs as a driven session", c.goesOn},
+		{"the new session kept the Claude app's conversation", c.keptLink},
+		{"the new session answers", c.answers},
 	}
 	for _, s := range steps {
-		if err := s.do(); err != nil {
+		if err := s.do(ctx); err != nil {
 			fmt.Fprintf(c.out, "  ✗ %s: %v\n", s.what, err)
 			return fmt.Errorf("/clear check failed: %s", s.what)
 		}
@@ -163,6 +135,65 @@ func (c *clearCheck) run(ctx context.Context) error {
 	}
 	fmt.Fprintln(c.out, "/clear works on this machine.")
 	return nil
+}
+
+func (c *clearCheck) start(ctx context.Context) error {
+	r, err := c.d.Start(ctx, wire.StartArgs{Prompt: checkPrompt("one"), Name: "station-check",
+		DrivenStart: &wire.DrivenStart{Driven: true, RemoteControl: true}})
+	if err != nil {
+		return err
+	}
+	c.old = r.SessionID
+	return c.answered(ctx, c.old)
+}
+
+func (c *clearCheck) linked(ctx context.Context) (err error) {
+	c.link, err = c.linkOf(ctx, c.old)
+	return err
+}
+
+func (c *clearCheck) clear(ctx context.Context) error {
+	if err := c.prompt(ctx, c.old, "/clear"); err != nil {
+		return err
+	}
+	return waitUntil(ctx, func() (bool, error) {
+		// the station looks again whenever Claude Code's files change (ADR 0016); the check has no watcher
+		c.d.CheckCleared()
+		s, ok := c.session(ctx, c.old)
+		if !ok || s.Driven == nil || s.Driven.ContinuedAs == "" {
+			return false, nil
+		}
+		if s.Status != "stopped" || !strings.HasPrefix(s.Driven.StoppedReason, "cleared: goes on as ") {
+			return false, fmt.Errorf("the cleared session is %s (%q)", s.Status, s.Driven.StoppedReason)
+		}
+		c.now = s.Driven.ContinuedAs
+		return true, nil
+	})
+}
+
+func (c *clearCheck) goesOn(ctx context.Context) error {
+	return waitUntil(ctx, func() (bool, error) {
+		s, ok := c.session(ctx, c.now)
+		return ok && s.Status != "stopped", nil
+	})
+}
+
+func (c *clearCheck) keptLink(ctx context.Context) error {
+	got, err := c.linkOf(ctx, c.now)
+	if err != nil {
+		return err
+	}
+	if got != c.link {
+		return fmt.Errorf("its Remote Control link is %s, the cleared session's was %s: the Claude app's conversation is left disconnected", got, c.link)
+	}
+	return nil
+}
+
+func (c *clearCheck) answers(ctx context.Context) error {
+	if err := c.prompt(ctx, c.now, checkPrompt("two")); err != nil {
+		return err
+	}
+	return c.answered(ctx, c.now)
 }
 
 // checkPrompt asks for a short answer, so a step costs little.
@@ -184,11 +215,12 @@ func (c *clearCheck) prompt(ctx context.Context, id, text string) error {
 	return c.d.Send(ctx, id, raw)
 }
 
-// answered waits until the session's last prompt has its answer: the turn ended.
+// answered waits until the session's last prompt has its answer and the session is idle again. The start's prompt
+// carries the station's own id, so for it only the idle session and the agent's words count.
 func (c *clearCheck) answered(ctx context.Context, id string) error {
-	want := `"id":"check-` + fmt.Sprint(c.n) + `"`
-	if c.n == 0 {
-		want = "" // the start's prompt carries the station's own id: wait for the session to be idle instead
+	want := ""
+	if c.n > 0 {
+		want = fmt.Sprintf(`"id":"check-%d"`, c.n)
 	}
 	return waitUntil(ctx, func() (bool, error) {
 		s, ok := c.session(ctx, id)
@@ -205,25 +237,25 @@ func (c *clearCheck) answered(ctx context.Context, id string) error {
 	})
 }
 
-// link waits until the session's transcript names a Remote Control link that ok accepts, and returns it.
-func (c *clearCheck) link(ctx context.Context, id string, ok func(string) bool) (string, error) {
+// linkOf waits until the session's transcript names a Remote Control link that isn't closed, and returns it.
+func (c *clearCheck) linkOf(ctx context.Context, id string) (string, error) {
 	var got string
 	err := waitUntil(ctx, func() (bool, error) {
 		s, found := c.session(ctx, id)
 		if !found {
 			return false, errors.New("the session is gone")
 		}
-		l, named, err := claude.RemoteControlLink(claude.FindTranscript(c.cfg.ClaudeConfigDir, s.Cwd, id))
+		l, named, err := c.links(s.Cwd, id)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, err
 		}
 		got = l
-		return named && ok(l), nil
+		return named && l != "", nil
 	})
-	if err != nil && got == "" {
+	if err != nil {
 		return "", fmt.Errorf("no Remote Control link in its transcript: %w", err)
 	}
-	return got, err
+	return got, nil
 }
 
 func (c *clearCheck) session(ctx context.Context, id string) (wire.Session, bool) {
