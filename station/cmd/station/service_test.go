@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -545,5 +546,37 @@ func TestInstallAgainFix(t *testing.T) {
 	}
 	if got := installAgainFix(service.Spec{ConfigPath: "c.json"}); !strings.HasPrefix(got, "run station install again") {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestCheckNeedsClear(t *testing.T) {
+	if err := checkCmd(nil, io.Discard); err == nil || !strings.Contains(err.Error(), "station check clear") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := checkCmd([]string{"other"}, io.Discard); err == nil {
+		t.Fatal("an unknown check must be an error")
+	}
+}
+
+func TestCheckClearNeedsAConfiguration(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "none.json")
+	err := checkCmd([]string{"clear", "--config", missing, "--verbose"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "the station's configuration") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCheckClearRunsWithTheConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	cfg := fmt.Sprintf(`{"url":"https://spanwire.example","token":"sta_x","startDir":%q,"home":%q,"claude":%q,"runner":"stream-json","dataDir":%q,"claudeConfigDir":%q}`,
+		dir, dir, filepath.Join(dir, "no-claude"), dir, dir)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	err := checkCmd([]string{"clear", "--config", cfgPath}, &out)
+	if err == nil || !strings.Contains(out.String(), "✗ start a driven session") {
+		t.Fatalf("err = %v\n%s", err, out.String())
 	}
 }
