@@ -217,7 +217,10 @@ func TestSettingsRootRefusedWithReason(t *testing.T) {
 	}
 	outside := t.TempDir()
 	const allows = "is not under a folder this machine allows"
-	for _, c := range []struct{ name, root, want string }{
+	type rootCase struct {
+		name, root, want string
+	}
+	for _, c := range []rootCase{
 		{"missing", filepath.Join(f.root, "Apple-Test"), filepath.Join(f.root, "Apple-Test") + " does not exist on this machine"},
 		{"file", file, file + " is not a folder on this machine"},
 		{"outside", outside, outside + " " + allows + " (" + f.root + ")"},
