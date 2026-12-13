@@ -11,14 +11,19 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/Spanwire/station/station/internal/wire"
 )
 
 // Config is the station's configuration file.
 type Config struct {
-	URL              string `json:"url"`   // Spanwire's base URL, https (http only on this machine's loopback)
-	Token            string `json:"token"` // the station token, sta_…; never logged or printed
-	StartDir         string `json:"startDir"`
-	DoneAfterMinutes int    `json:"doneAfterMinutes"`
+	URL   string `json:"url"`   // Spanwire's base URL, https (http only on this machine's loopback)
+	Token string `json:"token"` // the station token, sta_…; never logged or printed
+	// Boundary is what may reach Spanwire (ADR 0017): "" or connected, presence, or local (no token, no URL). Set at
+	// install and changed only on this machine; no command from Spanwire touches it.
+	Boundary         wire.Boundary `json:"boundary,omitempty"`
+	StartDir         string        `json:"startDir"`
+	DoneAfterMinutes int           `json:"doneAfterMinutes"`
 	// AllowHTTP permits plain http to a Spanwire on the local network (private, loopback or link-local
 	// addresses), for a test before TLS is set up. The token then travels unencrypted on that network.
 	AllowHTTP bool   `json:"allowHttp,omitempty"`
@@ -133,14 +138,40 @@ func (c Config) WithDefaults(home string) Config {
 	return c
 }
 
+// Bound is the station's boundary, connected when the configuration names none.
+func (c Config) Bound() wire.Boundary {
+	if c.Boundary == "" {
+		return wire.Connected
+	}
+	return c.Boundary
+}
+
 // Validate refuses a configuration the station cannot run with.
 func (c Config) Validate() error {
+	switch c.Bound() {
+	case wire.Connected, wire.PresenceOnly:
+	case wire.Local:
+		if c.Token != "" || c.URL != "" {
+			return errors.New("boundary local: the station never connects, so it holds no token and no Spanwire address")
+		}
+		return c.validateDriven()
+	default:
+		return fmt.Errorf("boundary %q: use connected, presence or local", c.Boundary)
+	}
 	if c.Token == "" {
 		return errors.New("no token: get one in Spanwire (Stations, Add station)")
 	}
 	if !strings.HasPrefix(c.Token, "sta_") {
 		return errors.New("the token is not a station token (sta_…)")
 	}
+	if err := c.validateDriven(); err != nil {
+		return err
+	}
+	return CheckURL(c.URL, c.AllowHTTP)
+}
+
+// validateDriven refuses a runner or roots the station can't run driven sessions with.
+func (c Config) validateDriven() error {
 	switch c.Runner {
 	case "", "acp", "stream-json":
 	default:
@@ -151,7 +182,7 @@ func (c Config) Validate() error {
 			return fmt.Errorf("root %q is not an absolute path", r)
 		}
 	}
-	return CheckURL(c.URL, c.AllowHTTP)
+	return nil
 }
 
 // ForInstance fills what a configuration from before 0.3.0 lacks, the way install would have chosen it for the

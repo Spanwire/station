@@ -91,6 +91,8 @@ type installFixture struct {
 	cfgPath   string
 	root      string
 	snapshots *atomic.Int32
+	presences *atomic.Int32 // presence reports (protocol 8)
+	others    *atomic.Int32 // any other request
 }
 
 func newInstallFixture(t *testing.T) installFixture {
@@ -103,17 +105,22 @@ func newInstallFixture(t *testing.T) installFixture {
 	if err := os.WriteFile(claudeScript, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	var snapshots atomic.Int32
+	var snapshots, presences, others atomic.Int32
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == wire.PathSnapshot {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == wire.PathSnapshot:
 			snapshots.Add(1)
-			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == wire.PathPresence:
+			presences.Add(1)
+		default:
+			others.Add(1)
+			http.NotFound(w, r)
 			return
 		}
-		http.NotFound(w, r)
+		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(hub.Close)
-	f := installFixture{cfgPath: filepath.Join(t.TempDir(), "station.json"), root: t.TempDir(), snapshots: &snapshots}
+	f := installFixture{cfgPath: filepath.Join(t.TempDir(), "station.json"), root: t.TempDir(), snapshots: &snapshots, presences: &presences, others: &others}
 	f.args = []string{"--url", hub.URL, "--start-dir", t.TempDir(), "--claude", claudeScript, "--config", f.cfgPath,
 		"--root", f.root, "--runner", "stream-json", "--node", "no-such-node", "--no-slash-commands"}
 	return f
@@ -155,6 +162,58 @@ func TestInstall(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// --boundary presence is saved, and Spanwire gets a first presence report instead of a snapshot (ADR 0017).
+func TestInstall_PresenceOnly(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	var out strings.Builder
+	if err := install(append(f.args, "--boundary", "presence"), &out); err != nil {
+		t.Fatalf("install: %v\n%s", err, out.String())
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Boundary != wire.PresenceOnly {
+		t.Fatalf("saved boundary %q", cfg.Boundary)
+	}
+	if f.snapshots.Load() != 0 || f.presences.Load() != 1 || f.others.Load() != 0 {
+		t.Fatalf("Spanwire got %d snapshots, %d presence reports, %d other requests; want 0, 1, 0",
+			f.snapshots.Load(), f.presences.Load(), f.others.Load())
+	}
+	if !strings.Contains(out.String(), "Spanwire hears only") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+// --boundary local needs no token and no address, saves none, and sends Spanwire nothing (ADR 0017).
+func TestInstall_Local(t *testing.T) {
+	services := useFakeServices(t)
+	f := newInstallFixture(t)
+	t.Setenv("STATION_TOKEN", "")
+	args := append([]string{"--boundary", "local"}, f.args[2:]...) // without --url
+	var out strings.Builder
+	if err := install(args, &out); err != nil {
+		t.Fatalf("install: %v\n%s", err, out.String())
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Boundary != wire.Local || cfg.Token != "" || cfg.URL != "" {
+		t.Fatalf("saved %+v", cfg.Redacted())
+	}
+	if n := f.snapshots.Load() + f.presences.Load() + f.others.Load(); n != 0 {
+		t.Fatalf("a local station sent %d requests", n)
+	}
+	if len(services.installed) != 2 {
+		t.Fatalf("installed %+v", services.installed)
+	}
+	if err := install(append([]string{"--boundary", "local"}, f.args...), &out); err == nil {
+		t.Fatal("a local station took --url")
 	}
 }
 

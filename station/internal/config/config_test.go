@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Spanwire/station/station/internal/wire"
 )
 
 func TestSaveLoad(t *testing.T) {
@@ -129,6 +131,36 @@ func TestValidate(t *testing.T) {
 	}
 	if err := (Config{URL: "https://x", Token: "stn_x"}).Validate(); err == nil {
 		t.Error("a non-station token was accepted")
+	}
+}
+
+// The boundary (ADR 0017): connected by default; presence needs what connected needs; local holds no token and no
+// address, and a boundary the station doesn't know is refused.
+func TestValidate_Boundary(t *testing.T) {
+	valid := []Config{
+		{URL: "https://x", Token: "sta_x"},
+		{URL: "https://x", Token: "sta_x", Boundary: wire.Connected},
+		{URL: "https://x", Token: "sta_x", Boundary: wire.PresenceOnly},
+		{Boundary: wire.Local},
+	}
+	for _, c := range valid {
+		if err := c.Validate(); err != nil {
+			t.Errorf("%+v: %v", c.Redacted(), err)
+		}
+	}
+	refused := []Config{
+		{Boundary: wire.PresenceOnly},
+		{URL: "https://x", Token: "sta_x", Boundary: wire.Local},
+		{URL: "https://x", Boundary: wire.Local},
+		{URL: "https://x", Token: "sta_x", Boundary: "secret"},
+	}
+	for _, c := range refused {
+		if err := c.Validate(); err == nil {
+			t.Errorf("%+v: accepted", c.Redacted())
+		}
+	}
+	if b := (Config{}).Bound(); b != wire.Connected {
+		t.Errorf("an empty boundary is %q", b)
 	}
 }
 

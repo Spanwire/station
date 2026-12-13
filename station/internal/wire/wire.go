@@ -11,10 +11,32 @@ import "encoding/json"
 // Protocol 5 adds take_over: a terminal session goes on as a driven one (ADR 0014).
 // Protocol 6 adds reload: a driven session's process restarts and resumes, reading its setup again (Spanwire #245).
 // Protocol 7 adds going on after /clear: the cleared session stops, a new one goes on from it (Spanwire #267, ADR 0015).
+// Protocol 8 adds the station's boundary (Spanwire #309, ADR 0017): sent in BoundaryHeader; a presence-only station
+// POSTs only its Presence and gets no commands.
 const (
-	Protocol       = 7
+	Protocol       = 8
 	ProtocolHeader = "Station-Protocol"
+	BoundaryHeader = "Station-Boundary"
 )
+
+// Boundary is what a station lets reach Spanwire (ADR 0017), set on its machine and never from Spanwire.
+type Boundary string
+
+const (
+	// Connected sends everything: snapshots, driven sessions' ACP, results. The default.
+	Connected Boundary = "connected"
+	// PresenceOnly sends only that the station is online and how many sessions need their person, and takes no command.
+	PresenceOnly Boundary = "presence"
+	// Local sends nothing: the station holds no token and never connects.
+	Local Boundary = "local"
+)
+
+// Presence is the body of POST PathPresence, a presence-only station's one report: online, and how many of its
+// sessions need their person. Nothing else (no session ids, names, folders, text or ACP).
+type Presence struct {
+	Online   bool `json:"online"`
+	NeedsYou int  `json:"needsYou"`
+}
 
 // Paths below Spanwire's base URL.
 const (
@@ -24,6 +46,8 @@ const (
 	// Protocol 4 adds these.
 	PathACP          = "/station/v1/acp"           // POST an ACPBatch: 204
 	PathSessionToken = "/station/v1/session-token" // POST a SessionTokenRequest: a SessionTokenResult
+	// Protocol 8 adds this.
+	PathPresence = "/station/v1/presence" // POST a Presence: 204; only a presence-only station
 )
 
 // ProtocolError is the body of a 426 answer: Spanwire can't serve this station's protocol, the station must be updated.
