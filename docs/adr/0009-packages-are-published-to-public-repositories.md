@@ -32,6 +32,6 @@ The keys are also kept in 1Password (Business, "Spanwire station release keys"),
 
 - Good, because `brew upgrade` and `apt upgrade` bring every new station, and a release needs nobody's token.
 - Good, because the apt repository is plain files in a public repository: every change to it is a commit.
-- Bad, because `pool/` keeps every version in Git; at a few megabytes per release this is fine for years, and old versions can be pruned.
+- Bad, because `pool/` keeps every version in Git; at a few megabytes per release this is fine for years, and old versions can be pruned (ADR 0018 keeps three).
 - Bad, because the address is GitHub's until `apt.spanwire.app` points at the Pages site; GitHub then redirects the old address, so existing installs keep working.
 - Bad, because the packages are only downloadable while this repository is public (station is open source since 2026-12-04).
