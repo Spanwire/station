@@ -547,3 +547,12 @@ func TestInstallAgainFix(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestCheckNeedsClear(t *testing.T) {
+	if err := checkCmd(nil, io.Discard); err == nil || !strings.Contains(err.Error(), "station check clear") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := checkCmd([]string{"other"}, io.Discard); err == nil {
+		t.Fatal("an unknown check must be an error")
+	}
+}

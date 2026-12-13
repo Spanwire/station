@@ -65,6 +65,9 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         hold the driven sessions' processes; what the second service runs
   station snapshot [--name <name>] [--config <file>] [--start-dir <dir>]
         print what the station would send, as JSON, without connecting
+  station check clear [--name <name>] [--config <file>] [--verbose]
+        check that /clear works with this machine's Claude Code: starts a driven session with
+        Remote Control, clears it and checks the split; run it after updating Claude Code or the station
   station version
 
 --name runs one of several stations on this machine, each with its own configuration and service,
@@ -90,6 +93,8 @@ func main() {
 		err = snapshotCmd(args, os.Stdout)
 	case "sessions":
 		err = sessionsCmd(args)
+	case "check":
+		err = checkCmd(args, os.Stdout)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
