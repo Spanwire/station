@@ -16,11 +16,12 @@ import (
 // checkCmd runs a live check against this machine's Claude Code (#57); "clear" is the only one.
 func checkCmd(args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] != "clear" {
-		return errors.New("usage: station check clear [--name <name>] [--config <file>] [--verbose]")
+		return errors.New("usage: station check clear [--name <name>] [--config <file>] [--verbose] [--no-remote-control]")
 	}
 	fs := flag.NewFlagSet("check clear", flag.ContinueOnError)
 	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
 	verbose := fs.Bool("verbose", false, "also print the driver's log, to stderr")
+	noRemote := fs.Bool("no-remote-control", false, "check without Remote Control, for a Claude Code that has none")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -37,5 +38,5 @@ func checkCmd(args []string, out io.Writer) error {
 	if *verbose {
 		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
-	return station.CheckClear(ctx, cfg, version, out, log)
+	return station.CheckClear(ctx, cfg, version, out, log, !*noRemote)
 }
