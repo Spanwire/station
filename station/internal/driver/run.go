@@ -20,6 +20,9 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err != nil {
 		return wire.StartResult{}, err
 	}
+	if err := d.checkRemoteControl(ctx, a.RemoteControl); err != nil {
+		return wire.StartResult{}, err
+	}
 	runner, err := d.startRunner()
 	if err != nil {
 		return wire.StartResult{}, err
