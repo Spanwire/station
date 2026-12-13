@@ -32,6 +32,9 @@ func (d *Driver) TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder
 	if err != nil {
 		return wire.StartResult{}, err
 	}
+	if err := d.checkRemoteControl(ctx, a.RemoteControl); err != nil {
+		return wire.StartResult{}, err
+	}
 	if err := end(ctx); err != nil {
 		return wire.StartResult{}, err
 	}

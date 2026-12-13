@@ -65,11 +65,14 @@ type Options struct {
 	// Claude Code works on a turn; a zero Running when it can't tell. /clear changes the session (split, ADR 0015,
 	// 0016). Nil: the station never looks.
 	RunningAs func(ctx context.Context, pid int) Running
-	Post      Poster
-	Tokens    TokenSource
-	Changed   func() // called when the snapshot would change
-	Log       *slog.Logger
-	Now       func() time.Time
+	// ClaudeVersion says which Claude Code version this machine's driven sessions run; a new session with Remote
+	// Control is refused below claude.MinRemoteControl (ADR 0018). Nil: the station never checks.
+	ClaudeVersion func(ctx context.Context) (string, error)
+	Post          Poster
+	Tokens        TokenSource
+	Changed       func() // called when the snapshot would change
+	Log           *slog.Logger
+	Now           func() time.Time
 }
 
 // Driver runs the driven sessions. Safe for concurrent use.
