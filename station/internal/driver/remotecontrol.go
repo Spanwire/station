@@ -10,7 +10,7 @@ import (
 )
 
 // checkRemoteControl refuses Remote Control for a new driven session when this machine's Claude Code is older than
-// claude.MinRemoteControl: a /clear would leave the Claude app's conversation disconnected (station#54, ADR 0018).
+// claude.MinRemoteControl: a /clear would leave the Claude app's conversation disconnected (station#54, ADR 0019).
 // A version the station can't read lets the session start, with a warning in the log.
 func (d *Driver) checkRemoteControl(ctx context.Context, on bool) error {
 	if !on || d.o.ClaudeVersion == nil {

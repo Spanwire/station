@@ -30,7 +30,7 @@ var CheckTimeout = 3 * time.Minute
 // CheckClear checks /clear on this machine, with its real Claude Code (#57): it starts a driven session with Remote
 // Control in a driver of its own, which holds its sessions in a temporary folder and sends nothing to Spanwire, lets
 // it answer, sends /clear and checks the split (ADR 0015) and that the new session kept the Claude app's
-// conversation (ADR 0018). It says each step to out, sends the driver's log to log (nil: nowhere), stops and forgets
+// conversation (ADR 0019). It says each step to out, sends the driver's log to log (nil: nowhere), stops and forgets
 // its sessions, and returns the first failure.
 func CheckClear(ctx context.Context, cfg config.Config, version string, out io.Writer, log *slog.Logger) error {
 	if log == nil {
