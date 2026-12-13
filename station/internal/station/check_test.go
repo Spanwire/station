@@ -57,13 +57,15 @@ type fakeCheckDriver struct {
 	sessions map[string]*wire.Session
 	clearTo  string
 	startErr error
+	started  wire.StartArgs
 }
 
 func (f *fakeCheckDriver) say(id, msg string) {
 	_ = f.post.PostACP(context.Background(), wire.ACPBatch{Messages: []wire.ACPItem{{SessionID: id, Message: json.RawMessage(msg)}}})
 }
 
-func (f *fakeCheckDriver) Start(_ context.Context, _ wire.StartArgs) (wire.StartResult, error) {
+func (f *fakeCheckDriver) Start(_ context.Context, a wire.StartArgs) (wire.StartResult, error) {
+	f.started = a
 	if f.startErr != nil {
 		return wire.StartResult{}, f.startErr
 	}
@@ -108,13 +110,17 @@ func (f *fakeCheckDriver) Sessions(context.Context) []wire.Session {
 func (f *fakeCheckDriver) CheckCleared() {}
 
 func runCheck(t *testing.T, f *fakeCheckDriver, links map[string]string) (string, error) {
+	return runCheckWith(t, f, links, true)
+}
+
+func runCheckWith(t *testing.T, f *fakeCheckDriver, links map[string]string, remote bool) (string, error) {
 	t.Helper()
 	old := CheckTimeout
 	CheckTimeout = 2 * time.Second
 	t.Cleanup(func() { CheckTimeout = old })
 	f.post = &checkPoster{}
 	var out strings.Builder
-	c := &clearCheck{d: f, post: f.post, out: &out, links: func(cwd, id string) (string, bool, error) {
+	c := &clearCheck{d: f, post: f.post, out: &out, remote: remote, links: func(cwd, id string) (string, bool, error) {
 		l, ok := links[id]
 		if !ok {
 			return "", false, os.ErrNotExist
@@ -165,8 +171,19 @@ func TestCheckClearReportsAStartThatFails(t *testing.T) {
 	cfg := config.Config{Runner: "stream-json", Claude: filepath.Join(dir, "no-claude"), Roots: []string{dir}, StartDir: dir,
 		DataDir: dir, ClaudeConfigDir: dir}
 	var out strings.Builder
-	err := CheckClear(context.Background(), cfg, "v-test", &out, nil)
+	err := CheckClear(context.Background(), cfg, "v-test", &out, nil, true)
 	if err == nil || !strings.Contains(out.String(), "through stream-json") || !strings.Contains(out.String(), "✗ start a driven session") {
 		t.Fatalf("err = %v\n%s", err, out.String())
+	}
+}
+
+func TestCheckClearWithoutRemoteControlSkipsTheLink(t *testing.T) {
+	f := &fakeCheckDriver{clearTo: "new"}
+	out, err := runCheckWith(t, f, nil, false)
+	if err != nil || strings.Count(out, "✓") != 4 || strings.Contains(out, "Remote Control links") || !strings.Contains(out, "without Remote Control") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if f.started.RemoteControl {
+		t.Fatal("the session was started with Remote Control")
 	}
 }

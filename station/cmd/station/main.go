@@ -65,9 +65,10 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         hold the driven sessions' processes; what the second service runs
   station snapshot [--name <name>] [--config <file>] [--start-dir <dir>]
         print what the station would send, as JSON, without connecting
-  station check clear [--name <name>] [--config <file>] [--verbose]
+  station check clear [--name <name>] [--config <file>] [--verbose] [--no-remote-control]
         check that /clear works with this machine's Claude Code: starts a driven session with
-        Remote Control, clears it and checks the split; run it after updating Claude Code or the station
+        Remote Control (without it: --no-remote-control), clears it and checks the split; run it after
+        updating Claude Code or the station
   station version
 
 --name runs one of several stations on this machine, each with its own configuration and service,

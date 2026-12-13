@@ -31,8 +31,9 @@ var CheckTimeout = 3 * time.Minute
 // Control in a driver of its own, which holds its sessions in a temporary folder and sends nothing to Spanwire, lets
 // it answer, sends /clear and checks the split (ADR 0015) and that the new session kept the Claude app's
 // conversation (ADR 0019). It says each step to out, sends the driver's log to log (nil: nowhere), stops and forgets
-// its sessions, and returns the first failure.
-func CheckClear(ctx context.Context, cfg config.Config, version string, out io.Writer, log *slog.Logger) error {
+// its sessions, and returns the first failure. Without remoteControl, for a Claude Code that has none, it starts
+// the session without it and leaves out the steps about the Claude app's link.
+func CheckClear(ctx context.Context, cfg config.Config, version string, out io.Writer, log *slog.Logger, remoteControl bool) error {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -68,7 +69,7 @@ func CheckClear(ctx context.Context, cfg config.Config, version string, out io.W
 	links := func(cwd, id string) (string, bool, error) {
 		return claude.RemoteControlLink(claude.FindTranscript(cfg.ClaudeConfigDir, cwd, id))
 	}
-	return (&clearCheck{d: d, post: post, links: links, out: out}).run(ctx)
+	return (&clearCheck{d: d, post: post, links: links, out: out, remote: remoteControl}).run(ctx)
 }
 
 // checkAgents builds the runners as the station does at its start, but waits for the ACP adapter, which is in the
@@ -105,27 +106,33 @@ type checkDriver interface {
 
 // clearCheck is one run of the check: the cleared session, the one it goes on as, and its Remote Control link.
 type clearCheck struct {
-	d     checkDriver
-	post  *checkPoster
-	links func(cwd, id string) (link string, named bool, err error) // the transcript's last Remote Control link
-	out   io.Writer
-	n     int // the check's prompts so far
+	d      checkDriver
+	post   *checkPoster
+	links  func(cwd, id string) (link string, named bool, err error) // the transcript's last Remote Control link
+	out    io.Writer
+	n      int  // the check's prompts so far
+	remote bool // the session runs with Remote Control, and the check looks at its link
 
 	old, now, link string
 }
 
 func (c *clearCheck) run(ctx context.Context) error {
-	steps := []struct {
+	type step struct {
 		what string
 		do   func(context.Context) error
-	}{
-		{"start a driven session with Remote Control, and it answers", c.start},
-		{"Remote Control links it to the Claude app", c.linked},
-		{"/clear stops it and goes on as a new session", c.clear},
-		{"the new session runs as a driven session", c.goesOn},
-		{"the new session kept the Claude app's conversation", c.keptLink},
-		{"the new session answers", c.answers},
 	}
+	steps := []step{{"start a driven session without Remote Control, and it answers", c.start}}
+	if c.remote {
+		steps = []step{
+			{"start a driven session with Remote Control, and it answers", c.start},
+			{"Remote Control links it to the Claude app", c.linked},
+		}
+	}
+	steps = append(steps, step{"/clear stops it and goes on as a new session", c.clear}, step{"the new session runs as a driven session", c.goesOn})
+	if c.remote {
+		steps = append(steps, step{"the new session kept the Claude app's conversation", c.keptLink})
+	}
+	steps = append(steps, step{"the new session answers", c.answers})
 	for _, s := range steps {
 		if err := s.do(ctx); err != nil {
 			fmt.Fprintf(c.out, "  ✗ %s: %v\n", s.what, err)
@@ -139,7 +146,7 @@ func (c *clearCheck) run(ctx context.Context) error {
 
 func (c *clearCheck) start(ctx context.Context) error {
 	r, err := c.d.Start(ctx, wire.StartArgs{Prompt: checkPrompt("one"), Name: "station-check",
-		DrivenStart: &wire.DrivenStart{Driven: true, RemoteControl: true}})
+		DrivenStart: &wire.DrivenStart{Driven: true, RemoteControl: c.remote}})
 	if err != nil {
 		return err
 	}

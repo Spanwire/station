@@ -575,8 +575,8 @@ func TestCheckClearRunsWithTheConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	err := checkCmd([]string{"clear", "--config", cfgPath}, &out)
-	if err == nil || !strings.Contains(out.String(), "✗ start a driven session") {
+	err := checkCmd([]string{"clear", "--config", cfgPath, "--no-remote-control"}, &out)
+	if err == nil || !strings.Contains(out.String(), "✗ start a driven session without Remote Control") {
 		t.Fatalf("err = %v\n%s", err, out.String())
 	}
 }
