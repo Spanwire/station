@@ -31,4 +31,4 @@ Chosen option: "keep the newest few", three by default. `scripts/publish-apt.sh`
 - Good, because `pool/` stays at about 18 MB, whatever the number of releases.
 - Good, because `apt install spanwire-station=<version>` still steps back two releases.
 - Bad, because a machine pinned to a pruned version can no longer install it from apt; it takes the `.deb` from the GitHub release.
-- Bad, because pruning frees `pool/` but not the repository's Git history, which still holds every `.deb` ever pushed. Clones of the release job are shallow, so it doesn't slow publishing; the repository's size on GitHub keeps growing until the history is rewritten.
+- Bad, because pruning frees `pool/` but not the repository's Git history, which still holds every `.deb` ever pushed. Clones of the release job are shallow, so it doesn't slow publishing; the repository's size on GitHub keeps growing by about 6 MB per release. Its history is never rewritten: every published change stays a commit (ADR 0009).
