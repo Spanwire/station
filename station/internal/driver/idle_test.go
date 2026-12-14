@@ -35,8 +35,10 @@ func (c *clock) add(d time.Duration) {
 // idleSetup is setup with the fake clock and the idle stop at minutes.
 func idleSetup(t *testing.T, script fakeagent.Script, minutes int, opts ...func(*Options)) (*fixture, *clock) {
 	c := &clock{now: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)}
-	all := append([]func(*Options){func(o *Options) { o.Now, o.StopIdleAfterMinutes = c.Now, minutes }}, opts...)
-	return setup(t, script, false, all...), c
+	idle := func(o *Options) {
+		o.Now, o.StopIdleAfterMinutes = c.Now, minutes
+	}
+	return setup(t, script, false, append([]func(*Options){idle}, opts...)...), c
 }
 
 // A session nobody worked with for the limit is stopped as Stop does, with the reason idle, and the next prompt
