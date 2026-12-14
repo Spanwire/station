@@ -38,7 +38,8 @@ func newDoor(path string, cfg config.Config, name, version string, p *Parts, dri
 		Hello: func() wire.Hello {
 			h := wire.Hello{Type: wire.FrameHello, Protocol: wire.LocalProtocol, Name: name, Boundary: cfg.Bound(), Version: version}
 			if s := driven(); s != nil {
-				h.Settings = wire.StationSettings{AllowSlashCommands: s.AllowSlashCommands, AllowBypass: s.AllowBypass, DefaultMode: s.DefaultMode, Roots: s.Roots}
+				h.Settings = wire.StationSettings{AllowSlashCommands: s.AllowSlashCommands, AllowBypass: s.AllowBypass, DefaultMode: s.DefaultMode, Roots: s.Roots,
+					StopIdleAfterMinutes: s.StopIdleAfterMinutes}
 				if s.Limits != nil {
 					h.Limits = *s.Limits
 				}

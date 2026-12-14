@@ -13,6 +13,7 @@
       "runner": "acp",
       "runnerReason": "",
       "roots": ["/home/you/projects"],
+      "stopIdleAfterMinutes": 60,
       "limits": {
         "allowSlashCommands": true,
         "allowBypass": false,

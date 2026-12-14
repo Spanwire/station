@@ -3,6 +3,7 @@ package station
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -50,7 +51,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
-		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
+		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
 		Post: post, Tokens: tokens, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 	})
@@ -82,7 +83,11 @@ func runningAs(configDir string) func(ctx context.Context, pid int) driver.Runni
 		if !ok {
 			return driver.Running{}
 		}
-		return driver.Running{SessionID: f.SessionID, Name: f.Name, Busy: f.Busy()}
+		r := driver.Running{SessionID: f.SessionID, Name: f.Name, Busy: f.Busy()}
+		if fi, err := os.Stat(claude.FindTranscript(configDir, f.Cwd, f.SessionID)); err == nil {
+			r.Wrote = fi.ModTime()
+		}
+		return r
 	}
 }
 

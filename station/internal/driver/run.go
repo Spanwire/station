@@ -108,7 +108,7 @@ func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) er
 // adopt follows a session with a process.
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 	l := &live{id: e.SessionID, sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
-		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now()}
+		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now(), active: d.o.Now()}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
 		old.closing = true
@@ -119,9 +119,11 @@ func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 	return l
 }
 
-// Run takes over the sessions that were running when the station stopped, then posts batches until ctx ends.
+// Run takes over the sessions that were running when the station stopped, then posts batches and stops idle
+// sessions (ADR 0021) until ctx ends.
 func (d *Driver) Run(ctx context.Context) error {
 	d.recover(ctx)
+	go d.watchIdle(ctx)
 	t := time.NewTicker(FlushEvery)
 	defer t.Stop()
 	wait := time.Duration(0)

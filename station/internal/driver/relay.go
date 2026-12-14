@@ -126,6 +126,7 @@ func (d *Driver) enqueue(id string, l *live, m acp.Message) {
 		data = shrink(data)
 	}
 	l.seq++
+	l.active = d.o.Now()
 	item := wire.ACPItem{SessionID: id, Seq: l.seq, Message: data}
 	l.ring = append(l.ring, item)
 	if len(l.ring) > KeepMessages {

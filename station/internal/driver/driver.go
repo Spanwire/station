@@ -56,6 +56,8 @@ type Options struct {
 	NoSlashCommands bool
 	AllowHTTP       bool   // a session token's MCP address may be plain http as config.CheckURL allows it
 	SettingsPath    string // where Spanwire's settings are kept; "" keeps them in memory only
+	// StopIdleAfterMinutes stops a driven session idle this long until Spanwire sets otherwise; 0 never (ADR 0021).
+	StopIdleAfterMinutes int
 	// AwaitListing holds a session's messages until Listed says a snapshot listing it reached Spanwire, which drops
 	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
 	AwaitListing bool
@@ -106,6 +108,7 @@ type Running struct {
 	SessionID string
 	Name      string
 	Busy      bool
+	Wrote     time.Time // when its transcript last changed; zero when it can't tell
 }
 
 // live is a session with a process.
@@ -128,6 +131,7 @@ type live struct {
 	model    *string
 	status   string
 	since    time.Time
+	active   time.Time // the last message either way, or change of status: the idle stop counts from here
 	closing  bool
 	why      string        // why the station stopped it, when it did on its own
 	gone     chan struct{} // closed once its end is handled
@@ -172,7 +176,7 @@ func (d *Driver) Station() *wire.DrivenStation {
 	defer d.mu.Unlock()
 	set, lim := d.current(), d.limits()
 	return &wire.DrivenStation{AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
-		Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
+		StopIdleAfterMinutes: set.StopIdleAfterMinutes, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
 		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}}
 }
 
