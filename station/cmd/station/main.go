@@ -97,13 +97,8 @@ func main() {
 		err = sessionsCmd(args)
 	case "check":
 		err = checkCmd(args, os.Stdout)
-	case appstop.Command:
-		// the UserPromptSubmit hook of the driven sessions (ADR 0022); not for people, so not in the usage
-		if len(args) != 1 {
-			err = errors.New("app-stop takes the folder of its requests")
-		} else {
-			err = appstop.Hook(os.Stdin, os.Stdout, args[0])
-		}
+	case appstop.Command: // the driven sessions' UserPromptSubmit hook (ADR 0022), not for people
+		err = appStopCmd(args, os.Stdin, os.Stdout)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
