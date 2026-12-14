@@ -24,7 +24,11 @@ type SessionFile struct {
 	BridgeSessionID   string `json:"bridgeSessionId"` // session_…, set while Remote Control is on
 	Tmux              string `json:"tmux"`            // pane of an interactive session in tmux: "<session>:@<window>.%<pane>"
 	JobID             string `json:"jobId"`
+	Entrypoint        string `json:"entrypoint"` // how it was started: "cli" from a terminal or --bg, "sdk-ts" and the like from a program
 }
+
+// SDK says a program started it through the Agent SDK, as a station drives its sessions, rather than claude in a terminal or --bg.
+func (s SessionFile) SDK() bool { return strings.HasPrefix(s.Entrypoint, "sdk-") }
 
 // Busy says Claude Code works on a turn, whoever sent it (a Spanwire prompt, Remote Control or the terminal), or
 // is in any state but idle, such as waiting on a permission. No status at all (an older Claude Code) is not busy.

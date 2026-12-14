@@ -114,7 +114,13 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		status, since, name := a.Status, a.StartedAt(), a.Name
 		var remote, pane string
 		if a.Running() {
-			if sf, err := claude.ReadSessionFile(claude.SessionsDir(b.Claude.ConfigDir), a.Pid); err == nil {
+			sf, err := claude.ReadSessionFile(claude.SessionsDir(b.Claude.ConfigDir), a.Pid)
+			if err == nil && sf.SDK() {
+				// A session a program runs through the Agent SDK: another station on this machine drives it (it shares
+				// this Claude configuration folder) and reports it, and no station could take it over (#67).
+				continue
+			}
+			if err == nil {
 				status, since, remote, pane = sf.Status, sf.StatusSince(), sf.RemoteURL(), sf.Tmux
 				if name == "" {
 					name = sf.Name

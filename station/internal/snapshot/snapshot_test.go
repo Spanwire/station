@@ -245,3 +245,28 @@ func TestBuild_DrivenClearedIsNotListedTwice(t *testing.T) {
 		t.Fatalf("%+v", s.Sessions)
 	}
 }
+
+// Stations sharing one Claude configuration folder (#67): a session another station drives runs through the Agent SDK and is
+// left out here, while a terminal session stays listed by every station.
+func TestBuild_LeavesOutAnotherStationsDrivenSession(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(claude.SessionsDir(home), "500.json"), `{"pid":500,"status":"idle","statusUpdatedAt":1796216975291,"entrypoint":"sdk-ts","kind":"interactive"}`)
+	write(t, filepath.Join(claude.SessionsDir(home), "600.json"), `{"pid":600,"status":"idle","statusUpdatedAt":1796216975291,"entrypoint":"cli","kind":"interactive"}`)
+	agents := `[
+	 {"pid":500,"cwd":"/root/coordinator","kind":"interactive","startedAt":1796216975291,"sessionId":"` + idInteractive + `","name":"driven","status":"idle"},
+	 {"pid":600,"cwd":"/root/business","kind":"interactive","startedAt":1796216975291,"sessionId":"` + idHalf + `","name":"terminal","status":"idle"}
+	]`
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: agents},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n500 1\n600 1\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	b := &Builder{
+		Station: wire.Station{DoneAfterMinutes: 120}, Claude: claude.CLI{Runner: fake, ConfigDir: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+		Now: func() time.Time { return time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC) },
+	}
+	got := b.Build(context.Background(), true).Sessions
+	if len(got) != 1 || got[0].SessionID != idHalf {
+		t.Fatalf("want only the terminal session, got %+v", got)
+	}
+}
