@@ -241,7 +241,7 @@ func TestSettings(t *testing.T) {
 	if !r.OK || len(fd.got) != 1 || fd.got[0].AllowSlashCommands == nil || *fd.got[0].AllowSlashCommands {
 		t.Fatalf("%s, driver got %+v", resultJSON(t, r), fd.got)
 	}
-	if !sameJSON(string(resultOf(t, r)), `{"allowSlashCommands":false,"allowBypass":false,"defaultMode":"default","roots":["/srv"]}`) {
+	if !sameJSON(string(resultOf(t, r)), `{"allowSlashCommands":false,"allowBypass":false,"defaultMode":"default","roots":["/srv"],"stopIdleAfterMinutes":0}`) {
 		t.Fatalf("%s", resultJSON(t, r))
 	}
 	cmd.Args = json.RawMessage(`{"roots":"not a list"}`)
