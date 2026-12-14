@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -243,5 +244,30 @@ func TestBuild_DrivenClearedIsNotListedTwice(t *testing.T) {
 	s := b.Build(context.Background(), true)
 	if len(s.Sessions) != 1 || s.Sessions[0].SessionID != idInteractive || s.Sessions[0].Kind != "driven" {
 		t.Fatalf("%+v", s.Sessions)
+	}
+}
+
+// Stations sharing one Claude configuration folder (#67): a session another station drives runs through the Agent SDK and is
+// left out here, while a terminal session stays listed by every station.
+func TestBuild_LeavesOutAnotherStationsDrivenSession(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(claude.SessionsDir(home), "500.json"), `{"pid":500,"status":"idle","statusUpdatedAt":1796216975291,"entrypoint":"sdk-ts","kind":"interactive"}`)
+	write(t, filepath.Join(claude.SessionsDir(home), "600.json"), `{"pid":600,"status":"idle","statusUpdatedAt":1796216975291,"entrypoint":"cli","kind":"interactive"}`)
+	agent := func(pid int, cwd, id, name string) string {
+		return fmt.Sprintf(`{"pid":%d,"cwd":%q,"kind":"interactive","startedAt":1796216975291,"sessionId":%q,"name":%q,"status":"idle"}`, pid, cwd, id, name)
+	}
+	agents := "[" + agent(500, "/root/coordinator", idInteractive, "driven") + "," + agent(600, "/root/business", idHalf, "terminal") + "]"
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: agents},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n500 1\n600 1\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	b := &Builder{
+		Station: wire.Station{DoneAfterMinutes: 120}, Claude: claude.CLI{Runner: fake, ConfigDir: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+		Now: func() time.Time { return time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC) },
+	}
+	got := b.Build(context.Background(), true).Sessions
+	if len(got) != 1 || got[0].SessionID != idHalf {
+		t.Fatalf("want only the terminal session, got %+v", got)
 	}
 }
