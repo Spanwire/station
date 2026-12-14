@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -252,10 +253,10 @@ func TestBuild_LeavesOutAnotherStationsDrivenSession(t *testing.T) {
 	home := t.TempDir()
 	write(t, filepath.Join(claude.SessionsDir(home), "500.json"), `{"pid":500,"status":"idle","statusUpdatedAt":1796216975291,"entrypoint":"sdk-ts","kind":"interactive"}`)
 	write(t, filepath.Join(claude.SessionsDir(home), "600.json"), `{"pid":600,"status":"idle","statusUpdatedAt":1796216975291,"entrypoint":"cli","kind":"interactive"}`)
-	agents := `[
-	 {"pid":500,"cwd":"/root/coordinator","kind":"interactive","startedAt":1796216975291,"sessionId":"` + idInteractive + `","name":"driven","status":"idle"},
-	 {"pid":600,"cwd":"/root/business","kind":"interactive","startedAt":1796216975291,"sessionId":"` + idHalf + `","name":"terminal","status":"idle"}
-	]`
+	agent := func(pid int, cwd, id, name string) string {
+		return fmt.Sprintf(`{"pid":%d,"cwd":%q,"kind":"interactive","startedAt":1796216975291,"sessionId":%q,"name":%q,"status":"idle"}`, pid, cwd, id, name)
+	}
+	agents := "[" + agent(500, "/root/coordinator", idInteractive, "driven") + "," + agent(600, "/root/business", idHalf, "terminal") + "]"
 	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
 		"claude agents --json --all": {Out: agents},
 		"ps -A -o pid= -o ppid=":     {Out: "1 0\n500 1\n600 1\n"},
