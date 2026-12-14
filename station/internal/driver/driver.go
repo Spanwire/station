@@ -58,6 +58,8 @@ type Options struct {
 	SettingsPath    string // where Spanwire's settings are kept; "" keeps them in memory only
 	// StopIdleAfterMinutes stops a driven session idle this long until Spanwire sets otherwise; 0 never (ADR 0021).
 	StopIdleAfterMinutes int
+	// AppStopDir is the folder the sessions' app-stop hook leaves its requests in (ADR 0022); "" watches none.
+	AppStopDir string
 	// AwaitListing holds a session's messages until Listed says a snapshot listing it reached Spanwire, which drops
 	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
 	AwaitListing bool

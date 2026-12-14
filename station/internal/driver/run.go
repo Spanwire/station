@@ -10,6 +10,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/appstop"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -124,6 +125,14 @@ func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 func (d *Driver) Run(ctx context.Context) error {
 	d.recover(ctx)
 	go d.watchIdle(ctx)
+	if d.o.AppStopDir != "" {
+		go func() {
+			stop := func(id string) { go d.stopFromApp(ctx, id) }
+			if err := appstop.Watch(ctx, d.o.AppStopDir, stop, d.o.Log); err != nil {
+				d.o.Log.Error("driven sessions: /stop from the Claude app won't work", "error", err)
+			}
+		}()
+	}
 	t := time.NewTicker(FlushEvery)
 	defer t.Stop()
 	wait := time.Duration(0)

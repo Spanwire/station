@@ -288,3 +288,22 @@ func TestBypassOffInSessionMeta(t *testing.T) {
 		}
 	}
 }
+
+// The station's settings (the app-stop hook, ADR 0022) go to the adapter beside the bypass switch, as Claude Code's
+// flag settings.
+func TestSettingsInSessionMeta(t *testing.T) {
+	settings := map[string]any{"hooks": map[string]any{}}
+	for _, allow := range []bool{false, true} {
+		r := &runner{cfg: Config{AllowBypass: allow, Settings: settings}}
+		options := r.sessionParams(map[string]any{})["_meta"].(map[string]any)["claudeCode"].(map[string]any)["options"].(map[string]any)
+		if _, ok := options["settings"]; !ok {
+			t.Errorf("allowBypass %v: no settings in %v", allow, options)
+		}
+		if _, off := options["allowDangerouslySkipPermissions"]; off == allow {
+			t.Errorf("allowBypass %v: %v", allow, options)
+		}
+	}
+	if p := (&runner{cfg: Config{AllowBypass: true}}).sessionParams(map[string]any{}); p["_meta"] != nil {
+		t.Errorf("no options, yet %v", p)
+	}
+}

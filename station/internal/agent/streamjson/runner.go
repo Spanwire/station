@@ -18,6 +18,7 @@ type Config struct {
 	Env         []string // more environment: CLAUDE_CONFIG_DIR, PATH
 	Roots       []string
 	AllowBypass bool
+	Settings    map[string]any // Claude Code settings every session gets on top of its own (--settings; ADR 0022)
 }
 
 // Modes are Claude Code's permission modes, which stream-json sets with --permission-mode and set_permission_mode.
@@ -43,6 +44,13 @@ func (r *runner) argv(sessionID string, resume bool, mode string, model *string,
 	}
 	if model != nil && *model != "" {
 		args = append(args, "--model", *model)
+	}
+	if len(r.cfg.Settings) > 0 {
+		settings, err := json.Marshal(r.cfg.Settings)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "--settings", string(settings))
 	}
 	if mcp != nil {
 		// the MCP servers, with the session token, come over stdin in the initialize request (initialize): in
