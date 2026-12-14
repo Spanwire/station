@@ -3,16 +3,11 @@ package driver
 import (
 	"context"
 	"encoding/json"
-	"strings"
-	"unicode"
 
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/appstop"
 )
-
-// exitCommands end a driven session when a prompt is nothing else (#56). Through the agent they would reach the
-// model as text, since a driven Claude Code doesn't run them, and the session would keep running.
-var exitCommands = map[string]bool{"/exit": true, "/quit": true, "/stop": true}
 
 // endsSession reports whether the message is a request to prompt the session id with only /exit, /quit or /stop.
 // It is checked before the filter: the prompt never reaches the agent, so it ends the session even where slash
@@ -25,8 +20,8 @@ func endsSession(m acp.Message, id string) bool {
 	if err := json.Unmarshal(m.Params, &p); err != nil || p.SessionID != id {
 		return false
 	}
-	text := strings.TrimFunc(p.Text(), func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) })
-	return exitCommands[strings.ToLower(text)]
+	// Through the agent these would reach the model as text, since a driven Claude Code doesn't run them (#56).
+	return appstop.Ends(p.Text())
 }
 
 // exit ends the session as Stop does: the prompt is answered as a finished turn and never reaches the agent.
@@ -36,4 +31,17 @@ func (d *Driver) exit(ctx context.Context, sessionID string, l *live, prompt acp
 	d.mu.Unlock()
 	d.o.Log.Info("driven session: stopping it on the prompt's command", "session", sessionID)
 	return d.Stop(ctx, sessionID)
+}
+
+// stopFromApp stops the session as Stop does on the request its app-stop hook left (ADR 0022): /stop, /exit or
+// /quit typed in the Claude app. A session the station doesn't drive is left alone.
+func (d *Driver) stopFromApp(ctx context.Context, sessionID string) {
+	if !d.Has(sessionID) {
+		d.o.Log.Warn("driven session: a stop from the Claude app for a session the station doesn't drive", "session", sessionID)
+		return
+	}
+	d.o.Log.Info("driven session: stopping it on a command from the Claude app", "session", sessionID)
+	if err := d.Stop(ctx, sessionID); err != nil {
+		d.o.Log.Error("driven session: stopping it on a command from the Claude app", "session", sessionID, "error", err)
+	}
 }

@@ -22,7 +22,8 @@ type Config struct {
 	Env         []string // more environment: CLAUDE_CONFIG_DIR, PATH
 	Roots       []string // folders a session may work in, or below
 	AllowBypass bool
-	Version     string // the station's, in clientInfo
+	Version     string         // the station's, in clientInfo
+	Settings    map[string]any // Claude Code settings every session gets on top of its own (the app-stop hook, ADR 0022)
 }
 
 // HandshakeTimeout bounds each of the station's own requests at start and resume.
@@ -146,12 +147,20 @@ func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq
 	return s, nil
 }
 
-// sessionParams adds, on a station that doesn't allow bypass, the adapter's switch that leaves bypassPermissions out
-// of the session (its modes and its "exit plan mode" options): the adapter offers it unless told so, on every new
-// and resumed session.
+// sessionParams adds the adapter's options to every new and resumed session: on a station that doesn't allow bypass,
+// the switch that leaves bypassPermissions out of the session (its modes and its "exit plan mode" options), which
+// the adapter offers unless told so; and the station's settings, which the adapter hands Claude Code as its flag
+// settings.
 func (r *runner) sessionParams(p map[string]any) map[string]any {
+	options := map[string]any{}
 	if !r.cfg.AllowBypass {
-		p["_meta"] = map[string]any{"claudeCode": map[string]any{"options": map[string]any{"allowDangerouslySkipPermissions": false}}}
+		options["allowDangerouslySkipPermissions"] = false
+	}
+	if len(r.cfg.Settings) > 0 {
+		options["settings"] = r.cfg.Settings
+	}
+	if len(options) > 0 {
+		p["_meta"] = map[string]any{"claudeCode": map[string]any{"options": options}}
 	}
 	return p
 }

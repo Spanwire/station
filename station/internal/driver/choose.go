@@ -27,6 +27,7 @@ type RunnerConfig struct {
 	Roots       []string
 	AllowBypass bool
 	Version     string
+	Settings    map[string]any // Claude Code settings every driven session gets (the app-stop hook, ADR 0022)
 }
 
 // Agents builds the stream-json runner and says which runner new sessions start with: stream-json when the config
@@ -34,7 +35,8 @@ type RunnerConfig struct {
 // runner it started with.
 func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, chosen, reason string) {
 	agents = map[string]agent.Agent{
-		RunnerStreamJSON: streamjson.New(streamjson.Config{Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass}, sp),
+		RunnerStreamJSON: streamjson.New(streamjson.Config{Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass,
+			Settings: cfg.Settings}, sp),
 	}
 	if cfg.Runner == RunnerStreamJSON {
 		return agents, RunnerStreamJSON, "stream-json is set in the station's config"
@@ -50,5 +52,5 @@ func InstallACP(ctx context.Context, cfg RunnerConfig, r run.Runner, sp agent.Sp
 		return nil, err
 	}
 	return acprunner.New(acprunner.Config{Command: []string{cfg.Node, entry}, Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots,
-		AllowBypass: cfg.AllowBypass, Version: cfg.Version}, sp), nil
+		AllowBypass: cfg.AllowBypass, Version: cfg.Version, Settings: cfg.Settings}, sp), nil
 }

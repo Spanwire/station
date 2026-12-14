@@ -9,6 +9,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/appstop"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/driver"
@@ -32,8 +33,15 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	if cfg.Path != "" {
 		env = append(env, "PATH="+cfg.Path)
 	}
+	stopDir := filepath.Join(cfg.DataDir, "app-stop")
 	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
 		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}
+	if exe, err := os.Executable(); err == nil {
+		rc.Settings = appstop.Settings(exe, stopDir)
+	} else {
+		log.Warn("driven sessions: /stop from the Claude app won't work", "error", err)
+		stopDir = ""
+	}
 	agents, chosen, reason := driver.Agents(rc, sp)
 	if chosen == driver.RunnerStreamJSON {
 		log.Warn("driven sessions run through stream-json", "reason", reason)
@@ -51,7 +59,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
-		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
+		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
 		Post: post, Tokens: tokens, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 	})

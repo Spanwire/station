@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/appstop"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/hub"
@@ -96,6 +97,8 @@ func main() {
 		err = sessionsCmd(args)
 	case "check":
 		err = checkCmd(args, os.Stdout)
+	case appstop.Command: // the driven sessions' UserPromptSubmit hook (ADR 0022), not for people
+		err = appStopCmd(args, os.Stdin, os.Stdout)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
