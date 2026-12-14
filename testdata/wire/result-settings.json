@@ -6,6 +6,7 @@
     "defaultMode": "acceptEdits",
     "roots": [
       "/home/you/projects/spanwire"
-    ]
+    ],
+    "stopIdleAfterMinutes": 60
   }
 }

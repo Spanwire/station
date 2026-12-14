@@ -8,7 +8,8 @@
     "allowSlashCommands": true,
     "allowBypass": false,
     "defaultMode": "auto",
-    "roots": ["/home/you/projects"]
+    "roots": ["/home/you/projects"],
+    "stopIdleAfterMinutes": 60
   },
   "limits": {
     "allowSlashCommands": true,

@@ -18,12 +18,13 @@ import (
 // The settings Spanwire configures with the settings command (ADR 0012) live within the limits the machine's
 // owner set in the station's configuration (Options: AllowBypass, NoSlashCommands, Roots): Spanwire can narrow
 // them, never widen them. The filter reads them live, so they hold for running sessions at once; DefaultMode and
-// Roots hold for new starts.
+// Roots hold for new starts. StopIdleAfterMinutes is no limit: the configuration's value holds until Spanwire sets
+// one (ADR 0021).
 
 // limits are the machine owner's ceiling, from the station's configuration.
 func (d *Driver) limits() wire.StationSettings {
 	return wire.StationSettings{AllowSlashCommands: !d.o.NoSlashCommands, AllowBypass: d.o.AllowBypass, DefaultMode: agent.DefaultMode,
-		Roots: append([]string{}, d.o.Roots...)}
+		Roots: append([]string{}, d.o.Roots...), StopIdleAfterMinutes: d.o.StopIdleAfterMinutes}
 }
 
 // current is what holds now.
@@ -53,7 +54,8 @@ func (d *Driver) loadSettings() wire.StationSettings {
 
 // readSettings reads the stored settings; false when there are none, or they can't be read.
 func (d *Driver) readSettings() (wire.StationSettings, bool) {
-	var s wire.StationSettings
+	// settings kept before the idle stop have none: the configuration's holds
+	s := wire.StationSettings{StopIdleAfterMinutes: d.o.StopIdleAfterMinutes}
 	if d.o.SettingsPath == "" {
 		return s, false
 	}
@@ -85,6 +87,9 @@ func within(s, lim wire.StationSettings) wire.StationSettings {
 		roots = lim.Roots
 	}
 	s.Roots = roots
+	if s.StopIdleAfterMinutes < 0 || s.StopIdleAfterMinutes > MaxIdleMinutes {
+		s.StopIdleAfterMinutes = lim.StopIdleAfterMinutes
+	}
 	if !slices.Contains(agent.KnownModes, s.DefaultMode) || (s.DefaultMode == agent.BypassMode && !s.AllowBypass) {
 		s.DefaultMode = agent.DefaultMode
 	}
@@ -131,6 +136,7 @@ func settled(cur wire.StationSettings, a wire.SettingsArgs, lim wire.StationSett
 		"allowBypass: the machine's owner does not allow "+agent.BypassMode+" on this station (station install --allow-bypass)"))
 	add(setRoots(&next, a.Roots, lim.Roots))
 	add(setDefaultMode(&next, a.DefaultMode))
+	add(setIdle(&next, a.StopIdleAfterMinutes))
 	if next.DefaultMode == agent.BypassMode && !next.AllowBypass {
 		next.DefaultMode = agent.DefaultMode
 	}
@@ -194,6 +200,21 @@ func setDefaultMode(next *wire.StationSettings, want *string) string {
 		next.DefaultMode = m
 		return ""
 	}
+}
+
+// MaxIdleMinutes is the longest idle time Spanwire may set: a week (config.MaxStopIdleAfterMinutes).
+const MaxIdleMinutes = 10080
+
+// setIdle sets the minutes after which an idle driven session is stopped, 0 never.
+func setIdle(next *wire.StationSettings, want *int) string {
+	if want == nil {
+		return ""
+	}
+	if *want < 0 || *want > MaxIdleMinutes {
+		return fmt.Sprintf("stopIdleAfterMinutes: %d is not 0 (never) to %d", *want, MaxIdleMinutes)
+	}
+	next.StopIdleAfterMinutes = *want
+	return ""
 }
 
 // stopBypassed stops the running sessions in bypassPermissions, as one that switches to it would be.

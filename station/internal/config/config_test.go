@@ -240,7 +240,7 @@ func TestLocalIP_CGNATIsRefusedOnPurpose(t *testing.T) {
 
 func TestDrivenDefaultsAndValidation(t *testing.T) {
 	c := Config{URL: "https://spanwire.example", Token: "sta_x", StartDir: "/home/you/projects"}.WithDefaults("/home/you")
-	if len(c.Roots) != 1 || c.Roots[0] != "/home/you/projects" || c.DataDir != "" || c.AllowBypass || c.Runner != "" {
+	if len(c.Roots) != 1 || c.Roots[0] != "/home/you/projects" || c.DataDir != "" || c.AllowBypass || c.Runner != "" || c.StopIdleAfter() != 60 {
 		t.Fatalf("%+v", c)
 	}
 	if err := c.Validate(); err != nil {
@@ -249,12 +249,17 @@ func TestDrivenDefaultsAndValidation(t *testing.T) {
 	bads := []Config{
 		{Runner: "tmux"},
 		{Roots: []string{"relative"}},
+		{StopIdleAfterMinutes: intp(-1)},
+		{StopIdleAfterMinutes: intp(MaxStopIdleAfterMinutes + 1)},
 	}
 	for _, bad := range bads {
 		bad.URL, bad.Token = c.URL, c.Token
 		if err := bad.Validate(); err == nil {
 			t.Errorf("%+v accepted", bad)
 		}
+	}
+	if off := (Config{StopIdleAfterMinutes: intp(0)}); off.StopIdleAfter() != 0 {
+		t.Fatal("0 is not off")
 	}
 	if got := DataDirFor(true, "/root", "work"); got != "/var/lib/spanwire-station/work" {
 		t.Fatal(got)
@@ -349,3 +354,5 @@ func TestLookPathIn(t *testing.T) {
 		t.Fatalf("empty path: %q", got)
 	}
 }
+
+func intp(n int) *int { return &n }

@@ -13,8 +13,9 @@ import "encoding/json"
 // Protocol 7 adds going on after /clear: the cleared session stops, a new one goes on from it (Spanwire #267, ADR 0015).
 // Protocol 8 adds the station's boundary (Spanwire #309, ADR 0017): sent in BoundaryHeader; a presence-only station
 // POSTs only its Presence and gets no commands.
+// Protocol 9 adds the idle stop (station #64, ADR 0021): stopIdleAfterMinutes in the station and in settings.
 const (
-	Protocol       = 8
+	Protocol       = 9
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -106,6 +107,8 @@ type DrivenStation struct {
 	RunnerReason       string   `json:"runnerReason"` // why it fell back to stream-json; "" otherwise
 	Roots              []string `json:"roots"`        // the folders a driven session may start in, or below
 	DefaultMode        string   `json:"defaultMode"`  // the mode a start without one gets
+	// StopIdleAfterMinutes: a driven session idle this long is stopped; 0 never (protocol 9).
+	StopIdleAfterMinutes int `json:"stopIdleAfterMinutes"`
 	// Limits are the machine owner's: the settings command can't go beyond them.
 	Limits *StationLimits `json:"limits,omitempty"`
 }
@@ -124,6 +127,8 @@ type SettingsArgs struct {
 	AllowBypass        *bool    `json:"allowBypass,omitempty"`
 	DefaultMode        *string  `json:"defaultMode,omitempty"`
 	Roots              []string `json:"roots,omitempty"`
+	// StopIdleAfterMinutes: 0 (never) to 10080 (protocol 9).
+	StopIdleAfterMinutes *int `json:"stopIdleAfterMinutes,omitempty"`
 }
 
 // StationSettings are what holds on a driven station: Spanwire's settings within the owner's limits.
@@ -132,6 +137,8 @@ type StationSettings struct {
 	AllowBypass        bool     `json:"allowBypass"`
 	DefaultMode        string   `json:"defaultMode"`
 	Roots              []string `json:"roots"`
+	// StopIdleAfterMinutes: a driven session idle this long is stopped; 0 never (protocol 9).
+	StopIdleAfterMinutes int `json:"stopIdleAfterMinutes"`
 }
 
 type Session struct {
