@@ -46,13 +46,13 @@ type Config struct {
 	Roots       []string `json:"roots,omitempty"`       // folders a driven session may work in, or below; default [StartDir]
 	AllowBypass bool     `json:"allowBypass,omitempty"` // permit the permission mode bypassPermissions
 	// AllowSlashCommands lets driven sessions' prompts run the agent's own commands ("/…"); nil means yes.
-	AllowSlashCommands *bool  `json:"allowSlashCommands,omitempty"`
+	AllowSlashCommands *bool `json:"allowSlashCommands,omitempty"`
 	// StopIdleAfterMinutes stops a driven session that stayed idle this long (ADR 0021); nil means
 	// DefaultStopIdleAfterMinutes, 0 never. Spanwire's settings, once it sets one, hold instead.
-	StopIdleAfterMinutes *int `json:"stopIdleAfterMinutes,omitempty"`
-	Runner             string `json:"runner,omitempty"`  // "" (ACP when it can run), "acp" or "stream-json"
-	Node               string `json:"node,omitempty"`    // node, for the ACP adapter; found at install
-	DataDir            string `json:"dataDir,omitempty"` // the registry of driven sessions, the adapter, the supervisor's socket
+	StopIdleAfterMinutes *int   `json:"stopIdleAfterMinutes,omitempty"`
+	Runner               string `json:"runner,omitempty"`  // "" (ACP when it can run), "acp" or "stream-json"
+	Node                 string `json:"node,omitempty"`    // node, for the ACP adapter; found at install
+	DataDir              string `json:"dataDir,omitempty"` // the registry of driven sessions, the adapter, the supervisor's socket
 }
 
 // Redacted is the configuration with the token cut to its prefix, for printing.
