@@ -312,3 +312,25 @@ func TestHeldAppLeavingWhileHolding(t *testing.T) {
 		t.Fatal("the request hangs")
 	}
 }
+
+// Touch ID dropping out after a request was shown leaves the app as the only way, and an app that connects later is
+// told so (review of station #75).
+func TestHeldTouchIDDroppingOutLeavesTheApp(t *testing.T) {
+	h, d := newHeld(unavailable, true)
+	out := approveAsync(h, send)
+	p := <-d.shown
+	if !p.TouchID {
+		t.Fatal("Touch ID not offered")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.Open()) == 1 && h.Open()[0].TouchID {
+		if time.Now().After(deadline) {
+			t.Fatal("still offers Touch ID")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = h.Answer(p.ID, true)
+	if r := <-out; !r.ok {
+		t.Fatalf("%+v", r)
+	}
+}

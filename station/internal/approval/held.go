@@ -121,7 +121,7 @@ func (h *Held) askTouchID(ctx context.Context, x *hold, r Request) {
 		// settled by the app, or the session ended
 	default:
 		h.mu.Lock()
-		x.touchID = false
+		x.touchID, x.p.TouchID = false, false // an app that connects later is told only it can answer
 		can := h.canApp()
 		h.mu.Unlock()
 		if !can {

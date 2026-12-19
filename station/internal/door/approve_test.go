@@ -204,3 +204,16 @@ func TestStartReachableAsOnlyOnPresence(t *testing.T) {
 		t.Fatal("reached the actions")
 	}
 }
+
+// A session list pushed while an app was being greeted takes the place of the one built for it.
+func TestJoinHandsOverAListPushedMeanwhile(t *testing.T) {
+	s := &Server{}
+	gen := s.generation()
+	s.SessionsChanged(wire.Snapshot{Sessions: []wire.Session{{SessionID: "newer"}}})
+	if got := s.join(&conn{}, gen); got == nil || got.Sessions[0].SessionID != "newer" {
+		t.Fatalf("got %+v", got)
+	}
+	if got := (&Server{}).join(&conn{}, 0); got != nil {
+		t.Fatalf("nothing pushed, got %+v", got)
+	}
+}

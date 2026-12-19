@@ -69,6 +69,8 @@ type Server struct {
 	mu        sync.Mutex
 	conns     map[*conn]bool
 	approvers int
+	gen       int            // counts the session lists pushed
+	last      *wire.Snapshot // the last one
 }
 
 type conn struct {
@@ -184,33 +186,50 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 // greet joins c and writes hello, the sessions and what is held, before any frame pushed to every app reaches it: c
 // is joined with its writes held, under the lock the held requests are shown and settled under, so it gets each
 // held one once and before its outcome.
+//
+// The snapshot is built before c joins, so no held request waits on `claude agents` under the broker's lock; one
+// pushed to the others meanwhile takes its place.
 func (s *Server) greet(ctx context.Context, c *conn) bool {
+	gen := s.generation()
+	snap := s.Sessions(ctx)
 	var held []wire.Pending
+	var newer *wire.Snapshot
 	if s.Approvals != nil {
 		s.Approvals.Join(func(open []wire.Pending) {
 			c.mu.Lock()
-			s.join(c)
+			newer = s.join(c, gen)
 			held = open
 		})
 	} else {
 		c.mu.Lock()
-		s.join(c)
+		newer = s.join(c, gen)
 	}
-	defer c.mu.Unlock()
-	frames := []any{s.Hello(), wire.SessionsFrame{Type: wire.FrameSessions, Snapshot: s.Sessions(ctx)}}
+	if newer != nil {
+		snap = *newer
+	}
+	frames := []any{s.Hello(), wire.SessionsFrame{Type: wire.FrameSessions, Snapshot: snap}}
 	for _, p := range held {
 		frames = append(frames, p)
 	}
 	for _, f := range frames {
 		if err := c.writeLocked(f); err != nil {
+			c.mu.Unlock()
 			return false
 		}
 	}
+	c.mu.Unlock()
 	return true
 }
 
-// join counts a connection in, and an app that may approve among the approvers.
-func (s *Server) join(c *conn) {
+func (s *Server) generation() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
+}
+
+// join counts a connection in, and an app that may approve among the approvers. It returns the session list pushed
+// since generation gen, which c missed; nil when none was.
+func (s *Server) join(c *conn, gen int) *wire.Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.conns == nil {
@@ -220,6 +239,10 @@ func (s *Server) join(c *conn) {
 	if c.approves {
 		s.approvers++
 	}
+	if s.gen != gen {
+		return s.last
+	}
+	return nil
 }
 
 // leave counts a connection out; when the last app that could approve leaves, what only it could answer is refused.
@@ -369,6 +392,10 @@ func (s *Server) PostACP(_ context.Context, b wire.ACPBatch) error {
 
 // SessionsChanged pushes the session list to every app connected.
 func (s *Server) SessionsChanged(snap wire.Snapshot) {
+	s.mu.Lock()
+	s.gen++
+	s.last = &snap
+	s.mu.Unlock()
 	s.Broadcast(wire.SessionsFrame{Type: wire.FrameSessions, Snapshot: snap})
 }
 
