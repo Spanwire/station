@@ -90,7 +90,7 @@ func (d *Driver) split(ctx context.Context, id string) (done bool, err error) {
 		name = nextName(e.Name, now)
 	}
 	next := agent.Entry{SessionID: now, Name: name, Folder: e.Folder, Agent: e.Agent, Runner: e.Runner, Mode: e.Mode, Model: e.Model,
-		Created: d.o.Now().UTC(), Stopped: true, RemoteControl: e.RemoteControl, ContinuesFrom: id, AgentName: e.AgentName, Key: e.Key}
+		Created: d.o.Now().UTC(), Stopped: true, RemoteControl: e.RemoteControl, ContinuesFrom: id, AgentName: e.AgentName, Key: e.Key, AgentReason: e.AgentReason}
 	if err := d.o.Registry.Put(next); err != nil {
 		d.o.Log.Error("driven session cleared: keeping the session it goes on as", "session", id, "error", err)
 		return false, err
@@ -102,7 +102,7 @@ func (d *Driver) split(ctx context.Context, id string) (done bool, err error) {
 		d.o.Log.Warn("driven session cleared: stopping it", "session", id, "error", err)
 	}
 	// the agent and its key go on with the new session: a wake by key reaches that one
-	if _, err := d.o.Registry.Update(id, func(e *agent.Entry) { e.ContinuedAs, e.AgentName, e.Key = now, "", "" }); err != nil {
+	if _, err := d.o.Registry.Update(id, func(e *agent.Entry) { e.ContinuedAs, e.AgentName, e.Key, e.AgentReason = now, "", "", "" }); err != nil {
 		d.o.Log.Error("driven session cleared: noting where it goes on", "session", id, "error", err)
 	}
 	d.o.Log.Info("driven session cleared: goes on as a new one", "session", id, "continuedAs", now)

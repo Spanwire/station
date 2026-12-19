@@ -47,6 +47,9 @@ type Entry struct {
 	// the session by, a random UUID. Neither is secret; the agent's token is never kept here.
 	AgentName string `json:"agentName,omitempty"`
 	Key       string `json:"key,omitempty"`
+	// AgentReason: why the session isn't reachable as AgentName (Spanwire refused the name, or didn't answer); ""
+	// once Spanwire gave it. For the person, through the local door only.
+	AgentReason string `json:"agentReason,omitempty"`
 }
 
 type registryFile struct {

@@ -49,6 +49,12 @@ func TestNamedSessionWorksAsItsAgentAndWakes(t *testing.T) {
 	if e.AgentName != "apple" || !uuid.MatchString(e.Key) || e.Key == r.SessionID {
 		t.Fatalf("entry %+v", e)
 	}
+	if got := r.ReachableAs; got == nil || *got != (wire.ReachableAs{Name: "apple", Reachable: true}) {
+		t.Fatalf("reachable as %+v", got)
+	}
+	if got := f.d.Sessions(ctx)[0].ReachableAs; got == nil || !got.Reachable {
+		t.Fatalf("listed reachable as %+v", got)
+	}
 	if strings.Join(n.asked, ",") != "apple "+e.Key {
 		t.Fatalf("asked %v", n.asked)
 	}
@@ -75,8 +81,9 @@ func TestNamedSessionWorksAsItsAgentAndWakes(t *testing.T) {
 	}
 }
 
-// A name Spanwire refuses leaves the session without Spanwire and without a key; a session without an agent asks
-// nothing, even with a name of its own: the session's name never leaves (ADR 0077).
+// A name Spanwire refuses leaves the session without Spanwire and without a key, the name kept with Spanwire's reason
+// for the person (door protocol 3); a session without an agent asks nothing, even with a name of its own: the
+// session's name never leaves (ADR 0077).
 func TestRefusedOrUnnamedSessionRunsWithoutSpanwire(t *testing.T) {
 	n := &named{}
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Named, o.Tokens = n, nil })
@@ -85,8 +92,15 @@ func TestRefusedOrUnnamedSessionRunsWithoutSpanwire(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if e, _ := f.d.entry(r.SessionID); e.Key != "" || e.AgentName != "" {
+		e, _ := f.d.entry(r.SessionID)
+		if e.Key != "" || e.AgentName != name {
 			t.Errorf("%q: entry %+v", name, e)
+		}
+		switch got := r.ReachableAs; {
+		case name == "" && got != nil:
+			t.Errorf("unnamed: reachable as %+v", got)
+		case name != "" && (got == nil || got.Name != name || got.Reachable || got.Reason == ""):
+			t.Errorf("%q: reachable as %+v", name, got)
 		}
 	}
 	if len(n.asked) != 1 {
