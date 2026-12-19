@@ -9,29 +9,12 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  # Checks, Unit Tests and goreleaser run on Spanwire's self-hosted runner (labels self-hosted and docker) while one is online,
-  # and on ubuntu-latest otherwise, so they never queue for a runner that is off. Without RUNNER_CHECK_TOKEN the
-  # selector falls back too. A pull request from a fork never asks: its code does not run on the self-hosted runner.
-  choose-runner:
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    outputs:
-      runner: ${{ steps.select.outputs.runner || '["ubuntu-latest"]' }}
-    steps:
-      - id: select
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: Marceltov/self-hosted-runner-selector@v1
-        with:
-          org: Spanwire
-          primary-labels: self-hosted,docker
-          fallback-labels: ubuntu-latest
-          token: ${{ secrets.RUNNER_CHECK_TOKEN }}
+  # GitHub's runners, free for a public repository: a pull request from outside never runs on the organization's own machines.
   # The job names are the ones Teamscale's voting knows ("Included build jobs"); "Unit Tests" is also the coverage
   # partition, uploaded by "Coverage Upload" once it has finished.
   checks:
     name: Checks
-    needs: [choose-runner]
-    runs-on: ${{ fromJson(needs.choose-runner.outputs.runner) }}
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: station
@@ -72,8 +55,7 @@ jobs:
           retention-days: 3
   unit-tests:
     name: Unit Tests
-    needs: [choose-runner]
-    runs-on: ${{ fromJson(needs.choose-runner.outputs.runner) }}
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: station
@@ -153,8 +135,7 @@ jobs:
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
   # The release, built but not published: a broken package or SBOM step shows here before a tag needs it.
   goreleaser:
-    needs: [choose-runner]
-    runs-on: ${{ fromJson(needs.choose-runner.outputs.runner) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
