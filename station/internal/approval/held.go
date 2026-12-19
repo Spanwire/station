@@ -14,8 +14,12 @@ import (
 var ErrSettled = errors.New("settled already")
 
 // Held holds each request for the person (door protocol 3, Spanwire #378): it shows the request to Spanwire's app as
-// pending and asks Touch ID at the same time; the first answer settles it and ends the other. It fails closed: with
-// neither Touch ID nor an app that can approve, nothing is held and the answer is ErrUnavailable.
+// pending and asks Touch ID at the same time; the first answer settles it and ends the other. Touch ID asks for one
+// request at a time, so the person never answers a dialog behind another. It fails closed: with neither Touch ID nor
+// an app that can approve, nothing is held and the answer is ErrUnavailable. Cancelling the dialog is the person's no.
+//
+// Show and Settle run under the lock that guards what is held, as Join does: an app that joins sees each request
+// once, before its outcome.
 type Held struct {
 	TouchID Approver           // nil where the station has none
 	Show    func(wire.Pending) // to the app: a request is held
@@ -24,7 +28,12 @@ type Held struct {
 
 	mu   sync.Mutex
 	open map[string]*hold
+	turn chan struct{} // Touch ID's: one dialog at a time
+	once sync.Once
 }
+
+// available is a Touch ID that can say whether it can ask now.
+type available interface{ Available() bool }
 
 type hold struct {
 	p       wire.Pending
@@ -48,23 +57,25 @@ const (
 // Approve holds r until the person answers, through Touch ID or the app, or ctx ends.
 func (h *Held) Approve(ctx context.Context, r Request) (bool, error) {
 	reason := r.Reason()
-	touch := h.TouchID != nil && len([]rune(reason)) <= MaxReason
+	touch := h.touchIDCan(reason)
+	x := &hold{p: pending(r, reason, touch), touchID: touch, verdict: make(chan settled, 1)}
+	// checked and held under the lock AppGone takes: an app that leaves meanwhile can't strand the request
+	h.mu.Lock()
 	if !touch && !h.canApp() {
+		h.mu.Unlock()
 		if h.TouchID != nil {
-			return false, fmt.Errorf("%w: too long for Touch ID, shorten it or open Spanwire", ErrUnavailable)
+			return false, fmt.Errorf("%w: Touch ID can't ask for this, shorten it or open Spanwire", ErrUnavailable)
 		}
 		return false, fmt.Errorf("%w: open Spanwire to approve it", ErrUnavailable)
 	}
-	x := &hold{p: pending(r, reason, touch), touchID: touch, verdict: make(chan settled, 1)}
-	h.mu.Lock()
 	if h.open == nil {
 		h.open = map[string]*hold{}
 	}
 	h.open[x.p.ID] = x
-	h.mu.Unlock()
 	if h.Show != nil {
 		h.Show(x.p)
 	}
+	h.mu.Unlock()
 	tctx, stop := context.WithCancel(ctx)
 	defer stop()
 	if touch {
@@ -79,8 +90,30 @@ func (h *Held) Approve(ctx context.Context, r Request) (bool, error) {
 	}
 }
 
+// touchIDCan says whether Touch ID can ask for reason: there is one, it can ask now, and the dialog shows all of it.
+func (h *Held) touchIDCan(reason string) bool {
+	if h.TouchID == nil || len([]rune(reason)) > MaxReason {
+		return false
+	}
+	if a, ok := h.TouchID.(available); ok {
+		return a.Available()
+	}
+	return true
+}
+
 func (h *Held) askTouchID(ctx context.Context, x *hold, r Request) {
+	h.once.Do(func() { h.turn = make(chan struct{}, 1) })
+	select {
+	case h.turn <- struct{}{}:
+	case <-ctx.Done():
+		return // settled by the app, or the session ended, before its turn
+	}
+	if ctx.Err() != nil {
+		<-h.turn
+		return
+	}
 	ok, err := h.TouchID.Approve(ctx, r)
+	<-h.turn
 	switch {
 	case err == nil:
 		h.settle(x.p.ID, settled{ok: ok, by: ByTouchID}, outcome(ok))
@@ -89,8 +122,9 @@ func (h *Held) askTouchID(ctx context.Context, x *hold, r Request) {
 	default:
 		h.mu.Lock()
 		x.touchID = false
+		can := h.canApp()
 		h.mu.Unlock()
-		if !h.canApp() {
+		if !can {
 			h.settle(x.p.ID, settled{by: ByStation, err: fmt.Errorf("%w: %w", ErrUnavailable, err)}, "refused")
 		}
 	}
@@ -104,10 +138,22 @@ func (h *Held) Answer(id string, ok bool) error {
 	return nil
 }
 
-// Open is every request held now, for an app that just connected.
+// Open is every request held now.
 func (h *Held) Open() []wire.Pending {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.held()
+}
+
+// Join runs fn with every request held now, under the lock Show and Settle run under: an app that joins in fn gets
+// each later one through Show, and no outcome of one before it.
+func (h *Held) Join(fn func([]wire.Pending)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	fn(h.held())
+}
+
+func (h *Held) held() []wire.Pending {
 	out := make([]wire.Pending, 0, len(h.open))
 	for _, x := range h.open {
 		out = append(out, x.p)
@@ -134,16 +180,16 @@ func (h *Held) AppGone() {
 // settle ends a held request once; false when it was settled already.
 func (h *Held) settle(id string, v settled, outcome string) bool {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	x, ok := h.open[id]
-	delete(h.open, id)
-	h.mu.Unlock()
 	if !ok {
 		return false
 	}
-	x.verdict <- v
+	delete(h.open, id)
 	if h.Settle != nil {
 		h.Settle(wire.Settled{Type: wire.FrameSettled, ID: id, Outcome: outcome, By: v.by})
 	}
+	x.verdict <- v
 	return true
 }
 

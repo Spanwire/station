@@ -194,3 +194,121 @@ func TestHeldShowsWhatTheFixtureShows(t *testing.T) {
 		}
 	}
 }
+
+// dialog records how many Touch ID dialogs are open at once, and answers when told.
+type dialog struct {
+	mu        sync.Mutex
+	open, max int
+	asked     int
+	texts     map[string]bool // the texts of the dialogs open now
+	answer    chan bool
+	can       bool
+}
+
+func (d *dialog) Available() bool { return d.can }
+
+func (d *dialog) Approve(ctx context.Context, r Request) (bool, error) {
+	d.mu.Lock()
+	if d.texts == nil {
+		d.texts = map[string]bool{}
+	}
+	d.texts[r.Text] = true
+	d.open++
+	d.asked++
+	d.max = max(d.max, d.open)
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.open--
+		delete(d.texts, r.Text)
+		d.mu.Unlock()
+	}()
+	select {
+	case ok := <-d.answer:
+		return ok, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+// Two requests at once: Touch ID asks for one, then the other, never both at once (review of station #75).
+func TestHeldOneTouchIDDialogAtATime(t *testing.T) {
+	dl := &dialog{answer: make(chan bool), can: true}
+	h, d := newHeld(dl, true)
+	out := make(chan result, 2)
+	for _, text := range []string{"one", "two"} {
+		r := send
+		r.Text = text
+		go func() { out <- <-approveAsync(h, r) }()
+	}
+	a := <-d.shown
+	<-d.shown
+	time.Sleep(50 * time.Millisecond) // both wait: one in the dialog, one for its turn
+	if err := h.Answer(a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	<-out
+	// the other's dialog is open now, or opens once the first one closed
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		dl.mu.Lock()
+		ready := dl.open == 1 && !dl.texts[a.Text]
+		dl.mu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the other dialog never opened")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	dl.answer <- true
+	if r := <-out; !r.ok {
+		t.Fatalf("%+v", r)
+	}
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if dl.max != 1 {
+		t.Fatalf("%d Touch ID dialogs at once", dl.max)
+	}
+}
+
+// A Mac that can't ask for Touch ID now offers only the app, and says so (review of station #75).
+func TestHeldOffersTouchIDOnlyWhenItCanAsk(t *testing.T) {
+	dl := &dialog{answer: make(chan bool), can: false}
+	h, d := newHeld(dl, true)
+	out := approveAsync(h, send)
+	p := <-d.shown
+	if p.TouchID {
+		t.Fatal("touchId offered on a Mac that can't ask")
+	}
+	_ = h.Answer(p.ID, true)
+	if r := <-out; !r.ok {
+		t.Fatalf("%+v", r)
+	}
+	if dl.asked != 0 {
+		t.Fatal("Touch ID was asked")
+	}
+}
+
+// The app leaving while a request is being held refuses it, never strands it (review of station #75).
+func TestHeldAppLeavingWhileHolding(t *testing.T) {
+	h, _ := newHeld(nil, true)
+	h.CanApp = func() bool {
+		go h.AppGone() // the last app leaves right after the check
+		return true
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.Approve(context.Background(), send)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request hangs")
+	}
+}

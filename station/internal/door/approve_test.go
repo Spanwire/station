@@ -35,8 +35,8 @@ func (h *held) Answer(id string, ok bool) error {
 	h.answers[id] = ok
 	return nil
 }
-func (h *held) Open() []wire.Pending { return h.open }
-func (h *held) AppGone()             { close(h.gone) }
+func (h *held) Join(fn func([]wire.Pending)) { fn(h.open) }
+func (h *held) AppGone()                     { close(h.gone) }
 
 func newHeld(t *testing.T) *held {
 	var p wire.Pending

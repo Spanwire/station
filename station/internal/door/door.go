@@ -32,7 +32,8 @@ type Verifier interface {
 // Approvals are the sends and searches a station set to approve holds for the person (door protocol 3).
 type Approvals interface {
 	Answer(id string, ok bool) error
-	Open() []wire.Pending
+	// Join runs fn with what is held now, under the lock it shows and settles under.
+	Join(fn func([]wire.Pending))
 	AppGone()
 }
 
@@ -154,20 +155,9 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 	if sc, ok := s.Verify.(signatureChecker); ok && sc.ChecksSignature() && s.Approvals != nil {
 		c.approves = true
 	}
-	s.join(c)
 	defer s.leave(c)
-	if err := c.write(s.Hello()); err != nil {
+	if !s.greet(ctx, c) {
 		return
-	}
-	if err := c.write(wire.SessionsFrame{Type: wire.FrameSessions, Snapshot: s.Sessions(ctx)}); err != nil {
-		return
-	}
-	if s.Approvals != nil {
-		for _, p := range s.Approvals.Open() {
-			if err := c.write(p); err != nil {
-				return
-			}
-		}
 	}
 	sc := bufio.NewScanner(uc)
 	sc.Buffer(make([]byte, 64<<10), MaxFrame)
@@ -189,6 +179,34 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 			_ = c.write(s.answer(ctx, c, r))
 		}()
 	}
+}
+
+// greet joins c and writes hello, the sessions and what is held, before any frame pushed to every app reaches it: c
+// is joined with its writes held, under the lock the held requests are shown and settled under, so it gets each
+// held one once and before its outcome.
+func (s *Server) greet(ctx context.Context, c *conn) bool {
+	var held []wire.Pending
+	if s.Approvals != nil {
+		s.Approvals.Join(func(open []wire.Pending) {
+			c.mu.Lock()
+			s.join(c)
+			held = open
+		})
+	} else {
+		c.mu.Lock()
+		s.join(c)
+	}
+	defer c.mu.Unlock()
+	frames := []any{s.Hello(), wire.SessionsFrame{Type: wire.FrameSessions, Snapshot: s.Sessions(ctx)}}
+	for _, p := range held {
+		frames = append(frames, p)
+	}
+	for _, f := range frames {
+		if err := c.writeLocked(f); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // join counts a connection in, and an app that may approve among the approvers.
@@ -356,12 +374,17 @@ func (s *Server) SessionsChanged(snap wire.Snapshot) {
 
 // write sends one frame as one line.
 func (c *conn) write(frame any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writeLocked(frame)
+}
+
+// writeLocked sends one frame with c.mu held.
+func (c *conn) writeLocked(frame any) error {
 	data, err := json.Marshal(frame)
 	if err != nil {
 		return err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	_ = c.c.SetWriteDeadline(time.Now().Add(writeTimeout))
 	_, err = c.c.Write(append(data, '\n'))
 	return err

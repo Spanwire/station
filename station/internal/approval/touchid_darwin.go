@@ -62,11 +62,17 @@ func touchID(ctx context.Context, reason string) (bool, error) {
 	}
 	c := C.la_new()
 	defer C.la_free(c)
-	stop := context.AfterFunc(ctx, func() { C.la_invalidate(c) })
-	defer stop()
+	invalidated := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		C.la_invalidate(c)
+		close(invalidated)
+	})
 	cs := C.CString(reason)
 	defer C.free(unsafe.Pointer(cs))
 	ok := C.la_eval(c, cs, &code) == 1
+	if !stop() {
+		<-invalidated // la_invalidate runs on: the context is freed only after it
+	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
