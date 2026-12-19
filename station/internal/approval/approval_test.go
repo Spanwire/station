@@ -39,7 +39,8 @@ func TestAnyFirstAnswerWins(t *testing.T) {
 
 // Nobody able to approve is no approval (ADR 0024: approve fails closed).
 func TestAnyFailsClosed(t *testing.T) {
-	for _, as := range [][]Approver{nil, {unavailable}, {unavailable, unavailable}} {
+	none, one, two := []Approver{}, []Approver{unavailable}, []Approver{unavailable, unavailable}
+	for _, as := range [][]Approver{none, one, two} {
 		ok, err := Any(as...).Approve(context.Background(), Request{})
 		if ok || !errors.Is(err, ErrUnavailable) {
 			t.Fatalf("%d approvers: %v %v", len(as), ok, err)
