@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -24,13 +25,23 @@ type Config struct {
 	AllowBypass bool
 	Version     string         // the station's, in clientInfo
 	Settings    map[string]any // Claude Code settings every session gets on top of its own (the app-stop hook, ADR 0022)
+	// ClaudeVersion reads Claude's version at every start and resume; below claude.MinStdinDelivery the session's MCP
+	// servers and settings go as flags (ADR 0023). Nil: never read, always over stdin.
+	ClaudeVersion func(ctx context.Context) (string, error)
 }
+
+// VersionTimeout bounds reading Claude's version at a start or resume; a read that takes longer keeps stdin.
+var VersionTimeout = 30 * time.Second
 
 // HandshakeTimeout bounds each of the station's own requests at start and resume.
 var HandshakeTimeout = 60 * time.Second
 
 // MCPServerName is the name Spanwire's MCP server has in a session.
 const MCPServerName = "spanwire"
+
+// TokenEnv holds the session token in the adapter's environment when the MCP servers go as a flag: the flag names
+// it, and Claude Code expands it, so the token is never in a command line (ADR 0023).
+const TokenEnv = "SPANWIRE_MCP_TOKEN"
 
 // New is the ACP runner.
 func New(cfg Config, sp agent.Spawner) agent.Agent { return &runner{cfg: cfg, sp: sp} }
@@ -42,10 +53,46 @@ type runner struct {
 
 func (r *runner) Name() string { return "acp" }
 
-func (r *runner) env() []string {
+// delivery is how a session hands Claude Code its MCP servers and settings: over stdin, or as flags for a Claude Code
+// older than claude.MinStdinDelivery (ADR 0023).
+type delivery struct {
+	flags bool
+	token string // the session token, in the adapter's environment when flags
+}
+
+// deliveryFor reads Claude's version and says how the session's MCP servers and settings reach it. A version it
+// can't read in VersionTimeout keeps stdin, where the adapter's own error says what is wrong.
+func (r *runner) deliveryFor(ctx context.Context, mcp *wire.SessionMCP) delivery {
+	if r.cfg.Claude == "" || r.cfg.ClaudeVersion == nil {
+		return delivery{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, VersionTimeout)
+	defer cancel()
+	out, err := r.cfg.ClaudeVersion(ctx)
+	if err != nil {
+		return delivery{}
+	}
+	have, err := claude.ParseVersion(out)
+	if err != nil {
+		return delivery{}
+	}
+	if minimum, _ := claude.ParseVersion(claude.MinStdinDelivery); !claude.OlderThan(have, minimum) {
+		return delivery{}
+	}
+	d := delivery{flags: true}
+	if mcp != nil {
+		d.token = mcp.Token
+	}
+	return d
+}
+
+func (r *runner) env(d delivery) []string {
 	env := append([]string{}, r.cfg.Env...)
 	if r.cfg.Claude != "" {
 		env = append(env, "CLAUDE_CODE_EXECUTABLE="+r.cfg.Claude)
+	}
+	if d.token != "" {
+		env = append(env, TokenEnv+"="+d.token)
 	}
 	return env
 }
@@ -81,12 +128,13 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 	if err != nil {
 		return nil, err
 	}
-	return r.launch(ctx, "new-"+randomHex(8), "", dir, func(s *session) error {
+	d := r.deliveryFor(ctx, spec.MCP)
+	return r.launch(ctx, "new-"+randomHex(8), "", dir, d, func(s *session) error {
 		var res struct {
 			SessionID string     `json:"sessionId"`
 			Modes     *modeState `json:"modes"`
 		}
-		if err := s.call(ctx, "session/new", r.sessionParams(map[string]any{"cwd": dir, "mcpServers": mcpServers(spec.MCP)}), &res); err != nil {
+		if err := s.call(ctx, "session/new", r.sessionParams(map[string]any{"cwd": dir, "mcpServers": mcpServers(spec.MCP, d)}, d), &res); err != nil {
 			return err
 		}
 		if !agent.ValidSessionID(res.SessionID) {
@@ -99,8 +147,8 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 
 // launch starts the adapter under key, initializes it and opens the session with handshake; a session that fails
 // to open is closed again.
-func (r *runner) launch(ctx context.Context, key, id, dir string, handshake func(*session) error) (agent.Session, error) {
-	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: r.env()})
+func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, handshake func(*session) error) (agent.Session, error) {
+	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: r.env(d)})
 	if err != nil {
 		return nil, err
 	}
@@ -125,11 +173,12 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 	if err != nil {
 		return nil, err
 	}
-	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, func(s *session) error {
+	d := r.deliveryFor(ctx, spec.MCP)
+	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, d, func(s *session) error {
 		var res struct {
 			Modes *modeState `json:"modes"`
 		}
-		params := r.sessionParams(map[string]any{"sessionId": spec.SessionID, "cwd": dir, "mcpServers": mcpServers(spec.MCP)})
+		params := r.sessionParams(map[string]any{"sessionId": spec.SessionID, "cwd": dir, "mcpServers": mcpServers(spec.MCP, d)}, d)
 		if err := s.call(ctx, "session/resume", params, &res); err != nil {
 			return err
 		}
@@ -149,10 +198,14 @@ func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq
 
 // sessionParams adds the adapter's options to every new and resumed session: on a station that doesn't allow bypass,
 // the switch that leaves bypassPermissions out of the session (its modes and its "exit plan mode" options), which
-// the adapter offers unless told so; and the station's settings, which the adapter hands Claude Code as its flag
-// settings.
-func (r *runner) sessionParams(p map[string]any) map[string]any {
+// the adapter offers unless told so; the station's settings, which the adapter hands Claude Code as its flag
+// settings; and, for a Claude Code too old for stdin, that both go as flags (ADR 0023).
+func (r *runner) sessionParams(p map[string]any, d delivery) map[string]any {
 	options := map[string]any{}
+	if d.flags {
+		options["mcpServersDelivery"] = "argv"
+		options["settingsDelivery"] = "argv"
+	}
 	if !r.cfg.AllowBypass {
 		options["allowDangerouslySkipPermissions"] = false
 	}
@@ -165,12 +218,18 @@ func (r *runner) sessionParams(p map[string]any) map[string]any {
 	return p
 }
 
-func mcpServers(m *wire.SessionMCP) []any {
+// mcpServers is Spanwire's MCP server for a session; as a flag, its header names TokenEnv instead of holding the
+// token.
+func mcpServers(m *wire.SessionMCP, d delivery) []any {
 	if m == nil {
 		return []any{}
 	}
+	token := m.Token
+	if d.flags {
+		token = "${" + TokenEnv + "}"
+	}
 	return []any{map[string]any{"type": "http", "name": MCPServerName, "url": m.URL,
-		"headers": []map[string]string{{"name": "Authorization", "value": "Bearer " + m.Token}}}}
+		"headers": []map[string]string{{"name": "Authorization", "value": "Bearer " + token}}}}
 }
 
 func randomHex(n int) string {
