@@ -6,18 +6,14 @@ import (
 	"io"
 	"net"
 	"os"
-)
 
-// Environment of `station mcp`, set by the station for a session it started with a name (ADR 0024).
-const (
-	envRelaySocket = "SPANWIRE_RELAY_SOCKET"
-	envRelayHandle = "SPANWIRE_RELAY_HANDLE"
+	"github.com/Spanwire/station/station/internal/relay"
 )
 
 // mcpCmd is Spanwire's MCP server in a session of a station set to approve: it carries the session's stdio to the
 // station's relay, which holds the agent's token and asks the person before anything leaves. Not for people.
 func mcpCmd(in io.Reader, out io.Writer) error {
-	path, handle := os.Getenv(envRelaySocket), os.Getenv(envRelayHandle)
+	path, handle := os.Getenv(relay.EnvSocket), os.Getenv(relay.EnvHandle)
 	if path == "" || handle == "" {
 		return errors.New("mcp runs only in a session the station started with a name")
 	}

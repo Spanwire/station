@@ -8,6 +8,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/wire"
 )
 
 // Runner names.
@@ -30,6 +31,8 @@ type RunnerConfig struct {
 	Settings    map[string]any // Claude Code settings every driven session gets (the app-stop hook, ADR 0022)
 	// ClaudeVersion reads Claude's version; the ACP runner hands an old one its MCP servers and settings as flags (ADR 0023)
 	ClaudeVersion func(ctx context.Context) (string, error)
+	// Relay, on a station set to approve, keeps each session's token and serves its Spanwire MCP server (ADR 0024)
+	Relay func(name string, m wire.SessionMCP) (acprunner.Stdio, func())
 }
 
 // Agents builds the stream-json runner and says which runner new sessions start with: stream-json when the config
@@ -54,5 +57,5 @@ func InstallACP(ctx context.Context, cfg RunnerConfig, r run.Runner, sp agent.Sp
 		return nil, err
 	}
 	return acprunner.New(acprunner.Config{Command: []string{cfg.Node, entry}, Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots,
-		AllowBypass: cfg.AllowBypass, Version: cfg.Version, Settings: cfg.Settings, ClaudeVersion: cfg.ClaudeVersion}, sp), nil
+		AllowBypass: cfg.AllowBypass, Version: cfg.Version, Settings: cfg.Settings, ClaudeVersion: cfg.ClaudeVersion, Relay: cfg.Relay}, sp), nil
 }

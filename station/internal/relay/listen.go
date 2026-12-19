@@ -50,6 +50,13 @@ func (g *Registry) get(h string) (Agent, bool) {
 	return a, ok
 }
 
+// Environment of `station mcp`, the stdio server a relayed session runs: where the relay listens and the session's
+// handle (ADR 0024).
+const (
+	EnvSocket = "SPANWIRE_RELAY_SOCKET"
+	EnvHandle = "SPANWIRE_RELAY_HANDLE"
+)
+
 // Listen serves the relay on a Unix socket at path, in a folder only this user opens (0700, the socket 0600), until
 // ctx ends. A client's first line is its session's handle; an unknown handle is closed.
 func (r *Relay) Listen(ctx context.Context, path string, g *Registry, version string, log *slog.Logger) error {

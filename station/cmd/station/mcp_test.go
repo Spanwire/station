@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"github.com/Spanwire/station/station/internal/relay"
 	"io"
 	"net"
 	"os"
@@ -34,8 +35,8 @@ func TestMCPCarriesStdioToTheRelay(t *testing.T) {
 		got <- h + req
 		_, _ = io.WriteString(c, `{"jsonrpc":"2.0","id":1,"result":{}}`+"\n")
 	}()
-	t.Setenv(envRelaySocket, path)
-	t.Setenv(envRelayHandle, "abc123")
+	t.Setenv(relay.EnvSocket, path)
+	t.Setenv(relay.EnvHandle, "abc123")
 	inR, inW := io.Pipe()
 	var out strings.Builder
 	errc := make(chan error, 1)
@@ -56,7 +57,7 @@ func TestMCPCarriesStdioToTheRelay(t *testing.T) {
 	if !strings.Contains(out.String(), `"result":{}`) {
 		t.Fatalf("%q", out.String())
 	}
-	t.Setenv(envRelayHandle, "")
+	t.Setenv(relay.EnvHandle, "")
 	if err := mcpCmd(strings.NewReader(""), io.Discard); err == nil {
 		t.Fatal("ran without a handle")
 	}
