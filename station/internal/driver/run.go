@@ -29,15 +29,21 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 		return wire.StartResult{}, err
 	}
 	agentName, key := "", ""
-	if d.o.Named != nil && a.Name != "" && a.MCP == nil {
-		agentName, key = a.Name, newKey()
+	if d.o.Named != nil && a.Agent != "" && a.MCP == nil {
+		release, err := d.claimAgent(a.Agent)
+		if err != nil {
+			return wire.StartResult{}, err
+		}
+		defer release()
+		agentName, key = a.Agent, newKey()
 		var keep bool
 		a.MCP, keep = d.namedAgent(ctx, agentName, key)
 		if !keep {
 			agentName, key = "", ""
 		}
 	}
-	sess, err := runner.Start(ctx, agent.StartSpec{Name: a.Name, Folder: folder, Mode: mode, Model: a.Model, Prompt: a.Prompt, MCP: a.MCP, RemoteControl: a.RemoteControl})
+	sess, err := runner.Start(ctx, agent.StartSpec{Name: a.Name, Folder: folder, Mode: mode, Model: a.Model, Prompt: a.Prompt, MCP: a.MCP, RemoteControl: a.RemoteControl,
+		AgentName: agentName})
 	if err != nil {
 		return wire.StartResult{}, err
 	}
@@ -221,7 +227,12 @@ func (d *Driver) reattach(ctx context.Context, e agent.Entry) {
 	if err == nil && e.ProcKey != "" {
 		var sess agent.Session
 		if sess, err = runner.Attach(ctx, e.ProcKey, e.SessionID, e.LineSeq); err == nil {
-			d.adopt(e, runner, sess)
+			l := d.adopt(e, runner, sess)
+			if d.o.RelayedAgents && e.Key != "" {
+				d.mu.Lock()
+				l.lostAgent = true
+				d.mu.Unlock()
+			}
 			d.o.Log.Info("driven session taken over", "session", e.SessionID)
 			return
 		}

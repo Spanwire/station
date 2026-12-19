@@ -4,6 +4,7 @@
 package approval
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,7 +38,13 @@ func (r Request) Reason() string {
 	case Send:
 		fmt.Fprintf(&b, "send a message from %s to %s: %q", r.Agent, strings.Join(r.To, ", "), r.Text)
 		if len(r.Metadata) > 0 && string(r.Metadata) != "null" && string(r.Metadata) != "{}" {
-			fmt.Fprintf(&b, " with metadata %s", r.Metadata)
+			// compact and quoted, like the text: a line break in it can't push the rest out of the dialog
+			var c bytes.Buffer
+			if json.Compact(&c, r.Metadata) != nil {
+				c.Reset()
+				c.Write(r.Metadata)
+			}
+			fmt.Fprintf(&b, " with metadata %q", c.String())
 		}
 	case Search:
 		fmt.Fprintf(&b, "search %s's messages for %q", r.Agent, r.Text)

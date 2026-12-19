@@ -425,13 +425,13 @@ func TestRelayedSessionNeverHoldsTheToken(t *testing.T) {
 		f.runner = New(cfg, f.sp)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		mcp := &wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: token}
-		s, err := f.runner.Start(ctx, agent.StartSpec{Name: "apple", Folder: f.root, Mode: "default", MCP: mcp})
+		s, err := f.runner.Start(ctx, agent.StartSpec{Name: "devbox-4b19", AgentName: "apple", Folder: f.root, Mode: "default", MCP: mcp})
 		if err != nil {
 			t.Fatal(err)
 		}
 		closeSession(t, s)
 		proc, _ := os.ReadFile(f.log + fakeagent.ProcSuffix)
-		r, err := f.runner.Resume(ctx, agent.ResumeSpec{SessionID: s.ID(), Folder: f.root, Mode: "default", MCP: mcp})
+		r, err := f.runner.Resume(ctx, agent.ResumeSpec{SessionID: s.ID(), Folder: f.root, Mode: "default", MCP: mcp, AgentName: "apple"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -453,7 +453,7 @@ func TestRelayedSessionNeverHoldsTheToken(t *testing.T) {
 			}
 		}
 		mu.Lock()
-		if strings.Join(got, ",") != "apple "+token+", "+token || released != 2 {
+		if strings.Join(got, ",") != "apple "+token+",apple "+token || released != 2 {
 			t.Errorf("old %v: relayed %q, released %d", old, got, released)
 		}
 		mu.Unlock()

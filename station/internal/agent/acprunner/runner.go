@@ -142,7 +142,7 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 		return nil, err
 	}
 	d := r.deliveryFor(ctx, spec.MCP)
-	servers, release := r.servers(spec.Name, spec.MCP, &d)
+	servers, release := r.servers(spec.AgentName, spec.MCP, &d)
 	return r.launch(ctx, "new-"+randomHex(8), "", dir, d, release, func(s *session) error {
 		var res struct {
 			SessionID string     `json:"sessionId"`
@@ -189,7 +189,7 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 		return nil, err
 	}
 	d := r.deliveryFor(ctx, spec.MCP)
-	servers, release := r.servers("", spec.MCP, &d)
+	servers, release := r.servers(spec.AgentName, spec.MCP, &d)
 	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, d, release, func(s *session) error {
 		var res struct {
 			Modes *modeState `json:"modes"`

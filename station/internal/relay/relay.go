@@ -45,11 +45,18 @@ func (r *Relay) Tools(ctx context.Context, a Agent) ([]Tool, error) {
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("the hub's agent API description: HTTP %d", status)
 	}
-	tools, err := Tools(spec)
-	if err == nil {
-		r.tools = tools
+	all, err := Tools(spec)
+	if err != nil {
+		return nil, err
 	}
-	return tools, err
+	tools := []Tool{}
+	for _, t := range all {
+		if _, ok := relayed[t.Name]; ok {
+			tools = append(tools, t)
+		}
+	}
+	r.tools = tools
+	return tools, nil
 }
 
 // Refused is an error the session reads as the tool's answer: nothing was sent.
@@ -57,47 +64,33 @@ type Refused struct{ Why string }
 
 func (e Refused) Error() string { return "not sent: " + e.Why }
 
-// Call runs tool name with args for a, and returns the hub's answer as text. A send or a search is approved first;
-// an argument that names no workspace, person or agent the agent knows is refused, since it would leave unseen.
+// Call runs tool name with args for a, and returns the hub's answer as text. Only the six tools the station knows
+// run, each from typed arguments; a name it can't check is refused, and a send or a search is approved first.
 func (r *Relay) Call(ctx context.Context, a Agent, name string, args json.RawMessage) (string, error) {
-	tools, err := r.Tools(ctx, a)
+	t, ok := relayed[name]
+	if !ok {
+		return "", Refused{fmt.Sprintf("no tool %q on this station", name)}
+	}
+	c, err := t.prepare(a, args)
 	if err != nil {
 		return "", err
 	}
-	var tool *Tool
-	for i := range tools {
-		if tools[i].Name == name {
-			tool = &tools[i]
-		}
-	}
-	if tool == nil {
-		return "", Refused{fmt.Sprintf("no tool %q", name)}
-	}
-	in := map[string]json.RawMessage{}
-	if len(args) > 0 && string(args) != "null" {
-		if err := json.Unmarshal(args, &in); err != nil {
-			return "", Refused{"the arguments aren't a JSON object"}
-		}
-	}
-	if err := r.guard(ctx, a, name, in); err != nil {
+	if err := r.checkNames(ctx, a, c.names); err != nil {
 		return "", err
 	}
-	query := url.Values{}
-	body := map[string]json.RawMessage{}
-	for k, v := range in {
-		if contains(tool.query, k) {
-			var s any
-			_ = json.Unmarshal(v, &s)
-			query.Set(k, fmt.Sprint(s))
-		} else {
-			body[k] = v
+	if c.ask != nil {
+		if err := r.ask(ctx, *c.ask); err != nil {
+			return "", err
 		}
 	}
-	var payload []byte
-	if tool.method != http.MethodGet {
-		payload, _ = json.Marshal(body)
+	if ctx.Err() != nil {
+		return "", Refused{"the session ended"}
 	}
-	out, status, err := r.do(ctx, a, tool.method, tool.path, query, payload)
+	var payload []byte
+	if t.method != http.MethodGet {
+		payload, _ = json.Marshal(c.body)
+	}
+	out, status, err := r.do(ctx, a, t.method, t.path, c.query, payload)
 	if err != nil {
 		return "", err
 	}
@@ -107,19 +100,8 @@ func (r *Relay) Call(ctx context.Context, a Agent, name string, args json.RawMes
 	return string(out), nil
 }
 
-// guard checks what the arguments name and asks the person for a send or a search.
-func (r *Relay) guard(ctx context.Context, a Agent, name string, in map[string]json.RawMessage) error {
-	to, err := recipients(name, in)
-	if err != nil {
-		return err
-	}
-	if err := r.checkNames(ctx, a, in, to); err != nil {
-		return err
-	}
-	req, ask := request(a, name, in, to)
-	if !ask {
-		return nil
-	}
+// ask asks the person; anything but a yes is a refusal.
+func (r *Relay) ask(ctx context.Context, req approval.Request) error {
 	ok, err := r.Approve.Approve(ctx, req)
 	switch {
 	case errors.Is(err, approval.ErrUnavailable):
@@ -132,79 +114,21 @@ func (r *Relay) guard(ctx context.Context, a Agent, name string, in map[string]j
 	return nil
 }
 
-// str is the string argument k, "" when it is none.
-func str(in map[string]json.RawMessage, k string) string {
-	var s string
-	_ = json.Unmarshal(in[k], &s)
-	return s
-}
-
-// recipients is a send's to, one name or several.
-func recipients(name string, in map[string]json.RawMessage) ([]string, error) {
-	if name != "send_message" {
-		return nil, nil
-	}
-	var to []string
-	if json.Unmarshal(in["to"], &to) == nil {
-		return to, nil
-	}
-	one := str(in, "to")
-	if one == "" {
-		return nil, Refused{"to must name an agent"}
-	}
-	return []string{one}, nil
-}
-
-// named is which argument must name which kind of entity the agent knows.
-var named = map[string]string{"workspace": "workspace", "person": "person", "with_person": "person", "with_agent": "agent"}
-
-// checkNames refuses an argument or recipient that names nothing the agent knows: free text never leaves in one.
-func (r *Relay) checkNames(ctx context.Context, a Agent, in map[string]json.RawMessage, to []string) error {
-	checks := map[string]string{}
-	for arg, kind := range named {
-		if _, ok := in[arg]; ok {
-			checks[arg] = kind
-		}
-	}
-	if len(checks) == 0 && len(to) == 0 {
+// checkNames refuses a value that names nothing the agent knows: free text never leaves in one.
+func (r *Relay) checkNames(ctx context.Context, a Agent, names map[string]string) error {
+	if len(names) == 0 {
 		return nil
 	}
 	k, err := r.known(ctx, a)
 	if err != nil {
 		return err
 	}
-	for arg, kind := range checks {
-		if v := str(in, arg); !k[kind][v] {
-			return Refused{fmt.Sprintf("%s %q names no %s you know", arg, v, kind)}
-		}
-	}
-	for _, n := range to {
-		if !k["agent"][n] {
-			return Refused{fmt.Sprintf("%q is no agent you know (list_agents)", n)}
+	for v, kind := range names {
+		if !k[kind][v] {
+			return Refused{fmt.Sprintf("%q names no %s you know (list_agents)", v, kind)}
 		}
 	}
 	return nil
-}
-
-// request is what the person approves for a send or a search; false for a tool that sends nothing.
-func request(a Agent, name string, in map[string]json.RawMessage, to []string) (approval.Request, bool) {
-	switch name {
-	case "send_message":
-		text := str(in, "text")
-		if re := str(in, "in_reply_to"); re != "" {
-			text += " (in reply to " + re + ")"
-		}
-		return approval.Request{Agent: a.Name, Kind: approval.Send, To: to, Text: text, Metadata: in["metadata"]}, true
-	case "search_messages":
-		filters := map[string]string{}
-		for k := range in {
-			if k != "query" && k != "limit" {
-				filters[k] = str(in, k)
-			}
-		}
-		return approval.Request{Agent: a.Name, Kind: approval.Search, Text: str(in, "query"), Filters: filters}, true
-	}
-	return approval.Request{}, false
 }
 
 // known is what a's arguments may name: its workspaces (by name or id), the agents in them and their persons.
@@ -252,10 +176,12 @@ func (r *Relay) do(ctx context.Context, a Agent, method, path string, query url.
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	c := r.HTTP
-	if c == nil {
-		c = http.DefaultClient
+	c := http.Client{}
+	if r.HTTP != nil {
+		c = *r.HTTP
 	}
+	// like the station's own requests, none follows a redirect: the token goes to the hub's address and no other
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := c.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("Spanwire: %w", err)

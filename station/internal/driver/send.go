@@ -184,7 +184,8 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
-	sess, err := runner.Resume(ctx, agent.ResumeSpec{SessionID: e.SessionID, Folder: e.Folder, Mode: e.Mode, Model: e.Model, MCP: mcp, RemoteControl: e.RemoteControl})
+	sess, err := runner.Resume(ctx, agent.ResumeSpec{SessionID: e.SessionID, Folder: e.Folder, Mode: e.Mode, Model: e.Model, MCP: mcp, RemoteControl: e.RemoteControl,
+		AgentName: e.AgentName})
 	if err != nil {
 		return nil, err
 	}

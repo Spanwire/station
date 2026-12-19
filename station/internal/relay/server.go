@@ -27,11 +27,14 @@ type rpcError struct {
 }
 
 // Serve speaks MCP to one session on rw (JSON-RPC, one message per line, as over stdio) for its agent a, until rw
-// closes or ctx ends. Calls run side by side: a subscribe that waits doesn't hold a send.
+// closes or ctx ends; either ends the calls still running. Calls run side by side: a subscribe that waits doesn't hold a send.
 func (r *Relay) Serve(ctx context.Context, rw io.ReadWriter, a Agent, version string) error {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	// the session's end ends its calls: an approval that comes after it sends nothing
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	enc := json.NewEncoder(rw)
 	reply := func(m rpc) {
 		m.JSONRPC = "2.0"

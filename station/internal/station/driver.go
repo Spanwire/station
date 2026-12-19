@@ -67,7 +67,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
-		Post: post, Tokens: tokens, Named: named, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
+		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 	})
 	if chosen == driver.RunnerInstalling {

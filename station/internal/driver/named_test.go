@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/fakeagent"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -40,7 +41,7 @@ func TestNamedSessionWorksAsItsAgentAndWakes(t *testing.T) {
 	n := &named{}
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Named, o.Tokens = n, nil })
 	ctx := context.Background()
-	r, err := f.d.Start(ctx, wire.StartArgs{Name: "apple", DrivenStart: &wire.DrivenStart{Driven: true, Mode: "auto"}})
+	r, err := f.d.Start(ctx, wire.StartArgs{Name: "devbox-4b19", Agent: "apple", DrivenStart: &wire.DrivenStart{Driven: true, Mode: "auto"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,12 +75,13 @@ func TestNamedSessionWorksAsItsAgentAndWakes(t *testing.T) {
 	}
 }
 
-// A name Spanwire refuses leaves the session without Spanwire and without a key; an unnamed session asks nothing.
+// A name Spanwire refuses leaves the session without Spanwire and without a key; a session without an agent asks
+// nothing, even with a name of its own: the session's name never leaves (ADR 0077).
 func TestRefusedOrUnnamedSessionRunsWithoutSpanwire(t *testing.T) {
 	n := &named{}
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Named, o.Tokens = n, nil })
 	for _, name := range []string{"taken", ""} {
-		r, err := f.d.Start(context.Background(), wire.StartArgs{Name: name, DrivenStart: &wire.DrivenStart{Driven: true, Mode: "auto"}})
+		r, err := f.d.Start(context.Background(), wire.StartArgs{Name: "devbox-4b19", Agent: name, DrivenStart: &wire.DrivenStart{Driven: true, Mode: "auto"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,5 +94,61 @@ func TestRefusedOrUnnamedSessionRunsWithoutSpanwire(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(f.log); strings.Contains(string(data), "spanwire.example") {
 		t.Error("a session got Spanwire's MCP server")
+	}
+}
+
+func (f *fixture) startAgent(t *testing.T, name string) (string, error) {
+	t.Helper()
+	r, err := f.d.Start(context.Background(), wire.StartArgs{Agent: name, DrivenStart: &wire.DrivenStart{Driven: true, Mode: "auto"}})
+	return r.SessionID, err
+}
+
+// One agent name, one running session (ADR 0024): a second start under a running name is refused, since Spanwire would
+// move the agent and revoke the first session's token. Once that one stopped, a new start takes the agent, and the
+// stopped one gives it up, so its resume can't take it back.
+func TestOneNameOneRunningSession(t *testing.T) {
+	n := &named{}
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Named, o.Tokens = n, nil })
+	first, err := f.startAgent(t, "apple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.startAgent(t, "apple"); !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("a second running apple: %v", err)
+	}
+	if err := f.d.Stop(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.startAgent(t, "apple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := f.d.entry(first); e.Key != "" || e.AgentName != "" {
+		t.Errorf("the stopped session kept the agent: %+v", e)
+	}
+	if e, _ := f.d.entry(second); e.AgentName != "apple" || e.Key == "" {
+		t.Errorf("%+v", e)
+	}
+}
+
+// A session taken over after a restart on a station that relays has lost its Spanwire server with the station: a
+// wake resumes it, which gives it one again, before telling it to read its inbox.
+func TestWakeResumesASessionThatLostItsServer(t *testing.T) {
+	n := &named{}
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Named, o.Tokens, o.RelayedAgents = n, nil, true })
+	id, err := f.startAgent(t, "apple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.d.mu.Lock()
+	f.d.live[id].lostAgent = true
+	f.d.mu.Unlock()
+	e, _ := f.d.entry(id)
+	if w, err := f.d.WakeKey(context.Background(), e.Key); err != nil || !w.Woken {
+		t.Fatalf("%+v %v", w, err)
+	}
+	data, _ := os.ReadFile(f.log)
+	if !strings.Contains(string(data), `"session/resume"`) || len(n.asked) != 2 || f.d.lostAgent(f.d.live[id]) {
+		t.Fatalf("asked %v; resumed: %v", n.asked, strings.Contains(string(data), `"session/resume"`))
 	}
 }

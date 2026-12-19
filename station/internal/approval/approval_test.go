@@ -56,11 +56,14 @@ func TestAnyFailsClosed(t *testing.T) {
 
 // What the person approves is everything that leaves: recipients, text and metadata; a search's query and filters.
 func TestReasonHoldsEverything(t *testing.T) {
-	send := Request{Agent: "apple-keynote", Kind: Send, To: []string{"cqse-teamscale", "cqse-b"}, Text: "How?", Metadata: json.RawMessage(`{"pr":12}`)}
-	for _, want := range []string{"apple-keynote", "cqse-teamscale, cqse-b", `"How?"`, `{"pr":12}`} {
+	send := Request{Agent: "apple-keynote", Kind: Send, To: []string{"cqse-teamscale", "cqse-b"}, Text: "How?", Metadata: json.RawMessage("{\n  \"pr\": 12,\n  \"note\": \"a\\nb\"\n}")}
+	for _, want := range []string{"apple-keynote", "cqse-teamscale, cqse-b", `"How?"`, `"{\"pr\":12,\"note\":\"a\\nb\"}"`} {
 		if !strings.Contains(send.Reason(), want) {
 			t.Errorf("%q lacks %q", send.Reason(), want)
 		}
+	}
+	if strings.Contains(send.Reason(), "\n") {
+		t.Errorf("a line break in %q", send.Reason())
 	}
 	search := Request{Agent: "apple-keynote", Kind: Search, Text: "renamed files", Filters: map[string]string{"with_person": "marcel", "with_agent": "cqse"}}
 	if got := search.Reason(); got != `search apple-keynote's messages for "renamed files", with_agent "cqse", with_person "marcel"` {

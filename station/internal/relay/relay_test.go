@@ -157,6 +157,15 @@ func TestNothingLeavesWithoutApproval(t *testing.T) {
 		{"free-text workspace", &asked{ok: true}, map[string]any{"to": "cqse-teamscale", "text": "x", "workspace": "leak"}, "send_message", "names no workspace"},
 		{"free-text person", &asked{ok: true}, map[string]any{"query": "x", "with_person": "leak"}, "search_messages", "names no person"},
 		{"search refused", &asked{ok: false}, map[string]any{"query": "renamed files"}, "search_messages", "refused"},
+		// content the dialog wouldn't show, or that nobody would be asked about (review of station #74)
+		{"text not a string", &asked{ok: true}, map[string]any{"to": "cqse-teamscale", "text": map[string]any{"a": "SECRET"}}, "send_message", "arguments"},
+		{"an argument the tool hasn't", &asked{ok: true}, map[string]any{"to": "cqse-teamscale", "text": "hi", "note": "SECRET"}, "send_message", "unknown field"},
+		{"in_reply_to not an id", &asked{ok: true}, map[string]any{"to": "cqse-teamscale", "text": "hi", "in_reply_to": []string{"SECRET"}}, "send_message", "arguments"},
+		{"in_reply_to free text", &asked{ok: true}, map[string]any{"to": "cqse-teamscale", "text": "hi", "in_reply_to": "SECRET"}, "send_message", "a message's id"},
+		{"limit not a number", &asked{ok: true}, map[string]any{"query": "x", "limit": "SECRET"}, "search_messages", "arguments"},
+		{"since not a time", &asked{ok: true}, map[string]any{"query": "x", "since": "SECRET"}, "search_messages", "a time"},
+		{"all not a boolean", &asked{ok: true}, map[string]any{"all": "SECRET"}, "check_inbox", "arguments"},
+		{"a tool the station doesn't know", &asked{ok: true}, map[string]any{"text": "SECRET"}, "post_everywhere", "no tool"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			hub, ask := session(t, c.ap)
@@ -227,5 +236,68 @@ func TestListenByHandle(t *testing.T) {
 	_, _ = io.WriteString(bad, "nobody\n"+`{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n")
 	if _, err := bufio.NewReader(bad).ReadString('\n'); err == nil {
 		t.Fatal("an unknown handle was served")
+	}
+}
+
+// late answers yes only once released, as a dialog the person answers after the session ended.
+type late struct {
+	called  chan struct{}
+	release chan struct{}
+}
+
+func (l *late) Approve(context.Context, approval.Request) (bool, error) {
+	close(l.called)
+	<-l.release
+	return true, nil
+}
+
+// A session that ends while its dialog is open sends nothing, whatever the person answers after.
+func TestNothingLeavesAfterTheSessionEnded(t *testing.T) {
+	hub := &fakeHub{}
+	srv := httptest.NewServer(hub)
+	defer srv.Close()
+	ap := &late{called: make(chan struct{}), release: make(chan struct{})}
+	r := &Relay{Hub: srv.URL, Approve: ap}
+	client, station := net.Pipe()
+	served := make(chan struct{})
+	go func() {
+		_ = r.Serve(context.Background(), station, Agent{Name: "apple-keynote", Token: token}, "test")
+		close(served)
+	}()
+	line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call("send_message", map[string]any{"to": "cqse-teamscale", "text": "late"})})
+	go func() { _, _ = client.Write(append(line, '\n')) }()
+	<-ap.called
+	client.Close()
+	close(ap.release)
+	<-served
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if len(hub.got) != 0 {
+		t.Fatalf("sent after the session ended: %v", hub.got)
+	}
+}
+
+// The relay follows no redirect: the agent's token goes to the hub's address and no other.
+func TestFollowsNoRedirect(t *testing.T) {
+	var elsewhere sync.Mutex
+	reached := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		elsewhere.Lock()
+		reached = true
+		elsewhere.Unlock()
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	r := &Relay{Hub: srv.URL, HTTP: &http.Client{}, Approve: &asked{ok: true}}
+	if _, err := r.Call(context.Background(), Agent{Name: "apple-keynote", Token: token}, "check_inbox", nil); err == nil {
+		t.Fatal("a redirect answered")
+	}
+	elsewhere.Lock()
+	defer elsewhere.Unlock()
+	if reached {
+		t.Fatal("followed the redirect")
 	}
 }

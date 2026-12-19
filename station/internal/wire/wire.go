@@ -266,6 +266,9 @@ type StartArgs struct {
 	Name         string      `json:"name,omitempty"`
 	MCP          *SessionMCP `json:"mcp,omitempty"` // protocol 3: Spanwire's MCP server for the session, as its agent
 	*DrivenStart             // protocol 4
+	// Agent is the agent a presence-only station's session works as, named by the person through the local door
+	// (door protocol 3, ADR 0077); never from Spanwire, and never the session's name.
+	Agent string `json:"-"`
 }
 
 // DrivenStart is a start's protocol 4 part: with Driven, the station runs the session itself (ADR 0012).

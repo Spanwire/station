@@ -80,10 +80,13 @@ type Options struct {
 	Post          Poster
 	Tokens        TokenSource
 	// Named, on a presence-only station, gives a session the person named the agent of that name (ADR 0077).
-	Named   NamedAgents
-	Changed func() // called when the snapshot would change
-	Log     *slog.Logger
-	Now     func() time.Time
+	Named NamedAgents
+	// RelayedAgents: the station serves its sessions' Spanwire MCP servers itself (approve, ADR 0024), so a process
+	// it takes over after a restart has lost its server until it is resumed.
+	RelayedAgents bool
+	Changed       func() // called when the snapshot would change
+	Log           *slog.Logger
+	Now           func() time.Time
 }
 
 // Driver runs the driven sessions. Safe for concurrent use.
@@ -104,6 +107,7 @@ type Driver struct {
 	listed     map[string]bool   // sessions a snapshot that reached Spanwire listed (AwaitListing)
 	queued     int64             // the count of queued entries
 	resuming   sync.Map          // session id → *sync.Mutex: one resume at a time per session
+	claiming   map[string]bool   // agent names a start is taking (ADR 0024: one name, one running session)
 
 	splitMu  sync.Mutex  // one split at a time
 	checking atomic.Bool // CheckCleared runs
@@ -122,28 +126,29 @@ type Running struct {
 
 // live is a session with a process.
 type live struct {
-	id       string // the session's id
-	sess     agent.Session
-	agent    agent.Agent
-	seq      int64 // the last seq given
-	posted   int64 // the last seq Spanwire took
-	lineSeq  int64 // the last process line handled whole
-	replayTo int64 // lines up to here came before the station took the process over: pinned, relayed already
-	gen      int64 // the process's generation: the prefix of the agent's request ids
-	ring     []wire.ACPItem
-	prompts  map[string]string        // open prompts by id: their text
-	requests map[string]*openRequest  // open agent requests by id
-	setModes map[string]string        // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
-	subs     map[string]wire.Subagent // running subagents
-	usage    *wire.Usage
-	mode     string
-	model    *string
-	status   string
-	since    time.Time
-	active   time.Time // the last message either way, or change of status: the idle stop counts from here
-	closing  bool
-	why      string        // why the station stopped it, when it did on its own
-	gone     chan struct{} // closed once its end is handled
+	lostAgent bool   // taken over after a restart on a station that relays: its Spanwire server ended with the station
+	id        string // the session's id
+	sess      agent.Session
+	agent     agent.Agent
+	seq       int64 // the last seq given
+	posted    int64 // the last seq Spanwire took
+	lineSeq   int64 // the last process line handled whole
+	replayTo  int64 // lines up to here came before the station took the process over: pinned, relayed already
+	gen       int64 // the process's generation: the prefix of the agent's request ids
+	ring      []wire.ACPItem
+	prompts   map[string]string        // open prompts by id: their text
+	requests  map[string]*openRequest  // open agent requests by id
+	setModes  map[string]string        // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
+	subs      map[string]wire.Subagent // running subagents
+	usage     *wire.Usage
+	mode      string
+	model     *string
+	status    string
+	since     time.Time
+	active    time.Time // the last message either way, or change of status: the idle stop counts from here
+	closing   bool
+	why       string        // why the station stopped it, when it did on its own
+	gone      chan struct{} // closed once its end is handled
 }
 
 type openRequest struct {

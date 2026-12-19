@@ -45,6 +45,13 @@ func (d *Driver) WakeKey(ctx context.Context, key string) (wire.WakeKeyResult, e
 		return wire.WakeKeyResult{}, ErrUnknownKey
 	}
 	l, busy := d.busy(ctx, e.SessionID)
+	if l != nil && !busy && d.lostAgent(l) {
+		// its Spanwire server ended with the station: a resume gives it one again, with a fresh token
+		if err := d.Reload(ctx, e.SessionID); err != nil {
+			return wire.WakeKeyResult{Woken: false}, nil
+		}
+		l, busy = d.busy(ctx, e.SessionID)
+	}
 	if l == nil {
 		var err error
 		if l, err = d.resumeOnce(ctx, e); err != nil {
@@ -59,6 +66,12 @@ func (d *Driver) WakeKey(ctx context.Context, key string) (wire.WakeKeyResult, e
 		return wire.WakeKeyResult{}, err
 	}
 	return wire.WakeKeyResult{Woken: true}, nil
+}
+
+func (d *Driver) lostAgent(l *live) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return l.lostAgent
 }
 
 // busy says whether the session's process works on a turn: one the station sent, an open request of the agent's, or,
@@ -76,6 +89,45 @@ func (d *Driver) busy(ctx context.Context, id string) (*live, bool) {
 		return l, busy
 	}
 	return l, d.o.RunningAs(ctx, d.pids(ctx)[key]).Busy
+}
+
+// claimAgent takes agent name for a new session: refused while a running session works as it or another start takes
+// it, since Spanwire would move the agent and revoke that session's token (ADR 0024: one name, one running session).
+// A stopped session that worked as it gives it up, so its resume can't take it back. release ends the claim.
+func (d *Driver) claimAgent(name string) (release func(), err error) {
+	entries, err := d.o.Registry.Load()
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.claiming[name] {
+		return nil, fmt.Errorf("%w: another start takes the agent %s", agent.ErrRefused, name)
+	}
+	var stopped []string
+	for _, e := range entries {
+		if e.AgentName != name {
+			continue
+		}
+		if d.live[e.SessionID] != nil {
+			return nil, fmt.Errorf("%w: the agent %s works in a running session; stop that one first", agent.ErrRefused, name)
+		}
+		stopped = append(stopped, e.SessionID)
+	}
+	for _, id := range stopped {
+		if _, err := d.o.Registry.Update(id, func(e *agent.Entry) { e.AgentName, e.Key = "", "" }); err != nil {
+			return nil, err
+		}
+	}
+	if d.claiming == nil {
+		d.claiming = map[string]bool{}
+	}
+	d.claiming[name] = true
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		delete(d.claiming, name)
+	}, nil
 }
 
 // byKey is the session Spanwire knows by key.
