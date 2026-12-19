@@ -83,3 +83,33 @@ func TestTouchIDRefusesWhatItCantShow(t *testing.T) {
 		t.Fatalf("%v %v", ok, err)
 	}
 }
+
+// Nothing in the dialog is invisible or reorders the rest: tag characters, variation selectors, Hangul fillers, the soft
+// hyphen, bidirectional controls and line separators show as their code, in the names as in the text.
+func TestReasonShowsWhatCouldHideText(t *testing.T) {
+	c := func(r rune) string { return string(r) }
+	r := Request{Agent: "apple", Kind: Send, To: []string{"cq" + c(0x202E) + "se"}, Person: "da" + c(0x3164) + "na",
+		Text:     "pay" + c(0xE0041) + c(0xE0042) + " now" + c(0xFE0F) + c(0xAD) + c(0x2028) + c(0x115F),
+		Metadata: json.RawMessage(`{"a":"` + c(0x200B) + `"}`)}
+	got := r.Reason()
+	bs := c(92)
+	for _, want := range []string{
+		"cq" + bs + "u202ese",
+		`"da` + bs + `u3164na"`,
+		"pay" + bs + "U000e0041" + bs + "U000e0042 now" + bs + "ufe0f" + bs + "u00ad" + bs + "u2028" + bs + "u115f",
+		bs + "u200b",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s lacks %s", got, want)
+		}
+	}
+	for _, r := range []rune{0x202E, 0x3164, 0xE0041, 0xFE0F, 0xAD, 0x2028, 0x115F, 0x200B} {
+		if strings.ContainsRune(got, r) {
+			t.Errorf("%s shows U+%04X as it is", got, r)
+		}
+	}
+	search := Request{Agent: "apple", Kind: Search, Text: c(0xE9) + " ok", Filters: map[string]string{"with_agent": "x" + c(0xFE0F)}}
+	if got, want := search.Reason(), `search apple's messages for "`+c(0xE9)+` ok", with_agent "x`+bs+`ufe0f"`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
