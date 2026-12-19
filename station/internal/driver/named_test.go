@@ -152,3 +152,25 @@ func TestWakeResumesASessionThatLostItsServer(t *testing.T) {
 		t.Fatalf("asked %v; resumed: %v", n.asked, strings.Contains(string(data), `"session/resume"`))
 	}
 }
+
+// A resume in progress holds its agent's name too: a start then would lose its token to the resume.
+func TestAResumeHoldsTheName(t *testing.T) {
+	n := &named{}
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Named, o.Tokens = n, nil })
+	first, err := f.startAgent(t, "apple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.Stop(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	mu, _ := f.d.resuming.LoadOrStore(first, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock() // as resumeOnce holds it
+	if _, err := f.startAgent(t, "apple"); !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("a start while apple resumes: %v", err)
+	}
+	mu.(*sync.Mutex).Unlock()
+	if _, err := f.startAgent(t, "apple"); err != nil {
+		t.Fatal(err)
+	}
+}

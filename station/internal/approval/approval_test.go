@@ -65,6 +65,10 @@ func TestReasonHoldsEverything(t *testing.T) {
 	if strings.Contains(send.Reason(), "\n") {
 		t.Errorf("a line break in %q", send.Reason())
 	}
+	other := Request{Agent: "apple-keynote", Kind: Send, To: []string{"cqse"}, Text: "hi", Person: "dana", Space: "Team"}
+	if got := other.Reason(); got != `send a message from apple-keynote to cqse of "dana" in workspace "Team": "hi"` {
+		t.Errorf("%q", got)
+	}
 	search := Request{Agent: "apple-keynote", Kind: Search, Text: "renamed files", Filters: map[string]string{"with_person": "marcel", "with_agent": "cqse"}}
 	if got := search.Reason(); got != `search apple-keynote's messages for "renamed files", with_agent "cqse", with_person "marcel"` {
 		t.Errorf("%q", got)

@@ -142,7 +142,7 @@ func prepareSend(a Agent, raw json.RawMessage) (prepared, error) {
 		c.body["metadata"] = in.Metadata
 		meta, _ = json.Marshal(in.Metadata)
 	}
-	c.ask = &approval.Request{Agent: a.Name, Kind: approval.Send, To: in.To, Text: text, Metadata: meta}
+	c.ask = &approval.Request{Agent: a.Name, Kind: approval.Send, To: in.To, Text: text, Metadata: meta, Person: in.Person, Space: in.Workspace}
 	return c, nil
 }
 

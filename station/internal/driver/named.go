@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/config"
@@ -109,7 +110,7 @@ func (d *Driver) claimAgent(name string) (release func(), err error) {
 		if e.AgentName != name {
 			continue
 		}
-		if d.live[e.SessionID] != nil {
+		if d.live[e.SessionID] != nil || d.resumingNow(e.SessionID) {
 			return nil, fmt.Errorf("%w: the agent %s works in a running session; stop that one first", agent.ErrRefused, name)
 		}
 		stopped = append(stopped, e.SessionID)
@@ -128,6 +129,20 @@ func (d *Driver) claimAgent(name string) (release func(), err error) {
 		defer d.mu.Unlock()
 		delete(d.claiming, name)
 	}, nil
+}
+
+// resumingNow reports whether a resume of the session runs: it holds the session's resume lock until it is live.
+// A resume that starts later reads the entry again, so it finds the name given up.
+func (d *Driver) resumingNow(id string) bool {
+	mu, ok := d.resuming.Load(id)
+	if !ok {
+		return false
+	}
+	if !mu.(*sync.Mutex).TryLock() {
+		return true
+	}
+	mu.(*sync.Mutex).Unlock()
+	return false
 }
 
 // byKey is the session Spanwire knows by key.

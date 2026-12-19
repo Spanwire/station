@@ -28,6 +28,8 @@ type Request struct {
 	To       []string          // Send: the recipients
 	Text     string            // Send: the message; Search: the query
 	Metadata json.RawMessage   // Send: shown with the text (ADR 0077)
+	Person   string            // Send: the recipients' person, when given: agent names are unique per person only
+	Space    string            // Send: the workspace, when given
 	Filters  map[string]string // Search: with_agent, with_person, since, workspace
 }
 
@@ -36,7 +38,14 @@ func (r Request) Reason() string {
 	var b strings.Builder
 	switch r.Kind {
 	case Send:
-		fmt.Fprintf(&b, "send a message from %s to %s: %q", r.Agent, strings.Join(r.To, ", "), r.Text)
+		fmt.Fprintf(&b, "send a message from %s to %s", r.Agent, strings.Join(r.To, ", "))
+		if r.Person != "" {
+			fmt.Fprintf(&b, " of %q", r.Person)
+		}
+		if r.Space != "" {
+			fmt.Fprintf(&b, " in workspace %q", r.Space)
+		}
+		fmt.Fprintf(&b, ": %q", r.Text)
 		if len(r.Metadata) > 0 && string(r.Metadata) != "null" && string(r.Metadata) != "{}" {
 			// compact and quoted, like the text: a line break in it can't push the rest out of the dialog
 			var c bytes.Buffer
