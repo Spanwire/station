@@ -101,10 +101,16 @@ func (r *Relay) Listen(ctx context.Context, path string, g *Registry, version st
 			if err != nil {
 				return
 			}
-			a, ok := g.get(strings.TrimSpace(line))
+			h := strings.TrimSpace(line)
+			a, ok := g.get(h)
 			if !ok {
 				log.Warn("relay: a client named no session the station started")
 				return
+			}
+			// Claude Code starts the server during session/new, before the station knows the session's id
+			a.bound = func() string {
+				cur, _ := g.get(h)
+				return cur.SessionID
 			}
 			_ = r.Serve(ctx, struct {
 				io.Reader

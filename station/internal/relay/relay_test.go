@@ -259,7 +259,8 @@ func TestListenByHandle(t *testing.T) {
 	h := g.Add(Agent{Name: "apple-keynote", Token: token})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	r := &Relay{Hub: srv.URL, Approve: &asked{ok: true}}
+	ap := &asked{ok: true}
+	r := &Relay{Hub: srv.URL, Approve: ap}
 	go func() { _ = r.Listen(ctx, path, g, "test", slogDiscard()) }()
 	var c net.Conn
 	var err error
@@ -277,8 +278,19 @@ func TestListenByHandle(t *testing.T) {
 	}
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	_, _ = io.WriteString(c, h+"\n"+`{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n")
-	if line, err := bufio.NewReader(c).ReadString('\n'); err != nil || !strings.Contains(line, `"result":{}`) {
+	rd := bufio.NewReader(c)
+	if line, err := rd.ReadString('\n'); err != nil || !strings.Contains(line, `"result":{}`) {
 		t.Fatalf("%q %v", line, err)
+	}
+	// the session's id is bound after its server connected; what it asks then names the session
+	g.Bind(h, "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84")
+	send, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call("send_message", map[string]any{"to": "cqse-teamscale", "text": "hi"})})
+	_, _ = c.Write(append(send, '\n'))
+	if line, err := rd.ReadString('\n'); err != nil || strings.Contains(line, `"isError":true`) {
+		t.Fatalf("%q %v", line, err)
+	}
+	if len(ap.got) != 1 || ap.got[0].Session != "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84" {
+		t.Fatalf("asked %+v", ap.got)
 	}
 	c.Close()
 	bad, _ := net.Dial("unix", path)

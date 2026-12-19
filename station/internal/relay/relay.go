@@ -20,6 +20,16 @@ type Agent struct {
 	Name      string
 	Token     string
 	SessionID string // the session it serves, once the adapter gave the id
+
+	bound func() string // the session's id as the registry has it now: it is bound after `station mcp` connects
+}
+
+// session is the id of the session a serves, as known at this call.
+func (a Agent) session() string {
+	if a.bound != nil {
+		return a.bound()
+	}
+	return a.SessionID
 }
 
 // Relay calls the hub's agent API for a session's agent, after the person approved what would leave.
@@ -80,7 +90,7 @@ func (r *Relay) Call(ctx context.Context, a Agent, name string, args json.RawMes
 		return "", err
 	}
 	if c.ask != nil {
-		c.ask.Session = a.SessionID
+		c.ask.Session = a.session()
 		if err := r.ask(ctx, *c.ask); err != nil {
 			return "", err
 		}
