@@ -178,13 +178,13 @@ func (s *Server) answer(ctx context.Context, r wire.LocalRequest) wire.LocalResp
 	if !wire.LocalActions[r.Action] {
 		return refuse(fmt.Sprintf("the local door doesn't carry %q", r.Action))
 	}
-	if r.Action == wire.ActionStart {
+	if r.Action == wire.ActionStart || r.Action == wire.ActionTakeOver {
 		var args map[string]json.RawMessage
 		if err := json.Unmarshal(r.Args, &args); err != nil {
-			return refuse("start takes an object")
+			return refuse(r.Action + " takes an object")
 		}
 		if _, ok := args["mcp"]; ok {
-			return refuse("start through the local door takes no mcp: a session gets Spanwire only from the hub")
+			return refuse(r.Action + " through the local door takes no mcp: a session gets Spanwire only from the hub")
 		}
 	}
 	res := s.Actions.Do(ctx, wire.Command{ID: r.ID, Action: r.Action, Args: r.Args})

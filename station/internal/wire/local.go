@@ -7,8 +7,9 @@ import "encoding/json"
 // Command, a response a Result, sessions a Snapshot, acp a batch's messages. Spanwire's fixtures in
 // testdata/wire/local/ pin it.
 
-// LocalProtocol is the local door's version, apart from Protocol; the station says it in its hello.
-const LocalProtocol = 1
+// LocalProtocol is the local door's version, apart from Protocol; the station says it in its hello. Protocol 2 adds
+// take_over and the token's prefix in hello (Spanwire ADR 0076).
+const LocalProtocol = 2
 
 // Frame types.
 const (
@@ -23,17 +24,21 @@ const (
 // LocalActions are the actions the door carries: never more than the hub may send.
 var LocalActions = map[string]bool{
 	ActionStart: true, ActionStop: true, ActionACP: true, ActionHistory: true, ActionReplay: true, ActionSettings: true, ActionReload: true,
+	ActionTakeOver: true,
 }
 
 // Hello is the station's first frame.
 type Hello struct {
-	Type     string          `json:"type"`
-	Protocol int             `json:"protocol"`
-	Name     string          `json:"name"`
-	Boundary Boundary        `json:"boundary"`
-	Version  string          `json:"version"`
-	Settings StationSettings `json:"settings"`
-	Limits   StationLimits   `json:"limits"`
+	Type     string   `json:"type"`
+	Protocol int      `json:"protocol"`
+	Name     string   `json:"name"`
+	Boundary Boundary `json:"boundary"`
+	// TokenPrefix names the station's token as the hub's pages do: the 8 characters after "sta_", never more of it;
+	// empty for a station without one (local). The app joins the station's row on the hub with its door by it.
+	TokenPrefix string          `json:"tokenPrefix,omitempty"`
+	Version     string          `json:"version"`
+	Settings    StationSettings `json:"settings"`
+	Limits      StationLimits   `json:"limits"`
 }
 
 // SessionsFrame carries the station's sessions, after hello and whenever they change.

@@ -78,6 +78,21 @@ func TestNewDoor_SameActionsAsTheHub(t *testing.T) {
 	}
 }
 
+// The hello names the station's token by the prefix the hub shows (Spanwire ADR 0076), never more of it; a station
+// without a token names none.
+func TestNewDoor_HelloNamesTheTokenByItsPrefix(t *testing.T) {
+	p := build(config.Config{StartDir: t.TempDir()}, "v-test", nil)
+	none := func() *wire.DrivenStation { return nil }
+	cfg := config.Config{URL: "https://spanwire.example", Token: "sta_Xk3pQ9vRsecretpartthatstayshome"}
+	if h := newDoor("/tmp/x.sock", cfg, "work", "v-test", p, none, nil).Hello(); h.TokenPrefix != "Xk3pQ9vR" {
+		t.Fatalf("token prefix %q", h.TokenPrefix)
+	}
+	local := config.Config{Boundary: wire.Local}
+	if h := newDoor("/tmp/x.sock", local, "apple", "v-test", p, none, nil).Hello(); h.TokenPrefix != "" {
+		t.Fatalf("a local station named a token: %q", h.TokenPrefix)
+	}
+}
+
 // A local station's loop still builds snapshots, for the door, against a hub that never connects.
 func TestRunBounded_LocalBuildsForTheDoor(t *testing.T) {
 	var mu sync.Mutex

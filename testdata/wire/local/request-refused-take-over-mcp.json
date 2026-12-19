@@ -1,0 +1,15 @@
+{
+  "type": "request",
+  "id": "8e2f4c60-1b7d-4a95-b3c8-0d6e9a2f5b71",
+  "action": "take_over",
+  "args": {
+    "sessionId": "faa684c4-e71a-4533-a676-ef883400602c",
+    "mcp": {
+      "url": "https://spanwire.example/mcp",
+      "token": "sw_ExampleSessionTokenNotRealAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "mode": "auto",
+    "model": null,
+    "remoteControl": false
+  }
+}
