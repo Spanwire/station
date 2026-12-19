@@ -139,3 +139,15 @@ func TestSettingsFlag(t *testing.T) {
 		t.Errorf("no settings, yet %v", args)
 	}
 }
+
+// On a station that approves what its sessions send, a stream-json session gets no Spanwire MCP server: it can't run
+// the relay, so nothing leaves unapproved (ADR 0024).
+func TestNoMCPWhereApproved(t *testing.T) {
+	m := &wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: "sw_ExampleTokenNotReal"}
+	if (&runner{cfg: Config{NoMCP: true}}).mcp(m) != nil {
+		t.Error("a Spanwire MCP server where every send needs approval")
+	}
+	if got := (&runner{}).mcp(m); got == nil || got.Token != m.Token {
+		t.Errorf("%+v", got)
+	}
+}

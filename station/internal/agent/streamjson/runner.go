@@ -10,6 +10,7 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/station/station/internal/wire"
 )
 
 // Config is how the runner starts Claude Code.
@@ -19,6 +20,9 @@ type Config struct {
 	Roots       []string
 	AllowBypass bool
 	Settings    map[string]any // Claude Code settings every session gets on top of its own (--settings; ADR 0022)
+	// NoMCP, on a station that approves what its sessions send (ADR 0024), gives sessions no Spanwire MCP server:
+	// stream-json can't run the relay, and nothing may leave unapproved.
+	NoMCP bool
 }
 
 // Modes are Claude Code's permission modes, which stream-json sets with --permission-mode and set_permission_mode.
@@ -136,11 +140,16 @@ func (s *session) greet(init []byte, remoteControl bool) error {
 	return nil
 }
 
-func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session, error) {
-	var m *claude.MCP
-	if spec.MCP != nil {
-		m = &claude.MCP{URL: spec.MCP.URL, Token: spec.MCP.Token}
+// mcp is a session's Spanwire MCP server, nil without one or with NoMCP.
+func (r *runner) mcp(m *wire.SessionMCP) *claude.MCP {
+	if m == nil || r.cfg.NoMCP {
+		return nil
 	}
+	return &claude.MCP{URL: m.URL, Token: m.Token}
+}
+
+func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session, error) {
+	m := r.mcp(spec.MCP)
 	return r.open(ctx, newUUID(), false, spec.Folder, spec.Mode, spec.Model, m, spec.RemoteControl)
 }
 
@@ -148,10 +157,7 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 	if !agent.ValidSessionID(spec.SessionID) {
 		return nil, fmt.Errorf("%q is not a session id", spec.SessionID)
 	}
-	var m *claude.MCP
-	if spec.MCP != nil {
-		m = &claude.MCP{URL: spec.MCP.URL, Token: spec.MCP.Token}
-	}
+	m := r.mcp(spec.MCP)
 	return r.open(ctx, spec.SessionID, true, spec.Folder, spec.Mode, spec.Model, m, spec.RemoteControl)
 }
 

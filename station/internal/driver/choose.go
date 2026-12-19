@@ -41,7 +41,7 @@ type RunnerConfig struct {
 func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, chosen, reason string) {
 	agents = map[string]agent.Agent{
 		RunnerStreamJSON: streamjson.New(streamjson.Config{Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass,
-			Settings: cfg.Settings}, sp),
+			Settings: cfg.Settings, NoMCP: cfg.Relay != nil}, sp),
 	}
 	if cfg.Runner == RunnerStreamJSON {
 		return agents, RunnerStreamJSON, "stream-json is set in the station's config"
