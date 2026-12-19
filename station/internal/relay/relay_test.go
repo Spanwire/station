@@ -142,6 +142,54 @@ func TestSendAfterApproval(t *testing.T) {
 	}
 }
 
+// The message a send answers goes to the person as a field of its own, never into the text, so a text at the hub's
+// limit still fits what the app shows (Spanwire #378).
+func TestReplyIsApartFromTheText(t *testing.T) {
+	ap := &asked{ok: true}
+	hub, ask := session(t, ap)
+	id := "6f1c2b0e-8d4a-4f3b-9c7e-1a2d3e4f5a6b"
+	long := strings.Repeat("x", maxText)
+	if out, isErr := text(ask("tools/call", call("send_message", map[string]any{"to": "cqse-teamscale", "text": long, "in_reply_to": id}))); isErr {
+		t.Fatalf("%q", out)
+	}
+	if len(ap.got) != 1 || ap.got[0].Text != long || ap.got[0].InReplyTo != id || !strings.Contains(ap.got[0].Reason(), "in reply to "+id) {
+		t.Fatalf("asked %+v", ap.got)
+	}
+	if len(hub.got) != 1 || !strings.Contains(hub.got[0], `"in_reply_to":"`+id+`"`) {
+		t.Fatalf("hub %v", hub.got)
+	}
+}
+
+// Over the hub's limits: refused before the person is asked, and nothing reaches the hub.
+func TestOverTheHubsLimitsIsRefusedBeforeAsking(t *testing.T) {
+	many := make([]string, maxRecipients+1)
+	for i := range many {
+		many[i] = "cqse-teamscale"
+	}
+	for name, c := range map[string]struct {
+		tool string
+		args map[string]any
+	}{
+		"text":       {"send_message", map[string]any{"to": "cqse-teamscale", "text": strings.Repeat("é", maxText+1)}},
+		"recipients": {"send_message", map[string]any{"to": many, "text": "hi"}},
+		"recipient":  {"send_message", map[string]any{"to": strings.Repeat("a", maxName+1), "text": "hi"}},
+		"query":      {"search_messages", map[string]any{"query": strings.Repeat("q", maxQuery+1)}},
+		"reason":     {"send_message", map[string]any{"to": "cqse-teamscale", "text": strings.Repeat("\x01", maxText/4), "metadata": map[string]any{"a": strings.Repeat("\x01", 20_000)}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ap := &asked{ok: true}
+			hub, ask := session(t, ap)
+			out, isErr := text(ask("tools/call", call(c.tool, c.args)))
+			if !isErr || !strings.Contains(out, "longer than") && !strings.Contains(out, "more than") {
+				t.Fatalf("%q", out)
+			}
+			if len(ap.got) != 0 || len(hub.got) != 0 {
+				t.Fatalf("asked %d, hub %v", len(ap.got), hub.got)
+			}
+		})
+	}
+}
+
 // Refused, nobody able to approve, or something that can't be checked: nothing reaches the hub (ADR 0024).
 func TestNothingLeavesWithoutApproval(t *testing.T) {
 	for _, c := range []struct {

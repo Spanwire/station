@@ -23,14 +23,15 @@ const (
 
 // Request is one thing to approve: everything of it that would leave.
 type Request struct {
-	Agent    string            // the session's agent, as the hub knows it
-	Kind     Kind              //
-	To       []string          // Send: the recipients
-	Text     string            // Send: the message; Search: the query
-	Metadata json.RawMessage   // Send: shown with the text (ADR 0077)
-	Person   string            // Send: the recipients' person, when given: agent names are unique per person only
-	Space    string            // Send: the workspace, when given
-	Filters  map[string]string // Search: with_agent, with_person, since, workspace
+	Agent     string            // the session's agent, as the hub knows it
+	Kind      Kind              //
+	To        []string          // Send: the recipients
+	Text      string            // Send: the message; Search: the query
+	InReplyTo string            // Send: the message it answers, if any
+	Metadata  json.RawMessage   // Send: shown with the text (ADR 0077)
+	Person    string            // Send: the recipients' person, when given: agent names are unique per person only
+	Space     string            // Send: the workspace, when given
+	Filters   map[string]string // Search: with_agent, with_person, since, workspace
 }
 
 // Reason is the request as the person reads it, in full: the Touch ID dialog's text after "station is trying to".
@@ -44,6 +45,9 @@ func (r Request) Reason() string {
 		}
 		if r.Space != "" {
 			fmt.Fprintf(&b, " in workspace %q", r.Space)
+		}
+		if r.InReplyTo != "" {
+			fmt.Fprintf(&b, " in reply to %s", r.InReplyTo)
 		}
 		fmt.Fprintf(&b, ": %q", r.Text)
 		if len(r.Metadata) > 0 && string(r.Metadata) != "null" && string(r.Metadata) != "{}" {

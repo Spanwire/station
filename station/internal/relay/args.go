@@ -132,18 +132,17 @@ func prepareSend(a Agent, raw json.RawMessage) (prepared, error) {
 	}
 	c.workspace(in.Workspace, false)
 	c.body["to"], c.body["text"] = []string(in.To), in.Text
-	text := in.Text
 	if in.InReplyTo != "" {
 		c.body["in_reply_to"] = in.InReplyTo
-		text += " (in reply to " + in.InReplyTo + ")"
 	}
 	var meta json.RawMessage
 	if len(in.Metadata) > 0 {
 		c.body["metadata"] = in.Metadata
 		meta, _ = json.Marshal(in.Metadata)
 	}
-	c.ask = &approval.Request{Agent: a.Name, Kind: approval.Send, To: in.To, Text: text, Metadata: meta, Person: in.Person, Space: in.Workspace}
-	return c, nil
+	c.ask = &approval.Request{Agent: a.Name, Kind: approval.Send, To: in.To, Text: in.Text, InReplyTo: in.InReplyTo, Metadata: meta, Person: in.Person,
+		Space: in.Workspace}
+	return c, fits(c.ask)
 }
 
 func prepareSearch(a Agent, raw json.RawMessage) (prepared, error) {
@@ -190,7 +189,7 @@ func prepareSearch(a Agent, raw json.RawMessage) (prepared, error) {
 		c.query.Set("limit", strconv.Itoa(*in.Limit))
 	}
 	c.ask = &approval.Request{Agent: a.Name, Kind: approval.Search, Text: in.Query, Filters: filters}
-	return c, nil
+	return c, fits(c.ask)
 }
 
 func prepareInbox(_ Agent, raw json.RawMessage) (prepared, error) {
