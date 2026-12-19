@@ -43,6 +43,10 @@ type Entry struct {
 	// new session goes on from, until its first token was asked with it (Spanwire then moved the agent over).
 	ContinuedAs   string `json:"continuedAs,omitempty"`
 	ContinuesFrom string `json:"continuesFrom,omitempty"`
+	// On a presence-only station (ADR 0077): the agent the person named the session as, and the key Spanwire knows
+	// the session by, a random UUID. Neither is secret; the agent's token is never kept here.
+	AgentName string `json:"agentName,omitempty"`
+	Key       string `json:"key,omitempty"`
 }
 
 type registryFile struct {

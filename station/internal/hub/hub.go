@@ -36,7 +36,8 @@ type Client struct {
 	PingTimeout   time.Duration // a stream silent this long is dead (Spanwire pings every 15 s): 45 s
 
 	mu           sync.Mutex
-	blockedUntil time.Time // set by a 426: no request before then
+	blockedUntil time.Time           // set by a 426: no request before then
+	wakes        map[string]struct{} // a presence-only station's wakes it took and hasn't answered yet
 }
 
 // ErrUnauthorized is Spanwire refusing the token: unknown or revoked.
@@ -44,6 +45,9 @@ var ErrUnauthorized = errors.New("Spanwire refused the station token (401): it i
 
 // ErrKeptOnMachine is returned, without a request, for anything the station's boundary keeps on its machine.
 var ErrKeptOnMachine = errors.New("not sent: this station's boundary keeps it on its machine")
+
+// ErrSpanwireOutdated is a hub before protocol 10 refusing an agent request.
+var ErrSpanwireOutdated = errors.New("Spanwire can't give this station's sessions agents yet: Spanwire needs an update")
 
 // ErrTooOld is returned without a request while the station waits after a 426.
 var ErrTooOld = errors.New("Spanwire needs a newer station; waiting before trying again")
@@ -103,11 +107,47 @@ func (c *Client) boundary() wire.Boundary {
 func (c *Client) allowed(method, path string) bool {
 	switch c.boundary() {
 	case wire.Connected:
-		return path != wire.PathPresence
+		return path != wire.PathPresence && path != wire.PathAgentRequest
 	case wire.PresenceOnly:
-		return (method == http.MethodGet && path == wire.PathCommands) || (method == http.MethodPost && path == wire.PathPresence)
+		if method == http.MethodGet {
+			return path == wire.PathCommands
+		}
+		return method == http.MethodPost && (path == wire.PathPresence || path == wire.PathAgentRequest || c.tookWake(path))
 	}
 	return false
+}
+
+// tookWake reports whether path is the result of a wake a presence-only station took and hasn't answered yet: the
+// only result such a station sends (protocol 10, ADR 0077).
+func (c *Client) tookWake(path string) bool {
+	id, ok := strings.CutPrefix(path, wire.PathResults)
+	if !ok {
+		return false
+	}
+	id, err := url.PathUnescape(id)
+	if err != nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok = c.wakes[id]
+	return ok
+}
+
+// takeWake notes a wake a presence-only station took; answered forgets it once its result was posted.
+func (c *Client) takeWake(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.wakes == nil {
+		c.wakes = map[string]struct{}{}
+	}
+	c.wakes[id] = struct{}{}
+}
+
+func (c *Client) answered(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.wakes, id)
 }
 
 // request sends one request with the token and the protocol header, and turns 401 and 426 into their errors.
@@ -164,13 +204,21 @@ func (c *Client) failed(res *http.Response, method, path string) error {
 	if loc := res.Header.Get("Location"); loc != "" {
 		return fmt.Errorf("%s %s: %s to %s; the station follows no redirect: install it with the address it points to", method, path, res.Status, loc)
 	}
-	err := fmt.Errorf("%s %s: %s: %s", method, path, res.Status, strings.TrimSpace(string(text)))
+	err := &StatusError{Code: res.StatusCode, err: fmt.Errorf("%s %s: %s: %s", method, path, res.Status, strings.TrimSpace(string(text)))}
 	switch res.StatusCode {
 	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
 		return &RejectedError{err: err}
 	}
 	return err
 }
+
+// StatusError is an answer that is no success, with its status code.
+type StatusError struct {
+	Code int
+	err  error
+}
+
+func (e *StatusError) Error() string { return e.err.Error() }
 
 // RejectedError is a request Spanwire refused for what it holds: sending it again changes nothing.
 type RejectedError struct{ err error }
@@ -222,6 +270,28 @@ func (c *Client) SessionToken(ctx context.Context, sessionID, continues string) 
 	return r.MCP, nil
 }
 
+// AgentRequest asks Spanwire for the agent a presence-only station's named session works as (protocol 10, ADR 0077):
+// its MCP server with a fresh token, or why the name can't be had. The token goes only to the session's agent: never
+// into a log, a file or an error.
+func (c *Client) AgentRequest(ctx context.Context, name, key string) (*wire.AgentRequestResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := c.request(ctx, http.MethodPost, wire.PathAgentRequest, wire.AgentRequest{Name: name, Key: key})
+	var se *StatusError
+	if errors.As(err, &se) && (se.Code == http.StatusForbidden || se.Code == http.StatusNotFound) {
+		return nil, ErrSpanwireOutdated
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	var r wire.AgentRequestResult
+	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&r); err != nil || (r.MCP == nil) == (r.Refused == "") {
+		return nil, errors.New("POST " + wire.PathAgentRequest + ": the answer is neither an agent nor a refusal")
+	}
+	return &r, nil
+}
+
 // PostResult sends a command's result, retrying a failed connection a few times: Spanwire waits for it.
 func (c *Client) PostResult(ctx context.Context, commandID string, r wire.Result) error {
 	var err error
@@ -235,7 +305,11 @@ func (c *Client) PostResult(ctx context.Context, commandID string, r wire.Result
 		}
 		err = c.post(ctx, wire.PathResults+url.PathEscape(commandID), r)
 		var pe *ProtocolError
-		if err == nil || errors.Is(err, ErrUnauthorized) || errors.As(err, &pe) || errors.Is(err, ErrTooOld) || errors.Is(err, ErrKeptOnMachine) {
+		if err == nil {
+			c.answered(commandID)
+			return nil
+		}
+		if errors.Is(err, ErrUnauthorized) || errors.As(err, &pe) || errors.Is(err, ErrTooOld) || errors.Is(err, ErrKeptOnMachine) {
 			return err
 		}
 	}

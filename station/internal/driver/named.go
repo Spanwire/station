@@ -1,0 +1,105 @@
+package driver
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// WakeText is what a woken session is told: the wake carries no text, so the station says only where to look.
+const WakeText = "Messages wait for you in Spanwire: read them with check_inbox and answer where you should."
+
+// ErrUnknownKey answers a wake for a key no session of this station has.
+var ErrUnknownKey = errors.New("this station has no session with that key")
+
+// namedAgent asks Spanwire for the agent a session the person named works as (ADR 0077). Without it the session runs
+// with no Spanwire MCP server: nothing leaves. keep says whether the session keeps its name and key to ask again
+// later: not when Spanwire refused the name.
+func (d *Driver) namedAgent(ctx context.Context, name, key string) (mcp *wire.SessionMCP, keep bool) {
+	r, err := d.o.Named.AgentRequest(ctx, name, key)
+	if err != nil {
+		d.o.Log.Warn("named session: no Spanwire for now", "agent", name, "error", err)
+		return nil, true
+	}
+	if r.MCP == nil {
+		d.o.Log.Warn("named session: Spanwire refused the name; the session runs without Spanwire", "agent", name, "reason", r.Refused)
+		return nil, false
+	}
+	if err := config.CheckURL(r.MCP.URL, d.o.AllowHTTP); err != nil {
+		d.o.Log.Warn("named session: Spanwire's MCP address", "agent", name, "error", err)
+		return nil, true
+	}
+	return r.MCP, true
+}
+
+// WakeKey wakes the session with key because messages wait for its agent (ADR 0077): a stopped one is resumed and
+// told, an idle one told; a busy one is not now, and Spanwire asks again later.
+func (d *Driver) WakeKey(ctx context.Context, key string) (wire.WakeKeyResult, error) {
+	e, ok := d.byKey(key)
+	if !ok {
+		return wire.WakeKeyResult{}, ErrUnknownKey
+	}
+	l, busy := d.busy(ctx, e.SessionID)
+	if l == nil {
+		var err error
+		if l, err = d.resumeOnce(ctx, e); err != nil {
+			return wire.WakeKeyResult{}, fmt.Errorf("resuming the session: %w", err)
+		}
+		_, busy = d.busy(ctx, e.SessionID) // the resume may have sent the prompt its process left unanswered
+	}
+	if busy {
+		return wire.WakeKeyResult{Woken: false}, nil
+	}
+	if err := d.prompt(ctx, e.SessionID, l, WakeText); err != nil {
+		return wire.WakeKeyResult{}, err
+	}
+	return wire.WakeKeyResult{Woken: true}, nil
+}
+
+// busy says whether the session's process works on a turn: one the station sent, an open request of the agent's, or,
+// as Claude Code says, one from Remote Control or the terminal. A nil live: no process runs.
+func (d *Driver) busy(ctx context.Context, id string) (*live, bool) {
+	d.mu.Lock()
+	l := d.live[id]
+	busy := l != nil && (l.closing || len(l.prompts) > 0 || len(l.requests) > 0)
+	key := ""
+	if l != nil {
+		key = l.sess.ProcKey()
+	}
+	d.mu.Unlock()
+	if l == nil || busy || d.o.RunningAs == nil {
+		return l, busy
+	}
+	return l, d.o.RunningAs(ctx, d.pids(ctx)[key]).Busy
+}
+
+// byKey is the session Spanwire knows by key.
+func (d *Driver) byKey(key string) (agent.Entry, bool) {
+	if key == "" {
+		return agent.Entry{}, false
+	}
+	entries, err := d.o.Registry.Load()
+	if err != nil {
+		return agent.Entry{}, false
+	}
+	for _, e := range entries {
+		if e.Key == key {
+			return e, true
+		}
+	}
+	return agent.Entry{}, false
+}
+
+// newKey is a random UUID (version 4): how the station names a session to Spanwire, never its id.
+func newKey() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}

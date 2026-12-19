@@ -31,6 +31,11 @@ type TokenSource interface {
 	SessionToken(ctx context.Context, sessionID, continues string) (*wire.SessionMCP, error)
 }
 
+// NamedAgents asks Spanwire for a named session's agent by its name and key: its MCP server, or why not.
+type NamedAgents interface {
+	AgentRequest(ctx context.Context, name, key string) (*wire.AgentRequestResult, error)
+}
+
 // Batching and replay, per Global Constraints of the design.
 var (
 	FlushEvery    = 250 * time.Millisecond
@@ -74,9 +79,11 @@ type Options struct {
 	ClaudeVersion func(ctx context.Context) (string, error)
 	Post          Poster
 	Tokens        TokenSource
-	Changed       func() // called when the snapshot would change
-	Log           *slog.Logger
-	Now           func() time.Time
+	// Named, on a presence-only station, gives a session the person named the agent of that name (ADR 0077).
+	Named   NamedAgents
+	Changed func() // called when the snapshot would change
+	Log     *slog.Logger
+	Now     func() time.Time
 }
 
 // Driver runs the driven sessions. Safe for concurrent use.

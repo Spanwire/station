@@ -3,6 +3,7 @@
 package actions
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -63,6 +64,7 @@ type Driven interface {
 	Remove(ctx context.Context, sessionID string) error
 	Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error)
 	TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder string, end func(context.Context) error) (wire.StartResult, error)
+	WakeKey(ctx context.Context, key string) (wire.WakeKeyResult, error)
 }
 
 // errNotDriving answers a driven session's command on a station without a driver.
@@ -143,6 +145,16 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 
 // wakeCommand carries out wake: a prompt for a session started with claude --bg, never for a driven one.
 func (a *Actions) wakeCommand(ctx context.Context, c wire.Command) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(c.Args))
+	dec.DisallowUnknownFields()
+	var byKey wire.WakeKeyArgs
+	if dec.Decode(&byKey) == nil && byKey.Key != "" {
+		// a presence-only station's named session (protocol 10, ADR 0077)
+		if a.Driven == nil {
+			return nil, errNotDriving
+		}
+		return a.Driven.WakeKey(ctx, byKey.Key)
+	}
 	var args wire.WakeArgs
 	if err := decode(c, &args); err != nil {
 		return nil, err

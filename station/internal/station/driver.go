@@ -56,13 +56,18 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	if cfg.Bound() != wire.Connected {
 		post, tokens, await = keptOnMachine{}, nil, false
 	}
+	// A presence-only station's sessions the person named work as agents of those names (protocol 10, ADR 0077).
+	var named driver.NamedAgents
+	if cfg.Bound() == wire.PresenceOnly {
+		named = client
+	}
 	if local != nil {
 		post = tee{hub: post, local: local}
 	}
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
-		Post: post, Tokens: tokens, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
+		Post: post, Tokens: tokens, Named: named, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 	})
 	if chosen == driver.RunnerInstalling {

@@ -28,13 +28,23 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err != nil {
 		return wire.StartResult{}, err
 	}
+	agentName, key := "", ""
+	if d.o.Named != nil && a.Name != "" && a.MCP == nil {
+		agentName, key = a.Name, newKey()
+		var keep bool
+		a.MCP, keep = d.namedAgent(ctx, agentName, key)
+		if !keep {
+			agentName, key = "", ""
+		}
+	}
 	sess, err := runner.Start(ctx, agent.StartSpec{Name: a.Name, Folder: folder, Mode: mode, Model: a.Model, Prompt: a.Prompt, MCP: a.MCP, RemoteControl: a.RemoteControl})
 	if err != nil {
 		return wire.StartResult{}, err
 	}
 	dir, _ := agent.CheckFolder(folder, d.o.Roots)
 	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: dir, Agent: "claude-code", Runner: runner.Name(), Mode: mode, Model: a.Model,
-		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1}
+		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1,
+		AgentName: agentName, Key: key}
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)
 		return wire.StartResult{}, err

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -152,10 +153,27 @@ func (c *Client) command(data string, onCommand func(wire.Command)) {
 		c.log().Warn("ignoring a command without an id", "action", cmd.Action)
 		return
 	}
+	if c.boundary() == wire.PresenceOnly && keyWake(cmd) {
+		// the one command a presence-only station takes (protocol 10, ADR 0077), and the one it may answer
+		c.takeWake(cmd.ID)
+		onCommand(cmd)
+		return
+	}
 	if c.boundary() != wire.Connected {
-		// Spanwire sends a presence-only station none; one that comes anyway is refused unread (ADR 0017).
+		// Spanwire sends a presence-only station no other; one that comes anyway is refused unread (ADR 0017).
 		c.log().Warn("refused a command: this station's boundary keeps its sessions on its machine", "action", cmd.Action)
 		return
 	}
 	onCommand(cmd)
+}
+
+// keyWake reports whether cmd is wake by key and nothing else: no session id, no text.
+func keyWake(cmd wire.Command) bool {
+	if cmd.Action != wire.ActionWake {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(cmd.Args))
+	dec.DisallowUnknownFields()
+	var args wire.WakeKeyArgs
+	return dec.Decode(&args) == nil && args.Key != ""
 }
