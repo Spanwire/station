@@ -17,8 +17,9 @@ import (
 
 // Agent is a session's agent: its name and its token, which only the station holds.
 type Agent struct {
-	Name  string
-	Token string
+	Name      string
+	Token     string
+	SessionID string // the session it serves, once the adapter gave the id
 }
 
 // Relay calls the hub's agent API for a session's agent, after the person approved what would leave.
@@ -79,6 +80,7 @@ func (r *Relay) Call(ctx context.Context, a Agent, name string, args json.RawMes
 		return "", err
 	}
 	if c.ask != nil {
+		c.ask.Session = a.SessionID
 		if err := r.ask(ctx, *c.ask); err != nil {
 			return "", err
 		}

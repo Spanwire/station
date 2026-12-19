@@ -24,6 +24,7 @@ const (
 // Request is one thing to approve: everything of it that would leave.
 type Request struct {
 	Agent     string            // the session's agent, as the hub knows it
+	Session   string            // the session that asks: for the app, never in the reason
 	Kind      Kind              //
 	To        []string          // Send: the recipients
 	Text      string            // Send: the message; Search: the query

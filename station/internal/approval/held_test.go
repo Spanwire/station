@@ -32,8 +32,7 @@ func newHeld(touch Approver, app bool) (*Held, *door) {
 			d.settled = append(d.settled, s)
 			d.mu.Unlock()
 		},
-		CanApp:    func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.app },
-		SessionOf: func(string) string { return "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84" },
+		CanApp: func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.app },
 	}, d
 }
 
@@ -47,7 +46,7 @@ func (d *door) last(t *testing.T) wire.Settled {
 	return d.settled[0]
 }
 
-var send = Request{Agent: "apple", Kind: Send, To: []string{"cqse-teamscale"}, Text: "hi"}
+var send = Request{Agent: "apple", Session: "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84", Kind: Send, To: []string{"cqse-teamscale"}, Text: "hi"}
 
 type result struct {
 	ok  bool
@@ -176,9 +175,9 @@ func TestHeldShowsWhatTheFixtureShows(t *testing.T) {
 		if err := json.Unmarshal(data, &want); err != nil {
 			t.Fatal(err)
 		}
-		r := Request{Agent: want.Agent, Kind: Kind(want.Kind), To: want.To, Text: want.Text, Metadata: want.Metadata, Person: want.Person, Space: want.Workspace, Filters: want.Filters}
+		r := Request{Agent: want.Agent, Session: want.SessionID, Kind: Kind(want.Kind), To: want.To, Text: want.Text, Metadata: want.Metadata, Person: want.Person, Space: want.Workspace, Filters: want.Filters}
 		got := pending(r, r.Reason(), want.TouchID)
-		got.ID, got.SessionID = want.ID, want.SessionID
+		got.ID = want.ID
 		g, _ := json.Marshal(got)
 		w, _ := json.Marshal(want)
 		if string(g) != string(w) {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Spanwire/station/station/internal/actions"
+	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/clones"
 	"github.com/Spanwire/station/station/internal/config"
@@ -82,8 +83,13 @@ func Run(ctx context.Context, cfg config.Config, name, version string, log *slog
 	p.Actions.Changed = l.Changed
 	p.Actions.Log = log
 	var d *driver.Driver
-	front, local := frontDoor(cfg, name, version, p, l, func() *wire.DrivenStation { return d.Station() }, log)
-	d = Driver(ctx, cfg, version, client, l.Nudge, local, log)
+	held := approvals(cfg)
+	front, local := frontDoor(cfg, name, version, p, l, func() *wire.DrivenStation { return d.Station() }, held, log)
+	var ap approval.Approver
+	if held != nil {
+		ap = held
+	}
+	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
 	// a /clear from Remote Control or the terminal only rewrites the process's session file (ADR 0016)
 	l.Watch = func(ctx context.Context, notify func(fresh bool)) error {

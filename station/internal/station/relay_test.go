@@ -17,18 +17,19 @@ import (
 // with its own handle on the station's socket, and never the token (ADR 0024).
 func TestRelayOnlyWhereApproved(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if relayFor(context.Background(), config.Config{DataDir: t.TempDir()}, "test", log) != nil {
+	if relayFor(context.Background(), config.Config{DataDir: t.TempDir()}, "test", nil, log) != nil {
 		t.Fatal("a relay on a station that doesn't approve")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cfg := config.Config{DataDir: t.TempDir(), URL: "https://spanwire.example", Approve: true}
-	hook := relayFor(ctx, cfg, "test", log)
+	hook := relayFor(ctx, cfg, "test", approvals(cfg), log)
 	token := "sw_ExampleSessionTokenNotRealDDDD"
-	a, releaseA := hook("apple", wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: token})
-	b, releaseB := hook("cqse", wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: token})
-	defer releaseA()
-	defer releaseB()
+	a, relA := hook("apple", wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: token})
+	b, relB := hook("cqse", wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: token})
+	defer relA.Release()
+	defer relB.Release()
+	relA.Bind("8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84")
 	exe, _ := os.Executable()
 	if a.Command != exe || len(a.Args) != 1 || a.Args[0] != "mcp" || a.Env[relay.EnvSocket] != RelayPath(cfg) {
 		t.Errorf("%+v", a)

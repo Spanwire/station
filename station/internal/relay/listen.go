@@ -36,6 +36,16 @@ func (g *Registry) Add(a Agent) string {
 	return h
 }
 
+// Bind names the session a handle serves, once its id is known.
+func (g *Registry) Bind(h, sessionID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if a, ok := g.m[h]; ok {
+		a.SessionID = sessionID
+		g.m[h] = a
+	}
+}
+
 // Remove forgets a handle, when its session ends.
 func (g *Registry) Remove(h string) {
 	g.mu.Lock()

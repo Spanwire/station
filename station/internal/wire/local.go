@@ -114,6 +114,7 @@ type Pending struct {
 	Person    string            `json:"person,omitempty"`
 	Workspace string            `json:"workspace,omitempty"`
 	Text      string            `json:"text"`
+	InReplyTo string            `json:"inReplyTo,omitempty"` // a send: the message it answers, apart from the text
 	Metadata  json.RawMessage   `json:"metadata,omitempty"`
 	Filters   map[string]string `json:"filters,omitempty"`
 	Reason    string            `json:"reason"`

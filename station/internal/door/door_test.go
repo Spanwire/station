@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/actions"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -39,15 +40,17 @@ func (v verdict) Verify(*net.UnixConn) error { return v.err }
 
 // recorder answers every action ok and records the commands it got.
 type recorder struct {
-	mu   sync.Mutex
-	got  []wire.Command
-	null bool
+	mu     sync.Mutex
+	got    []wire.Command
+	agents []string // the agent each command's start was named for
+	null   bool
 }
 
-func (r *recorder) Do(_ context.Context, c wire.Command) wire.Result {
+func (r *recorder) Do(ctx context.Context, c wire.Command) wire.Result {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.got = append(r.got, c)
+	r.agents = append(r.agents, actions.ReachableFrom(ctx))
 	if r.null {
 		return wire.OkNull()
 	}
@@ -61,7 +64,7 @@ func (r *recorder) commands() []wire.Command {
 }
 
 // open starts a door with v in a short temporary folder (a socket path is limited to about 100 bytes).
-func open(t *testing.T, v Verifier, do Doer, logs io.Writer) (*Server, string) {
+func open(t *testing.T, v Verifier, do Doer, logs io.Writer, opts ...func(*Server)) (*Server, string) {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "door")
 	if err != nil {
@@ -75,6 +78,9 @@ func open(t *testing.T, v Verifier, do Doer, logs io.Writer) (*Server, string) {
 		},
 		Sessions: func(context.Context) wire.Snapshot { return wire.Snapshot{Sessions: []wire.Session{{SessionID: "s1"}}} },
 		Actions:  do, Verify: v, Log: slog.New(slog.NewTextHandler(logs, nil)),
+	}
+	for _, o := range opts {
+		o(s)
 	}
 	l, err := s.Listen()
 	if err != nil {

@@ -17,11 +17,10 @@ var ErrSettled = errors.New("settled already")
 // pending and asks Touch ID at the same time; the first answer settles it and ends the other. It fails closed: with
 // neither Touch ID nor an app that can approve, nothing is held and the answer is ErrUnavailable.
 type Held struct {
-	TouchID   Approver                  // nil where the station has none
-	Show      func(wire.Pending)        // to the app: a request is held
-	Settle    func(wire.Settled)        // to the app: it is settled
-	CanApp    func() bool               // an app that can approve is connected
-	SessionOf func(agent string) string // the running session working as the agent
+	TouchID Approver           // nil where the station has none
+	Show    func(wire.Pending) // to the app: a request is held
+	Settle  func(wire.Settled) // to the app: it is settled
+	CanApp  func() bool        // an app that can approve is connected
 
 	mu   sync.Mutex
 	open map[string]*hold
@@ -57,9 +56,6 @@ func (h *Held) Approve(ctx context.Context, r Request) (bool, error) {
 		return false, fmt.Errorf("%w: open Spanwire to approve it", ErrUnavailable)
 	}
 	x := &hold{p: pending(r, reason, touch), touchID: touch, verdict: make(chan settled, 1)}
-	if h.SessionOf != nil {
-		x.p.SessionID = h.SessionOf(r.Agent)
-	}
 	h.mu.Lock()
 	if h.open == nil {
 		h.open = map[string]*hold{}
@@ -162,9 +158,9 @@ func outcome(ok bool) string {
 
 // pending is r as the app shows it: everything that would leave, and the reason Touch ID shows.
 func pending(r Request, reason string, touch bool) wire.Pending {
-	p := wire.Pending{Type: wire.FramePending, ID: newID(), Agent: r.Agent, Kind: string(r.Kind), Text: r.Text, Reason: reason, TouchID: touch}
+	p := wire.Pending{Type: wire.FramePending, ID: newID(), SessionID: r.Session, Agent: r.Agent, Kind: string(r.Kind), Text: r.Text, Reason: reason, TouchID: touch}
 	if r.Kind == Send {
-		p.To, p.Person, p.Workspace, p.Metadata = r.To, r.Person, r.Space, r.Metadata
+		p.To, p.Person, p.Workspace, p.InReplyTo, p.Metadata = r.To, r.Person, r.Space, r.InReplyTo, r.Metadata
 	} else {
 		p.Filters = r.Filters
 	}

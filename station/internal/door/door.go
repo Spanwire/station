@@ -20,12 +20,25 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/actions"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
 // Verifier decides whether the peer of a connection may use the door.
 type Verifier interface {
 	Verify(c *net.UnixConn) error
+}
+
+// Approvals are the sends and searches a station set to approve holds for the person (door protocol 3).
+type Approvals interface {
+	Answer(id string, ok bool) error
+	Open() []wire.Pending
+	AppGone()
+}
+
+// signatureChecker is a Verifier that lets in only a peer whose code signature it checked: only such a peer approves.
+type signatureChecker interface {
+	ChecksSignature() bool
 }
 
 // Doer carries out an action, as for a command of the hub.
@@ -39,22 +52,28 @@ const MaxFrame = 2 << 20
 // writeTimeout is how long writing one frame to an app may take before it is dropped.
 const writeTimeout = 5 * time.Second
 
-// Server is the door. Hello and Sessions say what a new connection gets first.
+// Server is the door. Hello and Sessions say what a new connection gets first. Approvals, on a station set to
+// approve, are answered here, never by the hub; Reachable lets a start name the agent its session works as, on a
+// presence station only.
 type Server struct {
-	Path     string
-	Hello    func() wire.Hello
-	Sessions func(ctx context.Context) wire.Snapshot
-	Actions  Doer
-	Verify   Verifier
-	Log      *slog.Logger
+	Path      string
+	Hello     func() wire.Hello
+	Sessions  func(ctx context.Context) wire.Snapshot
+	Actions   Doer
+	Verify    Verifier
+	Approvals Approvals
+	Reachable bool
+	Log       *slog.Logger
 
-	mu    sync.Mutex
-	conns map[*conn]bool
+	mu        sync.Mutex
+	conns     map[*conn]bool
+	approvers int
 }
 
 type conn struct {
-	c  *net.UnixConn
-	mu sync.Mutex
+	c        *net.UnixConn
+	mu       sync.Mutex
+	approves bool // its peer's code signature was checked: it may approve
 }
 
 // Listen opens the socket: its folder only the station's user can open (0700), the socket 0600. A socket left
@@ -132,22 +151,23 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 		return
 	}
 	c := &conn{c: uc}
-	s.mu.Lock()
-	if s.conns == nil {
-		s.conns = map[*conn]bool{}
+	if sc, ok := s.Verify.(signatureChecker); ok && sc.ChecksSignature() && s.Approvals != nil {
+		c.approves = true
 	}
-	s.conns[c] = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.conns, c)
-		s.mu.Unlock()
-	}()
+	s.join(c)
+	defer s.leave(c)
 	if err := c.write(s.Hello()); err != nil {
 		return
 	}
 	if err := c.write(wire.SessionsFrame{Type: wire.FrameSessions, Snapshot: s.Sessions(ctx)}); err != nil {
 		return
+	}
+	if s.Approvals != nil {
+		for _, p := range s.Approvals.Open() {
+			if err := c.write(p); err != nil {
+				return
+			}
+		}
 	}
 	sc := bufio.NewScanner(uc)
 	sc.Buffer(make([]byte, 64<<10), MaxFrame)
@@ -166,29 +186,65 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = c.write(s.answer(ctx, r))
+			_ = c.write(s.answer(ctx, c, r))
 		}()
 	}
 }
 
+// join counts a connection in, and an app that may approve among the approvers.
+func (s *Server) join(c *conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conns == nil {
+		s.conns = map[*conn]bool{}
+	}
+	s.conns[c] = true
+	if c.approves {
+		s.approvers++
+	}
+}
+
+// leave counts a connection out; when the last app that could approve leaves, what only it could answer is refused.
+func (s *Server) leave(c *conn) {
+	s.mu.Lock()
+	delete(s.conns, c)
+	gone := false
+	if c.approves {
+		s.approvers--
+		gone = s.approvers == 0
+	}
+	s.mu.Unlock()
+	if gone {
+		s.Approvals.AppGone()
+	}
+}
+
+// CanApprove says whether an app that may approve is connected now.
+func (s *Server) CanApprove() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.approvers > 0
+}
+
 // answer carries out one request, or refuses what the door doesn't carry.
-func (s *Server) answer(ctx context.Context, r wire.LocalRequest) wire.LocalResponse {
+func (s *Server) answer(ctx context.Context, c *conn, r wire.LocalRequest) wire.LocalResponse {
 	refuse := func(text string) wire.LocalResponse {
 		return wire.LocalResponse{Type: wire.FrameResponse, ID: r.ID, Error: "refused: " + text}
 	}
 	if !wire.LocalActions[r.Action] {
 		return refuse(fmt.Sprintf("the local door doesn't carry %q", r.Action))
 	}
+	if r.Action == wire.ActionApprove || r.Action == wire.ActionRefuse {
+		return s.settle(c, r)
+	}
 	if r.Action == wire.ActionStart || r.Action == wire.ActionTakeOver {
-		var args map[string]json.RawMessage
-		if err := json.Unmarshal(r.Args, &args); err != nil {
-			return refuse(r.Action + " takes an object")
+		args, name, why := s.startArgs(r)
+		if why != "" {
+			return refuse(why)
 		}
-		// Go's JSON decoding matches field names case-insensitively, so "MCP" would reach the action's mcp too.
-		for key := range args {
-			if strings.EqualFold(key, "mcp") {
-				return refuse(r.Action + " through the local door takes no mcp: a session gets Spanwire only from the hub")
-			}
+		r.Args = args
+		if name != "" {
+			ctx = actions.WithReachableAs(ctx, name)
 		}
 	}
 	res := s.Actions.Do(ctx, wire.Command{ID: r.ID, Action: r.Action, Args: r.Args})
@@ -202,6 +258,75 @@ func (s *Server) answer(ctx context.Context, r wire.LocalRequest) wire.LocalResp
 	}
 	return out
 }
+
+// startArgs checks a start's or take_over's args: no mcp, and reachableAs, the agent a start's session works as, only
+// on a presence station and for a driven session. It returns the args without reachableAs, and the agent's name.
+func (s *Server) startArgs(r wire.LocalRequest) (json.RawMessage, string, string) {
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(r.Args, &args); err != nil {
+		return nil, "", r.Action + " takes an object"
+	}
+	// Go's JSON decoding matches field names case-insensitively, so "MCP" would reach the action's mcp too.
+	for key := range args {
+		if strings.EqualFold(key, "mcp") {
+			return nil, "", r.Action + " through the local door takes no mcp: a session gets Spanwire only from the hub"
+		}
+		if strings.EqualFold(key, "reachableAs") && (key != "reachableAs" || r.Action != wire.ActionStart) {
+			return nil, "", "only start takes reachableAs, spelt so"
+		}
+	}
+	raw, ok := args["reachableAs"]
+	if !ok {
+		return r.Args, "", ""
+	}
+	if !s.Reachable {
+		return nil, "", "not presence: only a presence station's sessions are reachable as an agent named here"
+	}
+	var name string
+	var driven struct {
+		Driven bool `json:"driven"`
+	}
+	_ = json.Unmarshal(r.Args, &driven)
+	if err := json.Unmarshal(raw, &name); err != nil || strings.TrimSpace(name) == "" || len([]rune(name)) > 200 || !driven.Driven {
+		return nil, "", "reachableAs is an agent's name, of a driven session"
+	}
+	delete(args, "reachableAs")
+	out, err := json.Marshal(args)
+	if err != nil {
+		return nil, "", err.Error()
+	}
+	return out, strings.TrimSpace(name), ""
+}
+
+// settle answers a held send or search: approve only from an app whose signature the door checked; refuse from any.
+func (s *Server) settle(c *conn, r wire.LocalRequest) wire.LocalResponse {
+	refuse := func(text string) wire.LocalResponse {
+		return wire.LocalResponse{Type: wire.FrameResponse, ID: r.ID, Error: "refused: " + text}
+	}
+	if s.Approvals == nil {
+		return refuse("this station holds nothing for approval")
+	}
+	var a wire.ApprovalArgs
+	dec := json.NewDecoder(bytes.NewReader(r.Args))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&a); err != nil || a.ID == "" {
+		return refuse(r.Action + " takes { id }")
+	}
+	ok := r.Action == wire.ActionApprove
+	if ok && !c.approves {
+		return refuse("only Spanwire's signed app approves")
+	}
+	if err := s.Approvals.Answer(a.ID, ok); err != nil {
+		return refuse(err.Error())
+	}
+	return wire.LocalResponse{Type: wire.FrameResponse, ID: r.ID, OK: true, Result: json.RawMessage("{}")}
+}
+
+// ShowPending tells every app of a send or search held for approval.
+func (s *Server) ShowPending(p wire.Pending) { s.Broadcast(p) }
+
+// ShowSettled tells every app how a held one ended.
+func (s *Server) ShowSettled(x wire.Settled) { s.Broadcast(x) }
 
 // Broadcast sends a frame to every app connected; one that doesn't take it in time is dropped.
 func (s *Server) Broadcast(frame any) {

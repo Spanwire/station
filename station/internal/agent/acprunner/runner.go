@@ -31,9 +31,28 @@ type Config struct {
 	// servers and settings go as flags (ADR 0023). Nil: never read, always over stdin.
 	ClaudeVersion func(ctx context.Context) (string, error)
 	// Relay, on a station that approves what its sessions send (ADR 0024), keeps a session's token and gives the
-	// session a stdio server in place of Spanwire's, and a release for when the session ends. Nil: the session reaches
-	// Spanwire itself.
-	Relay func(name string, m wire.SessionMCP) (Stdio, func())
+	// session a stdio server in place of Spanwire's; the session's id is bound to it once known, and it is released
+	// when the session ends. Nil: the session reaches Spanwire itself.
+	Relay func(name string, m wire.SessionMCP) (Stdio, Relayed)
+}
+
+// Relayed is a session's place in the relay: Bind names its session once the adapter gave the id, so what it holds
+// for the person says which session asks (door protocol 3); Release ends it.
+type Relayed struct {
+	Bind    func(sessionID string)
+	Release func()
+}
+
+func (r Relayed) bind(id string) {
+	if r.Bind != nil {
+		r.Bind(id)
+	}
+}
+
+func (r Relayed) release() {
+	if r.Release != nil {
+		r.Release()
+	}
 }
 
 // Stdio is an MCP server a session runs as a command.
@@ -142,8 +161,8 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 		return nil, err
 	}
 	d := r.deliveryFor(ctx, spec.MCP)
-	servers, release := r.servers(spec.AgentName, spec.MCP, &d)
-	return r.launch(ctx, "new-"+randomHex(8), "", dir, d, release, func(s *session) error {
+	servers, rel := r.servers(spec.AgentName, spec.MCP, &d)
+	return r.launch(ctx, "new-"+randomHex(8), "", dir, d, rel, func(s *session) error {
 		var res struct {
 			SessionID string     `json:"sessionId"`
 			Modes     *modeState `json:"modes"`
@@ -160,14 +179,15 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 }
 
 // launch starts the adapter under key, initializes it and opens the session with handshake; a session that fails
-// to open is closed again. release runs once the session has ended, or failed to start.
-func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, release func(), handshake func(*session) error) (agent.Session, error) {
+// to open is closed again. rel is bound to the session's id once it opened, and released once the session has ended,
+// or failed to start.
+func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, rel Relayed, handshake func(*session) error) (agent.Session, error) {
 	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: r.env(d)})
 	if err != nil {
-		release()
+		rel.release()
 		return nil, err
 	}
-	s := newSessionEnding(proc, key, id, release)
+	s := newSessionEnding(proc, key, id, rel.release)
 	err = s.initialize(ctx, r.cfg.Version)
 	if err == nil {
 		err = handshake(s)
@@ -176,6 +196,7 @@ func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, re
 		_ = s.Close(context.WithoutCancel(ctx))
 		return nil, err
 	}
+	rel.bind(s.ID())
 	return s, nil
 }
 
@@ -189,8 +210,8 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 		return nil, err
 	}
 	d := r.deliveryFor(ctx, spec.MCP)
-	servers, release := r.servers(spec.AgentName, spec.MCP, &d)
-	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, d, release, func(s *session) error {
+	servers, rel := r.servers(spec.AgentName, spec.MCP, &d)
+	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, d, rel, func(s *session) error {
 		var res struct {
 			Modes *modeState `json:"modes"`
 		}
@@ -236,12 +257,12 @@ func (r *runner) sessionParams(p map[string]any, d delivery) map[string]any {
 
 // servers is a session's MCP servers and what to release once it ends: the relay's, which keeps the token out of the
 // adapter's environment, or Spanwire's own.
-func (r *runner) servers(name string, m *wire.SessionMCP, d *delivery) ([]any, func()) {
+func (r *runner) servers(name string, m *wire.SessionMCP, d *delivery) ([]any, Relayed) {
 	if m == nil || r.cfg.Relay == nil {
-		return mcpServers(m, *d), func() {}
+		return mcpServers(m, *d), Relayed{}
 	}
 	d.token = ""
-	st, release := r.cfg.Relay(name, *m)
+	st, rel := r.cfg.Relay(name, *m)
 	env := make([]map[string]string, 0, len(st.Env))
 	for _, k := range slices.Sorted(maps.Keys(st.Env)) {
 		env = append(env, map[string]string{"name": k, "value": st.Env[k]})
@@ -250,7 +271,7 @@ func (r *runner) servers(name string, m *wire.SessionMCP, d *delivery) ([]any, f
 	if args == nil {
 		args = []string{}
 	}
-	return []any{map[string]any{"name": MCPServerName, "command": st.Command, "args": args, "env": env}}, release
+	return []any{map[string]any{"name": MCPServerName, "command": st.Command, "args": args, "env": env}}, rel
 }
 
 // mcpServers is Spanwire's MCP server for a session; as a flag, its header names TokenEnv instead of holding the

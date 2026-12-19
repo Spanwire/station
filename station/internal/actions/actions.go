@@ -274,7 +274,7 @@ func (a *Actions) start(ctx context.Context, args wire.StartArgs) (wire.StartRes
 		if a.Driven == nil {
 			return wire.StartResult{}, errNotDriving
 		}
-		args.Name = name
+		args.Name, args.Agent = name, ReachableFrom(ctx)
 		return a.Driven.Start(ctx, args)
 	}
 	var mcp *claude.MCP
@@ -526,4 +526,18 @@ func (a *Actions) killTmux(ctx context.Context, name string) error {
 		return err
 	}
 	return a.Tmux.Kill(ctx, name, procs)
+}
+
+type reachableKey struct{}
+
+// WithReachableAs carries the agent the person named for a start through the local door (door protocol 3) to the
+// start: never from the hub, whose start args have no such field.
+func WithReachableAs(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, reachableKey{}, name)
+}
+
+// ReachableFrom is the agent WithReachableAs carries; "" when none.
+func ReachableFrom(ctx context.Context) string {
+	name, _ := ctx.Value(reachableKey{}).(string)
+	return name
 }

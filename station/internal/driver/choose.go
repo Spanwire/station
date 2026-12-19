@@ -32,7 +32,7 @@ type RunnerConfig struct {
 	// ClaudeVersion reads Claude's version; the ACP runner hands an old one its MCP servers and settings as flags (ADR 0023)
 	ClaudeVersion func(ctx context.Context) (string, error)
 	// Relay, on a station set to approve, keeps each session's token and serves its Spanwire MCP server (ADR 0024)
-	Relay func(name string, m wire.SessionMCP) (acprunner.Stdio, func())
+	Relay func(name string, m wire.SessionMCP) (acprunner.Stdio, acprunner.Relayed)
 }
 
 // Agents builds the stream-json runner and says which runner new sessions start with: stream-json when the config

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/appstop"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/config"
@@ -27,7 +28,8 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 // by the station itself (they then end with it), and they run through the ACP adapter when it can run, else
 // stream-json.
 // local, when not nil, gets driven sessions' messages too: the local door's.
-func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, log *slog.Logger) *driver.Driver {
+// ap asks the person before a session's send or search leaves, on a station set to approve.
+func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, ap approval.Approver, log *slog.Logger) *driver.Driver {
 	sp := spawner(ctx, cfg, log)
 	env := append([]string{}, cfg.ClaudeEnv()...)
 	if cfg.Path != "" {
@@ -37,7 +39,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
 		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version,
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
-		Relay:         relayFor(ctx, cfg, version, log)}
+		Relay:         relayFor(ctx, cfg, version, ap, log)}
 	if exe, err := os.Executable(); err == nil {
 		rc.Settings = appstop.Settings(exe, stopDir)
 	} else {
