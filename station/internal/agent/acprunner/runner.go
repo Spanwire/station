@@ -30,6 +30,9 @@ type Config struct {
 	ClaudeVersion func(ctx context.Context) (string, error)
 }
 
+// VersionTimeout bounds reading Claude's version at a start or resume; a read that takes longer keeps stdin.
+var VersionTimeout = 30 * time.Second
+
 // HandshakeTimeout bounds each of the station's own requests at start and resume.
 var HandshakeTimeout = 60 * time.Second
 
@@ -58,11 +61,13 @@ type delivery struct {
 }
 
 // deliveryFor reads Claude's version and says how the session's MCP servers and settings reach it. A version it
-// can't read keeps stdin, where the adapter's own error says what is wrong.
+// can't read in VersionTimeout keeps stdin, where the adapter's own error says what is wrong.
 func (r *runner) deliveryFor(ctx context.Context, mcp *wire.SessionMCP) delivery {
 	if r.cfg.Claude == "" || r.cfg.ClaudeVersion == nil {
 		return delivery{}
 	}
+	ctx, cancel := context.WithTimeout(ctx, VersionTimeout)
+	defer cancel()
 	out, err := r.cfg.ClaudeVersion(ctx)
 	if err != nil {
 		return delivery{}

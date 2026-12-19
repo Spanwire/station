@@ -324,6 +324,7 @@ func TestOldClaudeGetsFlagsWithTheTokenOnlyInTheEnvironment(t *testing.T) {
 		{"2.1.328 (Claude Code)", nil, false},
 		{"2.1.353 (Claude Code)", nil, false},
 		{"", errors.New("no claude"), false},
+		{"", context.DeadlineExceeded, false},
 	} {
 		f := setup(t)
 		exe, _ := os.Executable()
@@ -338,15 +339,17 @@ func TestOldClaudeGetsFlagsWithTheTokenOnlyInTheEnvironment(t *testing.T) {
 		}
 		closeSession(t, s)
 		proc, _ := os.ReadFile(f.log + fakeagent.ProcSuffix)
-		inEnv := strings.Contains(string(proc), TokenEnv+"="+token)
 		r, err := f.runner.Resume(ctx, agent.ResumeSpec{SessionID: s.ID(), Folder: f.root, Mode: "default", MCP: mcp})
 		if err != nil {
 			t.Fatal(err)
 		}
 		closeSession(t, r)
 		cancel()
-		if inEnv != c.flags || strings.Count(string(proc), token) > btoi(c.flags) {
-			t.Errorf("%q: the adapter's argv and environment %s", c.version, proc)
+		resumed, _ := os.ReadFile(f.log + fakeagent.ProcSuffix)
+		for name, p := range map[string]string{"start": string(proc), "resume": string(resumed)} {
+			if strings.Contains(p, TokenEnv+"="+token) != c.flags || strings.Count(p, token) > btoi(c.flags) {
+				t.Errorf("%q: the adapter's argv and environment at %s: %s", c.version, name, p)
+			}
 		}
 		got := f.received(t)
 		for _, name := range []string{"session/new", "session/resume"} {
@@ -369,4 +372,24 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// A claude --version that hangs holds a start no longer than VersionTimeout, and the session keeps stdin.
+func TestVersionReadIsBounded(t *testing.T) {
+	defer func(d time.Duration) { VersionTimeout = d }(VersionTimeout)
+	VersionTimeout = 50 * time.Millisecond
+	r := &runner{cfg: Config{Claude: "/usr/local/bin/claude", ClaudeVersion: func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}}}
+	done := make(chan delivery, 1)
+	go func() { done <- r.deliveryFor(context.Background(), &wire.SessionMCP{Token: "sw_x"}) }()
+	select {
+	case d := <-done:
+		if d.flags || d.token != "" {
+			t.Fatalf("a timed-out read: %+v", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the version read isn't bounded")
+	}
 }
