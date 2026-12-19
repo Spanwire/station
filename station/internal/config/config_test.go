@@ -356,3 +356,19 @@ func TestLookPathIn(t *testing.T) {
 }
 
 func intp(n int) *int { return &n }
+
+// approve needs something to approve (not local) and a platform that can ask the person (ADR 0024).
+func TestValidate_Approve(t *testing.T) {
+	defer func(v bool) { CanApprove = v }(CanApprove)
+	CanApprove = true
+	if err := (Config{URL: "https://x", Token: "sta_x", Boundary: wire.PresenceOnly, Approve: true}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Config{Boundary: wire.Local, Approve: true}).Validate(); err == nil {
+		t.Fatal("approve on a local station")
+	}
+	CanApprove = false
+	if err := (Config{URL: "https://x", Token: "sta_x", Boundary: wire.PresenceOnly, Approve: true}).Validate(); err == nil {
+		t.Fatal("approve where nobody can be asked")
+	}
+}

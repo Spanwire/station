@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/Spanwire/station/station/internal/wire"
@@ -53,6 +54,9 @@ type Config struct {
 	Runner               string `json:"runner,omitempty"`  // "" (ACP when it can run), "acp" or "stream-json"
 	Node                 string `json:"node,omitempty"`    // node, for the ACP adapter; found at install
 	DataDir              string `json:"dataDir,omitempty"` // the registry of driven sessions, the adapter, the supervisor's socket
+	// Approve keeps the tokens of the sessions' agents in the station and asks the person (Touch ID, or Spanwire's
+	// app) before a message or a search leaves; fails closed when nobody can (ADR 0024). macOS only.
+	Approve bool `json:"approve,omitempty"`
 }
 
 // Redacted is the configuration with the token cut to its prefix, for printing.
@@ -151,6 +155,9 @@ func (c Config) TokenPrefix() string {
 	return c.Token[len(prefix) : len(prefix)+8]
 }
 
+// CanApprove is whether this platform can ask its person before a message leaves (ADR 0024): macOS.
+var CanApprove = runtime.GOOS == "darwin"
+
 // Bound is the station's boundary, connected when the configuration names none.
 func (c Config) Bound() wire.Boundary {
 	if c.Boundary == "" {
@@ -167,6 +174,9 @@ func (c Config) Validate() error {
 		if c.Token != "" || c.URL != "" {
 			return errors.New("boundary local: the station never connects, so it holds no token and no Spanwire address")
 		}
+		if c.Approve {
+			return errors.New("approve: a local station's sessions send nothing, so there is nothing to approve")
+		}
 		return c.validateDriven()
 	default:
 		return fmt.Errorf("boundary %q: use connected, presence or local", c.Boundary)
@@ -179,6 +189,9 @@ func (c Config) Validate() error {
 	}
 	if err := c.validateDriven(); err != nil {
 		return err
+	}
+	if c.Approve && !CanApprove {
+		return errors.New("approve: this platform can't ask its person (Touch ID or Spanwire's app), so a session's messages couldn't be approved")
 	}
 	return CheckURL(c.URL, c.AllowHTTP)
 }

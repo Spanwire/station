@@ -97,6 +97,8 @@ func main() {
 		err = sessionsCmd(args)
 	case "check":
 		err = checkCmd(args, os.Stdout)
+	case "mcp": // Spanwire's MCP server in a session of a station set to approve (ADR 0024), not for people
+		err = mcpCmd(os.Stdin, os.Stdout)
 	case appstop.Command: // the driven sessions' UserPromptSubmit hook (ADR 0022), not for people
 		err = appStopCmd(args, os.Stdin, os.Stdout)
 	case "version", "--version", "-v":
