@@ -227,7 +227,9 @@ func TestRefusedRequests(t *testing.T) {
 	c := dial(t, path)
 	c.frame(t)
 	c.frame(t)
-	for _, line := range [][]byte{fixture(t, "request-refused-mcp.json"), fixture(t, "request-refused-take-over-mcp.json"), fixture(t, "request-refused-action.json"), []byte("{\"type\":\"hello\"}\n")} {
+	// "MCP" is refused as "mcp" is: Go decodes it into the same field.
+	upper := bytes.Replace(fixture(t, "request-refused-take-over-mcp.json"), []byte(`"mcp"`), []byte(`"MCP"`), 1)
+	for _, line := range [][]byte{fixture(t, "request-refused-mcp.json"), fixture(t, "request-refused-take-over-mcp.json"), upper, fixture(t, "request-refused-action.json"), []byte("{\"type\":\"hello\"}\n")} {
 		if _, err := c.c.Write(line); err != nil {
 			t.Fatal(err)
 		}

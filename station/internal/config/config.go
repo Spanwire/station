@@ -141,7 +141,6 @@ func (c Config) WithDefaults(home string) Config {
 	return c
 }
 
-// Bound is the station's boundary, connected when the configuration names none.
 // TokenPrefix is how the hub's pages name the station's token: the 8 characters after "sta_" (Spanwire's
 // displayPrefix); empty without a token.
 func (c Config) TokenPrefix() string {
@@ -152,6 +151,7 @@ func (c Config) TokenPrefix() string {
 	return c.Token[len(prefix) : len(prefix)+8]
 }
 
+// Bound is the station's boundary, connected when the configuration names none.
 func (c Config) Bound() wire.Boundary {
 	if c.Boundary == "" {
 		return wire.Connected
