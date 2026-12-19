@@ -44,8 +44,8 @@ func relayFor(ctx context.Context, cfg config.Config, version string, log *slog.
 	}()
 	return func(name string, m wire.SessionMCP) (acprunner.Stdio, func()) {
 		h := g.Add(relay.Agent{Name: name, Token: m.Token})
-		return acprunner.Stdio{Command: exe, Args: []string{"mcp"}, Env: map[string]string{relay.EnvSocket: path, relay.EnvHandle: h}},
-			func() { g.Remove(h) }
+		release := func() { g.Remove(h) }
+		return acprunner.Stdio{Command: exe, Args: []string{"mcp"}, Env: map[string]string{relay.EnvSocket: path, relay.EnvHandle: h}}, release
 	}
 }
 

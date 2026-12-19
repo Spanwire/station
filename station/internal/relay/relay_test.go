@@ -71,7 +71,10 @@ func session(t *testing.T, ap approval.Approver) (*fakeHub, func(method string, 
 	client, station := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = r.Serve(ctx, station, Agent{Name: "apple-keynote", Token: token}, "test") }()
-	t.Cleanup(func() { cancel(); client.Close() })
+	t.Cleanup(func() {
+		cancel()
+		client.Close()
+	})
 	rd := bufio.NewReader(client)
 	n := 0
 	return hub, func(method string, params any) map[string]any {

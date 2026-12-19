@@ -107,70 +107,17 @@ func (r *Relay) Call(ctx context.Context, a Agent, name string, args json.RawMes
 	return string(out), nil
 }
 
-// guard checks the free-text arguments and asks the person for a send or a search.
+// guard checks what the arguments name and asks the person for a send or a search.
 func (r *Relay) guard(ctx context.Context, a Agent, name string, in map[string]json.RawMessage) error {
-	str := func(k string) string {
-		var s string
-		_ = json.Unmarshal(in[k], &s)
-		return s
+	to, err := recipients(name, in)
+	if err != nil {
+		return err
 	}
-	checks := map[string]string{} // argument → what it must name
-	for _, k := range []string{"workspace"} {
-		if _, ok := in[k]; ok {
-			checks[k] = "workspace"
-		}
+	if err := r.checkNames(ctx, a, in, to); err != nil {
+		return err
 	}
-	for _, k := range []string{"person", "with_person"} {
-		if _, ok := in[k]; ok {
-			checks[k] = "person"
-		}
-	}
-	if _, ok := in["with_agent"]; ok {
-		checks["with_agent"] = "agent"
-	}
-	var to []string
-	if name == "send_message" {
-		if err := json.Unmarshal(in["to"], &to); err != nil {
-			var one string
-			if json.Unmarshal(in["to"], &one) != nil || one == "" {
-				return Refused{"to must name an agent"}
-			}
-			to = []string{one}
-		}
-	}
-	if len(checks) > 0 || len(to) > 0 {
-		k, err := r.known(ctx, a)
-		if err != nil {
-			return err
-		}
-		for arg, kind := range checks {
-			if !k[kind][str(arg)] {
-				return Refused{fmt.Sprintf("%s %q names no %s you know", arg, str(arg), kind)}
-			}
-		}
-		for _, n := range to {
-			if !k["agent"][n] {
-				return Refused{fmt.Sprintf("%q is no agent you know (list_agents)", n)}
-			}
-		}
-	}
-	var req approval.Request
-	switch name {
-	case "send_message":
-		text := str("text")
-		if r := str("in_reply_to"); r != "" {
-			text += " (in reply to " + r + ")"
-		}
-		req = approval.Request{Agent: a.Name, Kind: approval.Send, To: to, Text: text, Metadata: in["metadata"]}
-	case "search_messages":
-		filters := map[string]string{}
-		for k := range in {
-			if k != "query" && k != "limit" {
-				filters[k] = str(k)
-			}
-		}
-		req = approval.Request{Agent: a.Name, Kind: approval.Search, Text: str("query"), Filters: filters}
-	default:
+	req, ask := request(a, name, in, to)
+	if !ask {
 		return nil
 	}
 	ok, err := r.Approve.Approve(ctx, req)
@@ -183,6 +130,81 @@ func (r *Relay) guard(ctx context.Context, a Agent, name string, in map[string]j
 		return Refused{"the person refused it"}
 	}
 	return nil
+}
+
+// str is the string argument k, "" when it is none.
+func str(in map[string]json.RawMessage, k string) string {
+	var s string
+	_ = json.Unmarshal(in[k], &s)
+	return s
+}
+
+// recipients is a send's to, one name or several.
+func recipients(name string, in map[string]json.RawMessage) ([]string, error) {
+	if name != "send_message" {
+		return nil, nil
+	}
+	var to []string
+	if json.Unmarshal(in["to"], &to) == nil {
+		return to, nil
+	}
+	one := str(in, "to")
+	if one == "" {
+		return nil, Refused{"to must name an agent"}
+	}
+	return []string{one}, nil
+}
+
+// named is which argument must name which kind of entity the agent knows.
+var named = map[string]string{"workspace": "workspace", "person": "person", "with_person": "person", "with_agent": "agent"}
+
+// checkNames refuses an argument or recipient that names nothing the agent knows: free text never leaves in one.
+func (r *Relay) checkNames(ctx context.Context, a Agent, in map[string]json.RawMessage, to []string) error {
+	checks := map[string]string{}
+	for arg, kind := range named {
+		if _, ok := in[arg]; ok {
+			checks[arg] = kind
+		}
+	}
+	if len(checks) == 0 && len(to) == 0 {
+		return nil
+	}
+	k, err := r.known(ctx, a)
+	if err != nil {
+		return err
+	}
+	for arg, kind := range checks {
+		if v := str(in, arg); !k[kind][v] {
+			return Refused{fmt.Sprintf("%s %q names no %s you know", arg, v, kind)}
+		}
+	}
+	for _, n := range to {
+		if !k["agent"][n] {
+			return Refused{fmt.Sprintf("%q is no agent you know (list_agents)", n)}
+		}
+	}
+	return nil
+}
+
+// request is what the person approves for a send or a search; false for a tool that sends nothing.
+func request(a Agent, name string, in map[string]json.RawMessage, to []string) (approval.Request, bool) {
+	switch name {
+	case "send_message":
+		text := str(in, "text")
+		if re := str(in, "in_reply_to"); re != "" {
+			text += " (in reply to " + re + ")"
+		}
+		return approval.Request{Agent: a.Name, Kind: approval.Send, To: to, Text: text, Metadata: in["metadata"]}, true
+	case "search_messages":
+		filters := map[string]string{}
+		for k := range in {
+			if k != "query" && k != "limit" {
+				filters[k] = str(in, k)
+			}
+		}
+		return approval.Request{Agent: a.Name, Kind: approval.Search, Text: str(in, "query"), Filters: filters}, true
+	}
+	return approval.Request{}, false
 }
 
 // known is what a's arguments may name: its workspaces (by name or id), the agents in them and their persons.

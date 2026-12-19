@@ -412,8 +412,12 @@ func TestRelayedSessionNeverHoldsTheToken(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				got = append(got, name+" "+m.Token)
-				return Stdio{Command: "/opt/station", Args: []string{"mcp"}, Env: map[string]string{"SPANWIRE_RELAY_HANDLE": "h1"}},
-					func() { mu.Lock(); released++; mu.Unlock() }
+				release := func() {
+					mu.Lock()
+					released++
+					mu.Unlock()
+				}
+				return Stdio{Command: "/opt/station", Args: []string{"mcp"}, Env: map[string]string{"SPANWIRE_RELAY_HANDLE": "h1"}}, release
 			}}
 		if old {
 			cfg.ClaudeVersion = func(context.Context) (string, error) { return "2.1.322 (Claude Code)", nil }

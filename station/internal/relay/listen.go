@@ -72,7 +72,10 @@ func (r *Relay) Listen(ctx context.Context, path string, g *Registry, version st
 		l.Close()
 		return err
 	}
-	go func() { <-ctx.Done(); l.Close() }()
+	go func() {
+		<-ctx.Done()
+		l.Close()
+	}()
 	for {
 		c, err := l.Accept()
 		if err != nil {
