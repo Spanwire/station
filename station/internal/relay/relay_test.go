@@ -170,11 +170,12 @@ func TestOverTheHubsLimitsIsRefusedBeforeAsking(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		"text":       {"send_message", map[string]any{"to": "cqse-teamscale", "text": strings.Repeat("é", maxText+1)}},
-		"recipients": {"send_message", map[string]any{"to": many, "text": "hi"}},
-		"recipient":  {"send_message", map[string]any{"to": strings.Repeat("a", maxName+1), "text": "hi"}},
-		"query":      {"search_messages", map[string]any{"query": strings.Repeat("q", maxQuery+1)}},
-		"reason":     {"send_message", map[string]any{"to": "cqse-teamscale", "text": strings.Repeat("\x01", maxText/4), "metadata": map[string]any{"a": strings.Repeat("\x01", 20_000)}}},
+		"text":         {"send_message", map[string]any{"to": "cqse-teamscale", "text": strings.Repeat("é", maxText+1)}},
+		"recipients":   {"send_message", map[string]any{"to": many, "text": "hi"}},
+		"recipient":    {"send_message", map[string]any{"to": strings.Repeat("a", maxName+1), "text": "hi"}},
+		"query":        {"search_messages", map[string]any{"query": strings.Repeat("q", maxQuery+1)}},
+		"emoji reason": {"send_message", map[string]any{"to": "cqse-teamscale", "text": "hi", "metadata": map[string]any{"a": strings.Repeat("😀", 50_001)}}},
+		"reason":       {"send_message", map[string]any{"to": "cqse-teamscale", "text": strings.Repeat("\x01", maxText/4), "metadata": map[string]any{"a": strings.Repeat("\x01", 20_000)}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ap := &asked{ok: true}
@@ -210,6 +211,7 @@ func TestNothingLeavesWithoutApproval(t *testing.T) {
 		{"an argument the tool hasn't", &asked{ok: true}, map[string]any{"to": "cqse-teamscale", "text": "hi", "note": "SECRET"}, "send_message", "unknown field"},
 		{"in_reply_to not an id", &asked{ok: true}, map[string]any{"to": "cqse-teamscale", "text": "hi", "in_reply_to": []string{"SECRET"}}, "send_message", "arguments"},
 		{"in_reply_to free text", &asked{ok: true}, map[string]any{"to": "cqse-teamscale", "text": "hi", "in_reply_to": "SECRET"}, "send_message", "a message's id"},
+		{"in_reply_to no UUID version", &asked{ok: true}, map[string]any{"to": "cqse-teamscale", "text": "hi", "in_reply_to": "12345678-1234-0000-0000-123456789012"}, "send_message", "a message's id"},
 		{"limit not a number", &asked{ok: true}, map[string]any{"query": "x", "limit": "SECRET"}, "search_messages", "arguments"},
 		{"since not a time", &asked{ok: true}, map[string]any{"query": "x", "since": "SECRET"}, "search_messages", "a time"},
 		{"all not a boolean", &asked{ok: true}, map[string]any{"all": "SECRET"}, "check_inbox", "arguments"},

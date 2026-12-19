@@ -102,7 +102,9 @@ func (r *recipients) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+// uuidPattern is a message's id as Spanwire's z.uuid() takes it: version 1 to 8 and the RFC 9562 variant, or the nil
+// and max UUIDs; another one would be held for the person, but the app's pending frame refuses it.
+var uuidPattern = regexp.MustCompile(`^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$`)
 
 func prepareSend(a Agent, raw json.RawMessage) (prepared, error) {
 	var in struct {

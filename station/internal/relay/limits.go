@@ -24,9 +24,9 @@ func units(s string) int { return len(utf16.Encode([]rune(s))) }
 
 // fits refuses a request over the hub's limits, naming the first one it breaks.
 func fits(r *approval.Request) error {
-	over := func(what string, n, max int) error {
-		if n > max {
-			return Refused{fmt.Sprintf("%s is longer than %d characters", what, max)}
+	over := func(what string, n, limit int) error {
+		if n > limit {
+			return Refused{fmt.Sprintf("%s is longer than %d characters", what, limit)}
 		}
 		return nil
 	}
@@ -49,7 +49,7 @@ func fits(r *approval.Request) error {
 			}
 		}
 	}
-	checks = append(checks, over("what you would send, as the person reads it,", len([]rune(r.Reason())), maxReason))
+	checks = append(checks, over("what you would send, as the person reads it,", units(r.Reason()), maxReason))
 	for _, err := range checks {
 		if err != nil {
 			return err
