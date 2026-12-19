@@ -258,7 +258,8 @@ func TestNothingLeavesAfterTheSessionEnded(t *testing.T) {
 	defer srv.Close()
 	ap := &late{called: make(chan struct{}), release: make(chan struct{})}
 	r := &Relay{Hub: srv.URL, Approve: ap}
-	client, station := net.Pipe()
+	client, pipe := net.Pipe()
+	station := &ending{Conn: pipe, ended: make(chan struct{})}
 	served := make(chan struct{})
 	go func() {
 		_ = r.Serve(context.Background(), station, Agent{Name: "apple-keynote", Token: token}, "test")
@@ -268,6 +269,8 @@ func TestNothingLeavesAfterTheSessionEnded(t *testing.T) {
 	go func() { _, _ = client.Write(append(line, '\n')) }()
 	<-ap.called
 	client.Close()
+	<-station.ended                   // the relay read the session's end
+	time.Sleep(50 * time.Millisecond) // and ended its calls, as Serve does right after
 	close(ap.release)
 	<-served
 	hub.mu.Lock()
@@ -300,4 +303,19 @@ func TestFollowsNoRedirect(t *testing.T) {
 	if reached {
 		t.Fatal("followed the redirect")
 	}
+}
+
+// ending is a connection that says when a read found its end.
+type ending struct {
+	net.Conn
+	once  sync.Once
+	ended chan struct{}
+}
+
+func (e *ending) Read(p []byte) (int, error) {
+	n, err := e.Conn.Read(p)
+	if err != nil {
+		e.once.Do(func() { close(e.ended) })
+	}
+	return n, err
 }
