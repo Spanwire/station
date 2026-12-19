@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -295,7 +296,7 @@ func TestSettingsInSessionMeta(t *testing.T) {
 	settings := map[string]any{"hooks": map[string]any{}}
 	for _, allow := range []bool{false, true} {
 		r := &runner{cfg: Config{AllowBypass: allow, Settings: settings}}
-		options := r.sessionParams(map[string]any{})["_meta"].(map[string]any)["claudeCode"].(map[string]any)["options"].(map[string]any)
+		options := r.sessionParams(map[string]any{}, delivery{})["_meta"].(map[string]any)["claudeCode"].(map[string]any)["options"].(map[string]any)
 		if _, ok := options["settings"]; !ok {
 			t.Errorf("allowBypass %v: no settings in %v", allow, options)
 		}
@@ -303,7 +304,69 @@ func TestSettingsInSessionMeta(t *testing.T) {
 			t.Errorf("allowBypass %v: %v", allow, options)
 		}
 	}
-	if p := (&runner{cfg: Config{AllowBypass: true}}).sessionParams(map[string]any{}); p["_meta"] != nil {
+	if p := (&runner{cfg: Config{AllowBypass: true}}).sessionParams(map[string]any{}, delivery{}); p["_meta"] != nil {
 		t.Errorf("no options, yet %v", p)
 	}
+}
+
+// A Claude Code older than claude.MinStdinDelivery can't take a session's MCP servers and settings over stdin: they go
+// as flags, and the token only into the adapter's environment, which the flag names; never into session/new or an
+// argv (ADR 0023). A newer one, or one whose version can't be read, keeps stdin and the token where it was.
+func TestOldClaudeGetsFlagsWithTheTokenOnlyInTheEnvironment(t *testing.T) {
+	token := "sw_ExampleSessionTokenNotRealBBBB"
+	for _, c := range []struct {
+		version string
+		err     error
+		flags   bool
+	}{
+		{"2.1.322 - @anthropic-ai/claude-code", nil, true},
+		{"2.1.327 (Claude Code)", nil, true},
+		{"2.1.328 (Claude Code)", nil, false},
+		{"2.1.353 (Claude Code)", nil, false},
+		{"", errors.New("no claude"), false},
+	} {
+		f := setup(t)
+		exe, _ := os.Executable()
+		f.runner = New(Config{Command: []string{exe}, Claude: "/usr/local/bin/claude", Roots: []string{f.root},
+			Env:           []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log},
+			ClaudeVersion: func(context.Context) (string, error) { return c.version, c.err }}, f.sp)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		mcp := &wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: token}
+		s, err := f.runner.Start(ctx, agent.StartSpec{Folder: f.root, Mode: "default", MCP: mcp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeSession(t, s)
+		proc, _ := os.ReadFile(f.log + fakeagent.ProcSuffix)
+		inEnv := strings.Contains(string(proc), TokenEnv+"="+token)
+		r, err := f.runner.Resume(ctx, agent.ResumeSpec{SessionID: s.ID(), Folder: f.root, Mode: "default", MCP: mcp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeSession(t, r)
+		cancel()
+		if inEnv != c.flags || strings.Count(string(proc), token) > btoi(c.flags) {
+			t.Errorf("%q: the adapter's argv and environment %s", c.version, proc)
+		}
+		got := f.received(t)
+		for _, name := range []string{"session/new", "session/resume"} {
+			ms := method(got, name)
+			if len(ms) != 1 {
+				t.Fatalf("%q: %s %+v", c.version, name, ms)
+			}
+			params := string(ms[0].Params)
+			flagged := strings.Contains(params, `"mcpServersDelivery":"argv"`) && strings.Contains(params, `"settingsDelivery":"argv"`) &&
+				strings.Contains(params, `"value":"Bearer ${`+TokenEnv+`}"`)
+			if flagged != c.flags || strings.Contains(params, token) == c.flags {
+				t.Errorf("%q: %s %s", c.version, name, params)
+			}
+		}
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

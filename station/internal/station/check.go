@@ -80,7 +80,8 @@ func checkAgents(ctx context.Context, cfg config.Config, version string, sp agen
 		env = append(env, "PATH="+cfg.Path)
 	}
 	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
-		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}
+		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version,
+		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version}
 	agents, chosen, _ := driver.Agents(rc, sp)
 	if chosen != driver.RunnerInstalling {
 		return agents, chosen

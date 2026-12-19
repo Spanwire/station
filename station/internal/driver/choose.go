@@ -28,6 +28,8 @@ type RunnerConfig struct {
 	AllowBypass bool
 	Version     string
 	Settings    map[string]any // Claude Code settings every driven session gets (the app-stop hook, ADR 0022)
+	// ClaudeVersion reads Claude's version; the ACP runner hands an old one its MCP servers and settings as flags (ADR 0023)
+	ClaudeVersion func(ctx context.Context) (string, error)
 }
 
 // Agents builds the stream-json runner and says which runner new sessions start with: stream-json when the config
@@ -52,5 +54,5 @@ func InstallACP(ctx context.Context, cfg RunnerConfig, r run.Runner, sp agent.Sp
 		return nil, err
 	}
 	return acprunner.New(acprunner.Config{Command: []string{cfg.Node, entry}, Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots,
-		AllowBypass: cfg.AllowBypass, Version: cfg.Version, Settings: cfg.Settings}, sp), nil
+		AllowBypass: cfg.AllowBypass, Version: cfg.Version, Settings: cfg.Settings, ClaudeVersion: cfg.ClaudeVersion}, sp), nil
 }

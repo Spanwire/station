@@ -12,6 +12,10 @@ import (
 // while 2.1.322 opened a new one and left the app's conversation disconnected (station#54, ADR 0019).
 const MinRemoteControl = "2.1.337"
 
+// MinStdinDelivery is the oldest Claude Code the ACP adapter can hand a session's MCP servers (2.1.326) and settings
+// (2.1.328) over stdin. An older one gets them as flags, with the session token only in its environment (ADR 0023).
+const MinStdinDelivery = "2.1.328"
+
 var versionRe = regexp.MustCompile(`^\s*(\d+)\.(\d+)\.(\d+)`)
 
 // ParseVersion reads the version at the start of `claude --version`'s output ("2.1.337 (Claude Code)").

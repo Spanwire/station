@@ -35,7 +35,8 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	stopDir := filepath.Join(cfg.DataDir, "app-stop")
 	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
-		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version}
+		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version,
+		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version}
 	if exe, err := os.Executable(); err == nil {
 		rc.Settings = appstop.Settings(exe, stopDir)
 	} else {
