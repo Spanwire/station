@@ -249,3 +249,34 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("bad arguments reached the driver: %+v", r)
 	}
 }
+
+// wakingDriven wakes named sessions by key.
+type wakingDriven struct {
+	fakeDriven
+	keys []string
+}
+
+func (w *wakingDriven) WakeKey(_ context.Context, key string) (wire.WakeKeyResult, error) {
+	w.keys = append(w.keys, key)
+	return wire.WakeKeyResult{Woken: true}, nil
+}
+
+// A wake with a key is a presence-only station's named session (ADR 0077): it goes to the driver and runs no claude.
+func TestWakeByKeyGoesToTheDriver(t *testing.T) {
+	var cmd wire.Command
+	fixture(t, "command-wake-presence.json", &cmd)
+	fake := &runtest.Fake{}
+	a := newActions(fake)
+	if r := a.Do(context.Background(), cmd); r.OK {
+		t.Fatalf("woken without a driver: %+v", r)
+	}
+	w := &wakingDriven{}
+	a.Driven = w
+	r := a.Do(context.Background(), cmd)
+	if !r.OK || r.Result != (wire.WakeKeyResult{Woken: true}) || len(w.keys) != 1 || w.keys[0] != "5f0c2b8e-7a41-4d93-8e26-b1d4f7c9a035" {
+		t.Fatalf("%+v %v", r, w.keys)
+	}
+	if len(fake.Calls) != 0 {
+		t.Fatalf("ran %v", fake.Calls)
+	}
+}

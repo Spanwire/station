@@ -64,6 +64,10 @@ type Driven interface {
 	Remove(ctx context.Context, sessionID string) error
 	Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error)
 	TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder string, end func(context.Context) error) (wire.StartResult, error)
+}
+
+// keyWaker wakes a presence-only station's named session by its key (protocol 10, ADR 0077).
+type keyWaker interface {
 	WakeKey(ctx context.Context, key string) (wire.WakeKeyResult, error)
 }
 
@@ -150,10 +154,11 @@ func (a *Actions) wakeCommand(ctx context.Context, c wire.Command) (any, error) 
 	var byKey wire.WakeKeyArgs
 	if dec.Decode(&byKey) == nil && byKey.Key != "" {
 		// a presence-only station's named session (protocol 10, ADR 0077)
-		if a.Driven == nil {
+		w, ok := a.Driven.(keyWaker)
+		if !ok {
 			return nil, errNotDriving
 		}
-		return a.Driven.WakeKey(ctx, byKey.Key)
+		return w.WakeKey(ctx, byKey.Key)
 	}
 	var args wire.WakeArgs
 	if err := decode(c, &args); err != nil {
