@@ -38,7 +38,7 @@ type settled struct {
 	err error
 }
 
-// Settled by
+// Who settled a held request.
 const (
 	ByTouchID = "touchid"
 	ByApp     = "app"

@@ -110,6 +110,24 @@ func waitApprover(t *testing.T, s *Server, want bool) {
 	}
 }
 
+// What is held and how it settled reach every app connected.
+func TestShowPendingAndSettled(t *testing.T) {
+	h := newHeld(t)
+	s, path := open(t, signedPeer{}, &recorder{}, io.Discard, func(s *Server) { s.Approvals = h })
+	app := dial(t, path)
+	app.frame(t)
+	app.frame(t)
+	app.frame(t)
+	s.ShowPending(h.open[0])
+	s.ShowSettled(wire.Settled{Type: wire.FrameSettled, ID: h.open[0].ID, Outcome: "approved", By: "touchid"})
+	if f := app.frame(t); f["type"] != "pending" || f["id"] != h.open[0].ID {
+		t.Fatalf("pending %v", f)
+	}
+	if f := app.frame(t); f["type"] != "settled" || f["by"] != "touchid" {
+		t.Fatalf("settled %v", f)
+	}
+}
+
 // A peer the door didn't check by signature may refuse, never approve.
 func TestUncheckedPeerMayOnlyRefuse(t *testing.T) {
 	h := newHeld(t)

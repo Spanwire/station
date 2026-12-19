@@ -66,12 +66,18 @@ func frontDoor(cfg config.Config, name, version string, p *Parts, l *Loop, drive
 		return nil, nil
 	}
 	front := newDoor(path, cfg, name, version, p, driven, log)
-	if held != nil {
-		front.Approvals = held
-		held.Show, held.Settle, held.CanApp = front.ShowPending, front.ShowSettled, front.CanApprove
-	}
+	approveThrough(front, held)
 	l.Built = changes(front.SessionsChanged)
 	return front, front
+}
+
+// approveThrough makes the door's apps a way to answer what held holds, beside Touch ID; nothing without held.
+func approveThrough(front *door.Server, held *approval.Held) {
+	if held == nil {
+		return
+	}
+	front.Approvals = held
+	held.Show, held.Settle, held.CanApp = front.ShowPending, front.ShowSettled, front.CanApprove
 }
 
 // serveDoor opens the door and serves it until ctx is done; a door that can't open is logged, and the station

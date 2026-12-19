@@ -93,6 +93,25 @@ func TestNewDoor_HelloNamesTheTokenByItsPrefix(t *testing.T) {
 	}
 }
 
+// A presence station set to approve says so in hello, lets a start name its agent, and holds what its sessions send
+// for the door's apps too; a connected one does neither.
+func TestNewDoor_ApproveAndReachable(t *testing.T) {
+	p := build(config.Config{StartDir: t.TempDir()}, "v-test", nil)
+	none := func() *wire.DrivenStation { return nil }
+	cfg := config.Config{Boundary: wire.PresenceOnly, URL: "https://spanwire.example", Token: "sta_Xk3pQ9vRsecretpartthatstayshome", Approve: true}
+	s := newDoor("/tmp/x.sock", cfg, "work", "v-test", p, none, nil)
+	held := approvals(cfg)
+	approveThrough(s, held)
+	if !s.Hello().Approve || !s.Reachable || s.Approvals == nil || held.Show == nil || held.Settle == nil || held.CanApp == nil || held.CanApp() {
+		t.Fatalf("hello %+v, reachable %v, approvals %v", s.Hello(), s.Reachable, s.Approvals)
+	}
+	connected := newDoor("/tmp/x.sock", config.Config{URL: "https://spanwire.example", Token: "sta_Xk3pQ9vRsecretpartthatstayshome"}, "work", "v-test", p, none, nil)
+	approveThrough(connected, approvals(config.Config{}))
+	if connected.Hello().Approve || connected.Reachable || connected.Approvals != nil {
+		t.Fatal("a connected station approves or names agents")
+	}
+}
+
 // A local station's loop still builds snapshots, for the door, against a hub that never connects.
 func TestRunBounded_LocalBuildsForTheDoor(t *testing.T) {
 	var mu sync.Mutex

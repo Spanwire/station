@@ -32,8 +32,14 @@ func newHeld(touch Approver, app bool) (*Held, *door) {
 			d.settled = append(d.settled, s)
 			d.mu.Unlock()
 		},
-		CanApp: func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.app },
+		CanApp: d.connected,
 	}, d
+}
+
+func (d *door) connected() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.app
 }
 
 func (d *door) last(t *testing.T) wire.Settled {
@@ -150,7 +156,10 @@ func TestHeldEndsWithTheSession(t *testing.T) {
 	h, d := newHeld(fixed{after: time.Hour}, true)
 	ctx, cancel := context.WithCancel(context.Background())
 	out := make(chan error, 1)
-	go func() { _, err := h.Approve(ctx, send); out <- err }()
+	go func() {
+		_, err := h.Approve(ctx, send)
+		out <- err
+	}()
 	p := <-d.shown
 	cancel()
 	if err := <-out; !errors.Is(err, context.Canceled) {
