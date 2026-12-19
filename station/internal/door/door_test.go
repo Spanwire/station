@@ -196,15 +196,40 @@ func TestRequestsReachTheActions(t *testing.T) {
 	}
 }
 
-// What the door doesn't carry is refused there: a token in start, an action it has no place for, a line that is no
-// request. None reaches the actions.
+// A terminal session is taken over through the door as through the hub (Spanwire ADR 0076): the same actions get the
+// request with the fixture's args unchanged, without mcp.
+func TestTakeOverReachesTheActions(t *testing.T) {
+	rec := &recorder{null: true}
+	_, path := open(t, verdict{}, rec, io.Discard)
+	c := dial(t, path)
+	c.frame(t)
+	c.frame(t)
+	req := fixture(t, "request-take-over.json")
+	if _, err := c.c.Write(req); err != nil {
+		t.Fatal(err)
+	}
+	if res := c.frame(t); res["ok"] != true {
+		t.Fatalf("response %v", res)
+	}
+	var r wire.LocalRequest
+	_ = json.Unmarshal(req, &r)
+	got := rec.commands()
+	if len(got) != 1 || got[0].Action != wire.ActionTakeOver || !bytes.Equal(got[0].Args, r.Args) {
+		t.Fatalf("the actions got %+v", got)
+	}
+}
+
+// What the door doesn't carry is refused there: a token in start or take_over, an action it has no place for, a line
+// that is no request. None reaches the actions.
 func TestRefusedRequests(t *testing.T) {
 	rec := &recorder{}
 	_, path := open(t, verdict{}, rec, io.Discard)
 	c := dial(t, path)
 	c.frame(t)
 	c.frame(t)
-	for _, line := range [][]byte{fixture(t, "request-refused-mcp.json"), fixture(t, "request-refused-action.json"), []byte("{\"type\":\"hello\"}\n")} {
+	// "MCP" is refused as "mcp" is: Go decodes it into the same field.
+	upper := bytes.Replace(fixture(t, "request-refused-take-over-mcp.json"), []byte(`"mcp"`), []byte(`"MCP"`), 1)
+	for _, line := range [][]byte{fixture(t, "request-refused-mcp.json"), fixture(t, "request-refused-take-over-mcp.json"), upper, fixture(t, "request-refused-action.json"), []byte("{\"type\":\"hello\"}\n")} {
 		if _, err := c.c.Write(line); err != nil {
 			t.Fatal(err)
 		}

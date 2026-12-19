@@ -36,7 +36,7 @@ func newDoor(path string, cfg config.Config, name, version string, p *Parts, dri
 	return &door.Server{
 		Path: path,
 		Hello: func() wire.Hello {
-			h := wire.Hello{Type: wire.FrameHello, Protocol: wire.LocalProtocol, Name: name, Boundary: cfg.Bound(), Version: version}
+			h := wire.Hello{Type: wire.FrameHello, Protocol: wire.LocalProtocol, Name: name, Boundary: cfg.Bound(), TokenPrefix: cfg.TokenPrefix(), Version: version}
 			if s := driven(); s != nil {
 				h.Settings = wire.StationSettings{AllowSlashCommands: s.AllowSlashCommands, AllowBypass: s.AllowBypass, DefaultMode: s.DefaultMode, Roots: s.Roots,
 					StopIdleAfterMinutes: s.StopIdleAfterMinutes}
