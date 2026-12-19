@@ -80,35 +80,27 @@ func (r Request) Reason() string {
 	return b.String()
 }
 
-// quote is s in double quotes, Go-escaped, with every character that could hide or reorder text as its code (hides).
-func quote(s string) string { return `"` + escape(s) + `"` }
-
-// escape is s Go-escaped as within quotes: control, format, line and paragraph separators as strconv.Quote has them,
-// and the default-ignorable characters it would print (variation selectors, Hangul fillers) as \uXXXX too, so that
-// nothing the person reads is invisible or reorders the rest.
-func escape(s string) string {
-	var b, plain strings.Builder
-	flush := func() {
-		if plain.Len() > 0 {
-			q := strconv.Quote(plain.String())
-			b.WriteString(q[1 : len(q)-1])
-			plain.Reset()
-		}
-	}
-	for _, r := range s {
-		if !hides(r) {
-			plain.WriteRune(r)
-			continue
-		}
-		flush()
-		if r > 0xFFFF {
+// quote is s as strconv.Quote has it, with the default-ignorable characters strconv.Quote prints as they are (variation
+// selectors, Hangul fillers) as their code too (hides), so that nothing the person reads is invisible or reorders the rest.
+func quote(s string) string {
+	var b strings.Builder
+	for _, r := range strconv.Quote(s) {
+		switch {
+		case !hides(r):
+			b.WriteRune(r)
+		case r > 0xFFFF:
 			fmt.Fprintf(&b, `\U%08x`, r)
-		} else {
+		default:
 			fmt.Fprintf(&b, `\u%04x`, r)
 		}
 	}
-	flush()
 	return b.String()
+}
+
+// escape is a name as quote has it, without the quotes: the dialog shows agent names bare.
+func escape(s string) string {
+	q := quote(s)
+	return q[1 : len(q)-1]
 }
 
 // hides reports whether r is invisible or reorders text and strconv.Quote may print it as it is: Unicode's
