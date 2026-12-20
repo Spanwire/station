@@ -42,6 +42,13 @@ func TestRelayOnlyWhereApproved(t *testing.T) {
 			t.Error("the token in the session's environment")
 		}
 	}
+	waitForRelay(t, cfg)
+}
+
+// waitForRelay waits until the relay listens: a test that ends before would remove its data directory while the socket
+// is being made in it.
+func waitForRelay(t *testing.T, cfg config.Config) {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if fi, err := os.Stat(RelayPath(cfg)); err == nil && fi.Mode().Perm() == 0o600 {
@@ -70,6 +77,7 @@ func TestRelayOnAnUnencryptedHub(t *testing.T) {
 	if relayFor(ctx, cfg, "test", approvals(cfg), slog.New(slog.NewTextHandler(io.Discard, nil))) == nil {
 		t.Fatal("no relay")
 	}
+	waitForRelay(t, cfg)
 }
 
 // A station set to approve with nobody to ask gives its sessions the server that can't start.
