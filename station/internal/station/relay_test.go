@@ -56,9 +56,8 @@ func TestRelayOnlyWhereApproved(t *testing.T) {
 
 // Without the relay a session's Spanwire MCP server is one that can't start, so nothing leaves unapproved.
 func TestRefuseGivesAServerThatCantStart(t *testing.T) {
-	s, release := refuse("apple", wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: "sw_ExampleSessionTokenNotRealDDDD"})
-	defer release()
-	if s.Command != "false" || len(s.Args) != 0 || len(s.Env) != 0 {
+	s, rel := refuse("apple", wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: "sw_ExampleSessionTokenNotRealDDDD"})
+	if s.Command != "false" || len(s.Args) != 0 || len(s.Env) != 0 || rel.Bind != nil || rel.Release != nil {
 		t.Errorf("%+v", s)
 	}
 }
@@ -68,7 +67,16 @@ func TestRelayOnAnUnencryptedHub(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cfg := config.Config{DataDir: t.TempDir(), URL: "http://192.168.1.5:8080", Approve: true}
-	if relayFor(ctx, cfg, "test", slog.New(slog.NewTextHandler(io.Discard, nil))) == nil {
+	if relayFor(ctx, cfg, "test", approvals(cfg), slog.New(slog.NewTextHandler(io.Discard, nil))) == nil {
 		t.Fatal("no relay")
+	}
+}
+
+// A station set to approve with nobody to ask gives its sessions the server that can't start.
+func TestRelayWithNobodyToAskRefuses(t *testing.T) {
+	cfg := config.Config{DataDir: t.TempDir(), URL: "https://spanwire.example", Approve: true}
+	hook := relayFor(context.Background(), cfg, "test", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if s, _ := hook("apple", wire.SessionMCP{Token: "sw_ExampleSessionTokenNotRealDDDD"}); s.Command != "false" {
+		t.Errorf("%+v", s)
 	}
 }

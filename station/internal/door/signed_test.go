@@ -1,6 +1,9 @@
 package door
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 // The code requirement names Spanwire's Team ID and the app's identifier, anchored at Apple; without either it is
 // refused, so the door lets nobody in.
@@ -22,5 +25,18 @@ func TestSigned_Requirement(t *testing.T) {
 	}
 	if BuiltIn() != (Signed{TeamID: TeamID, AppID: AppID}) {
 		t.Fatal("BuiltIn is not the linked-in IDs")
+	}
+}
+
+// Only a door that checks the peer's code signature, on macOS with both IDs set, lets the peer approve sends.
+func TestSigned_ChecksSignature(t *testing.T) {
+	full := Signed{TeamID: "ABCDE12345", AppID: "app.spanwire.mac"}
+	if full.ChecksSignature() != (runtime.GOOS == "darwin") {
+		t.Errorf("full IDs on %s: %v", runtime.GOOS, full.ChecksSignature())
+	}
+	for _, s := range []Signed{{}, {TeamID: "ABCDE12345"}, {AppID: "app.spanwire.mac"}} {
+		if s.ChecksSignature() {
+			t.Errorf("%+v checks a signature", s)
+		}
 	}
 }
