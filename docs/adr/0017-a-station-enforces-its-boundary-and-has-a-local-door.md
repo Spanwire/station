@@ -34,7 +34,7 @@ Chosen option: "a boundary in the configuration, enforced at the one way out, an
   - `connected`: everything, as today.
   - `presence`: the connection carries only `hello` with the boundary, and a presence report: online, and how many sessions need their person. No snapshot, no session ids, names, folders, first requests or ACP. Every command from Spanwire is refused, settings included.
   - `local`: the station holds no token and doesn't connect at all.
-- **No Spanwire for its sessions.** On `presence` and `local` stations, sessions get no Spanwire MCP server (ADR 0011) and no session token, until messages across boundaries are decided.
+- **No Spanwire for its sessions.** On `presence` and `local` stations, sessions get no Spanwire MCP server (ADR 0011) and no session token, until messages across boundaries are decided. Amended by ADR 0024: a presence station's named sessions get messages-only agents, and it accepts `wake`.
 - The wire's new parts (the boundary in `hello`, the presence report) come from Spanwire's fixtures first (ADR 0004).
 
 ### The local door
