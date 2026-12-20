@@ -229,6 +229,9 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"snapshot-cleared.json": true, "session-token-request-continues.json": true,
 		// protocol 8
 		"presence.json": true, "presence-refused.json": true,
+		// protocol 10
+		"agent-request.json": true, "agent-request-refused.json": true, "agent-request-result.json": true, "agent-request-result-refused.json": true,
+		"command-wake-presence.json": true, "result-wake-presence.json": true, "result-wake-presence-not-now.json": true, "result-wake-presence-unknown.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {
@@ -272,4 +275,46 @@ func jsonEqual(t *testing.T, a, b []byte) bool {
 		t.Fatal("invalid JSON")
 	}
 	return reflect.DeepEqual(x, y)
+}
+
+// Protocol 10: a presence-only station asks for a named session's agent by name and key, and is woken by key with no
+// text (ADR 0077); an agent request with anything more is no request this station sends.
+func TestFixtures_PresenceAgents(t *testing.T) {
+	var req AgentRequest
+	roundTrip(t, "agent-request.json", &req)
+	if req.Name != "apple" || req.Key != "5f0c2b8e-7a41-4d93-8e26-b1d4f7c9a035" {
+		t.Fatalf("%+v", req)
+	}
+	dec := json.NewDecoder(bytes.NewReader(fixture(t, "agent-request-refused.json")))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&AgentRequest{}) == nil {
+		t.Fatal("a request with a folder decodes")
+	}
+	var res AgentRequestResult
+	roundTrip(t, "agent-request-result.json", &res)
+	if res.MCP == nil || res.MCP.Token == "" || res.Refused != "" || strings.Contains(res.MCP.String(), res.MCP.Token) {
+		t.Fatalf("%+v", res)
+	}
+	var refused AgentRequestResult
+	roundTrip(t, "agent-request-result-refused.json", &refused)
+	if refused.MCP != nil || !strings.Contains(refused.Refused, "another name") {
+		t.Fatalf("%+v", refused)
+	}
+	var c Command
+	roundTrip(t, "command-wake-presence.json", &c)
+	var args WakeKeyArgs
+	strict(t, c.Args, &args)
+	if c.Action != ActionWake || args.Key != req.Key {
+		t.Fatalf("%+v %+v", c, args)
+	}
+	for name, r := range map[string]Result{
+		"result-wake-presence.json":         Ok(WakeKeyResult{Woken: true}),
+		"result-wake-presence-not-now.json": Ok(WakeKeyResult{Woken: false}),
+		"result-wake-presence-unknown.json": Fail("this station has no session with that key"),
+	} {
+		data, _ := json.Marshal(r)
+		if !jsonEqual(t, data, fixture(t, name)) {
+			t.Errorf("%s: %s", name, data)
+		}
+	}
 }

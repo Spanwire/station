@@ -19,6 +19,7 @@ type StartSpec struct {
 	Prompt        string
 	MCP           *wire.SessionMCP // Spanwire's MCP server with the session token: in memory only
 	RemoteControl bool
+	AgentName     string // the agent the session works as on a presence-only station, for the person's approvals
 }
 
 // ResumeSpec continues a session whose process ended: its folder, mode and Remote Control as they were.
@@ -29,6 +30,7 @@ type ResumeSpec struct {
 	Model         *string
 	MCP           *wire.SessionMCP
 	RemoteControl bool
+	AgentName     string
 }
 
 // Agent runs driven sessions of one tool and speaks ACP to the station, whatever it speaks underneath.

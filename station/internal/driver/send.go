@@ -180,11 +180,12 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
-	mcp, err := d.freshToken(ctx, e.SessionID, e.ContinuesFrom)
+	mcp, err := d.freshToken(ctx, e)
 	if err != nil {
 		return nil, err
 	}
-	sess, err := runner.Resume(ctx, agent.ResumeSpec{SessionID: e.SessionID, Folder: e.Folder, Mode: e.Mode, Model: e.Model, MCP: mcp, RemoteControl: e.RemoteControl})
+	sess, err := runner.Resume(ctx, agent.ResumeSpec{SessionID: e.SessionID, Folder: e.Folder, Mode: e.Mode, Model: e.Model, MCP: mcp, RemoteControl: e.RemoteControl,
+		AgentName: e.AgentName})
 	if err != nil {
 		return nil, err
 	}
@@ -210,11 +211,15 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 
 // freshToken gets a session token for a resume from Spanwire, nil without a token source; its MCP address is held
 // to the rules of the station's own.
-func (d *Driver) freshToken(ctx context.Context, sessionID, continues string) (*wire.SessionMCP, error) {
+func (d *Driver) freshToken(ctx context.Context, e agent.Entry) (*wire.SessionMCP, error) {
+	if d.o.Named != nil && e.Key != "" {
+		mcp, _ := d.namedAgent(ctx, e.AgentName, e.Key)
+		return mcp, nil
+	}
 	if d.o.Tokens == nil {
 		return nil, nil
 	}
-	mcp, err := d.o.Tokens.SessionToken(ctx, sessionID, continues)
+	mcp, err := d.o.Tokens.SessionToken(ctx, e.SessionID, e.ContinuesFrom)
 	if err != nil {
 		return nil, fmt.Errorf("a session token for the resume: %w", err)
 	}

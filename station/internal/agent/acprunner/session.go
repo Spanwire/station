@@ -25,10 +25,16 @@ type session struct {
 	calls map[string]chan acp.Message
 	quiet atomic.Bool // while the station settles the session: what the agent says to the station's commands is not relayed
 	ended bool        // the process ended: no more calls
+	onEnd func()      // once the process ended
 }
 
 func newSession(proc agent.Proc, key, id string) *session {
-	s := &session{ProcSession: agent.NewProcSession(proc), key: key, id: id, calls: map[string]chan acp.Message{}}
+	return newSessionEnding(proc, key, id, nil)
+}
+
+// newSessionEnding is a session that runs onEnd once its process ended.
+func newSessionEnding(proc agent.Proc, key, id string, onEnd func()) *session {
+	s := &session{ProcSession: agent.NewProcSession(proc), key: key, id: id, calls: map[string]chan acp.Message{}, onEnd: onEnd}
 	go s.read()
 	return s
 }
@@ -38,6 +44,9 @@ func (s *session) read() {
 		s.route(l)
 	}
 	s.End(s.endCalls)
+	if s.onEnd != nil {
+		s.onEnd()
+	}
 }
 
 // route takes one line of the adapter: the answer to one of the station's calls goes to it; what the adapter says

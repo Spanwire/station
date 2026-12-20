@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -391,5 +392,70 @@ func TestVersionReadIsBounded(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the version read isn't bounded")
+	}
+}
+
+// On a station that approves what its sessions send, the station keeps the token: the session gets the relay's stdio
+// server in its place, with the token in neither session/new, session/resume nor the adapter's argv and environment,
+// also for an old Claude Code; each relay ends with its session (ADR 0024).
+func TestRelayedSessionNeverHoldsTheToken(t *testing.T) {
+	token := "sw_ExampleSessionTokenNotRealCCCC"
+	for _, old := range []bool{false, true} {
+		f := setup(t)
+		exe, _ := os.Executable()
+		var mu sync.Mutex
+		var got []string
+		released := 0
+		cfg := Config{Command: []string{exe}, Claude: "/usr/local/bin/claude", Roots: []string{f.root},
+			Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log},
+			Relay: func(name string, m wire.SessionMCP) (Stdio, func()) {
+				mu.Lock()
+				defer mu.Unlock()
+				got = append(got, name+" "+m.Token)
+				release := func() {
+					mu.Lock()
+					released++
+					mu.Unlock()
+				}
+				return Stdio{Command: "/opt/station", Args: []string{"mcp"}, Env: map[string]string{"SPANWIRE_RELAY_HANDLE": "h1"}}, release
+			}}
+		if old {
+			cfg.ClaudeVersion = func(context.Context) (string, error) { return "2.1.322 (Claude Code)", nil }
+		}
+		f.runner = New(cfg, f.sp)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		mcp := &wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: token}
+		s, err := f.runner.Start(ctx, agent.StartSpec{Name: "devbox-4b19", AgentName: "apple", Folder: f.root, Mode: "default", MCP: mcp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeSession(t, s)
+		proc, _ := os.ReadFile(f.log + fakeagent.ProcSuffix)
+		r, err := f.runner.Resume(ctx, agent.ResumeSpec{SessionID: s.ID(), Folder: f.root, Mode: "default", MCP: mcp, AgentName: "apple"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeSession(t, r)
+		cancel()
+		resumed, _ := os.ReadFile(f.log + fakeagent.ProcSuffix)
+		if strings.Contains(string(proc)+string(resumed), token) {
+			t.Errorf("old %v: the token in the adapter's argv or environment", old)
+		}
+		for _, name := range []string{"session/new", "session/resume"} {
+			ms := method(f.received(t), name)
+			if len(ms) != 1 {
+				t.Fatalf("%s %+v", name, ms)
+			}
+			p := string(ms[0].Params)
+			want := `{"args":["mcp"],"command":"/opt/station","env":[{"name":"SPANWIRE_RELAY_HANDLE","value":"h1"}],"name":"spanwire"}`
+			if strings.Contains(p, token) || !strings.Contains(p, `"mcpServers":[`+want+`]`) {
+				t.Errorf("old %v: %s %s", old, name, p)
+			}
+		}
+		mu.Lock()
+		if strings.Join(got, ",") != "apple "+token+",apple "+token || released != 2 {
+			t.Errorf("old %v: relayed %q, released %d", old, got, released)
+		}
+		mu.Unlock()
 	}
 }

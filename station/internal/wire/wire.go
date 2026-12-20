@@ -14,8 +14,10 @@ import "encoding/json"
 // Protocol 8 adds the station's boundary (Spanwire #309, ADR 0017): sent in BoundaryHeader; a presence-only station
 // POSTs only its Presence and gets no commands.
 // Protocol 9 adds the idle stop (station #64, ADR 0021): stopIdleAfterMinutes in the station and in settings.
+// Protocol 10 adds a presence-only station's named sessions (#375, ADR 0077): it asks for their agents with
+// AgentRequest, and Spanwire wakes them by key (WakeKeyArgs).
 const (
-	Protocol       = 9
+	Protocol       = 10
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -49,6 +51,8 @@ const (
 	PathSessionToken = "/station/v1/session-token" // POST a SessionTokenRequest: a SessionTokenResult
 	// Protocol 8 adds this.
 	PathPresence = "/station/v1/presence" // POST a Presence: 204; only a presence-only station
+	// Protocol 10 adds this.
+	PathAgentRequest = "/station/v1/agent-request" // POST an AgentRequest: an AgentRequestResult; only a presence-only station
 )
 
 // ProtocolError is the body of a 426 answer: Spanwire can't serve this station's protocol, the station must be updated.
@@ -262,6 +266,9 @@ type StartArgs struct {
 	Name         string      `json:"name,omitempty"`
 	MCP          *SessionMCP `json:"mcp,omitempty"` // protocol 3: Spanwire's MCP server for the session, as its agent
 	*DrivenStart             // protocol 4
+	// Agent is the agent a presence-only station's session works as, named by the person through the local door
+	// (door protocol 3, ADR 0077); never from Spanwire, and never the session's name.
+	Agent string `json:"-"`
 }
 
 // DrivenStart is a start's protocol 4 part: with Driven, the station runs the session itself (ADR 0012).
@@ -365,6 +372,31 @@ type SessionTokenRequest struct {
 // session works as no agent. Kept in memory only.
 type SessionTokenResult struct {
 	MCP *SessionMCP `json:"mcp"`
+}
+
+// AgentRequest is the body of POST PathAgentRequest: a presence-only station's session the person named works as the
+// agent of that name. Key is how the station names the session to Spanwire: a random UUID, never the session's id.
+// Nothing else goes: no session id, folder or text.
+type AgentRequest struct {
+	Name string `json:"name"`
+	Key  string `json:"key"`
+}
+
+// AgentRequestResult is Spanwire's answer: the agent's MCP server with a fresh token (the previous one is revoked),
+// or why the name can't be had, for the person to read. Kept in memory only.
+type AgentRequestResult struct {
+	MCP     *SessionMCP `json:"mcp,omitempty"`
+	Refused string      `json:"refused,omitempty"`
+}
+
+// WakeKeyArgs is wake as a presence-only station gets it: messages wait for the agent of the session with this key.
+type WakeKeyArgs struct {
+	Key string `json:"key"`
+}
+
+// WakeKeyResult is the answer to WakeKeyArgs: woken, or false when the session is busy and Spanwire asks again later.
+type WakeKeyResult struct {
+	Woken bool `json:"woken"`
 }
 
 type StopArgs struct {

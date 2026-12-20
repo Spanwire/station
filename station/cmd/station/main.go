@@ -97,6 +97,8 @@ func main() {
 		err = sessionsCmd(args)
 	case "check":
 		err = checkCmd(args, os.Stdout)
+	case "mcp": // Spanwire's MCP server in a session of a station set to approve (ADR 0024), not for people
+		err = mcpCmd(os.Stdin, os.Stdout)
 	case appstop.Command: // the driven sessions' UserPromptSubmit hook (ADR 0022), not for people
 		err = appStopCmd(args, os.Stdin, os.Stdout)
 	case "version", "--version", "-v":
@@ -546,12 +548,3 @@ func trusted(globalConfig, dir string) bool {
 }
 
 func isLinux() bool { return runtime.GOOS == "linux" }
-
-// stringList is a repeatable flag.
-type stringList []string
-
-func (l *stringList) String() string { return strings.Join(*l, ",") }
-func (l *stringList) Set(v string) error {
-	*l = append(*l, v)
-	return nil
-}
