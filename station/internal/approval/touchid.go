@@ -13,6 +13,9 @@ const MaxReason = 200
 // when it is locked out, and for a reason the dialog wouldn't show in full. Its "Use Password…" is a refusal.
 type TouchID struct{}
 
+// Available says whether this Mac can ask for Touch ID now; a held request offers it only then.
+func (TouchID) Available() bool { return TouchIDAvailable() }
+
 func (TouchID) Approve(ctx context.Context, r Request) (bool, error) {
 	reason := r.Reason()
 	if len([]rune(reason)) > MaxReason {

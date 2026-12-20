@@ -19,23 +19,34 @@ const WakeText = "Messages wait for you in Spanwire: read them with check_inbox 
 var ErrUnknownKey = errors.New("this station has no session with that key")
 
 // namedAgent asks Spanwire for the agent a session the person named works as (ADR 0077). Without it the session runs
-// with no Spanwire MCP server: nothing leaves. keep says whether the session keeps its name and key to ask again
-// later: not when Spanwire refused the name.
-func (d *Driver) namedAgent(ctx context.Context, name, key string) (mcp *wire.SessionMCP, keep bool) {
+// with no Spanwire MCP server: nothing leaves. reason says why, for the person ("" when Spanwire gave the agent);
+// keep says whether the session keeps its key to ask again later: not when Spanwire refused the name.
+func (d *Driver) namedAgent(ctx context.Context, name, key string) (mcp *wire.SessionMCP, reason string, keep bool) {
 	r, err := d.o.Named.AgentRequest(ctx, name, key)
 	if err != nil {
 		d.o.Log.Warn("named session: no Spanwire for now", "agent", name, "error", err)
-		return nil, true
+		return nil, notNow, true
 	}
 	if r.MCP == nil {
 		d.o.Log.Warn("named session: Spanwire refused the name; the session runs without Spanwire", "agent", name, "reason", r.Refused)
-		return nil, false
+		return nil, r.Refused, false
 	}
 	if err := config.CheckURL(r.MCP.URL, d.o.AllowHTTP); err != nil {
 		d.o.Log.Warn("named session: Spanwire's MCP address", "agent", name, "error", err)
-		return nil, true
+		return nil, notNow, true
 	}
-	return r.MCP, true
+	return r.MCP, "", true
+}
+
+// notNow: Spanwire didn't answer the agent request; a resume asks again.
+const notNow = "Spanwire didn't answer; the session asks again when it resumes"
+
+// reachableAs is the agent a session works as, for the local door; nil when the person named none.
+func reachableAs(e agent.Entry) *wire.ReachableAs {
+	if e.AgentName == "" {
+		return nil
+	}
+	return &wire.ReachableAs{Name: e.AgentName, Reachable: e.Key != "" && e.AgentReason == "", Reason: e.AgentReason}
 }
 
 // WakeKey wakes the session with key because messages wait for its agent (ADR 0077): a stopped one is resumed and
@@ -103,20 +114,20 @@ func (d *Driver) claimAgent(name string) (release func(), err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.claiming[name] {
-		return nil, fmt.Errorf("%w: another start takes the agent %s", agent.ErrRefused, name)
+		return nil, fmt.Errorf("%w: in use: another start takes the agent %s", agent.ErrRefused, name)
 	}
 	var stopped []string
 	for _, e := range entries {
-		if e.AgentName != name {
-			continue
+		if e.AgentName != name || e.Key == "" {
+			continue // a session Spanwire refused the name holds none
 		}
 		if d.live[e.SessionID] != nil || d.resumingNow(e.SessionID) {
-			return nil, fmt.Errorf("%w: the agent %s works in a running session; stop that one first", agent.ErrRefused, name)
+			return nil, fmt.Errorf("%w: in use: the agent %s works in a running session on this station; stop that one first", agent.ErrRefused, name)
 		}
 		stopped = append(stopped, e.SessionID)
 	}
 	for _, id := range stopped {
-		if _, err := d.o.Registry.Update(id, func(e *agent.Entry) { e.AgentName, e.Key = "", "" }); err != nil {
+		if _, err := d.o.Registry.Update(id, func(e *agent.Entry) { e.AgentName, e.Key, e.AgentReason = "", "", "" }); err != nil {
 			return nil, err
 		}
 	}

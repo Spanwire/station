@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Kind is what a session wants to let out.
@@ -24,6 +26,7 @@ const (
 // Request is one thing to approve: everything of it that would leave.
 type Request struct {
 	Agent     string            // the session's agent, as the hub knows it
+	Session   string            // the session that asks: for the app, never in the reason
 	Kind      Kind              //
 	To        []string          // Send: the recipients
 	Text      string            // Send: the message; Search: the query
@@ -39,17 +42,21 @@ func (r Request) Reason() string {
 	var b strings.Builder
 	switch r.Kind {
 	case Send:
-		fmt.Fprintf(&b, "send a message from %s to %s", r.Agent, strings.Join(r.To, ", "))
+		to := make([]string, len(r.To))
+		for i, name := range r.To {
+			to[i] = escape(name)
+		}
+		fmt.Fprintf(&b, "send a message from %s to %s", escape(r.Agent), strings.Join(to, ", "))
 		if r.Person != "" {
-			fmt.Fprintf(&b, " of %q", r.Person)
+			fmt.Fprintf(&b, " of %s", quote(r.Person))
 		}
 		if r.Space != "" {
-			fmt.Fprintf(&b, " in workspace %q", r.Space)
+			fmt.Fprintf(&b, " in workspace %s", quote(r.Space))
 		}
 		if r.InReplyTo != "" {
-			fmt.Fprintf(&b, " in reply to %s", r.InReplyTo)
+			fmt.Fprintf(&b, " in reply to %s", escape(r.InReplyTo))
 		}
-		fmt.Fprintf(&b, ": %q", r.Text)
+		fmt.Fprintf(&b, ": %s", quote(r.Text))
 		if len(r.Metadata) > 0 && string(r.Metadata) != "null" && string(r.Metadata) != "{}" {
 			// compact and quoted, like the text: a line break in it can't push the rest out of the dialog
 			var c bytes.Buffer
@@ -57,20 +64,50 @@ func (r Request) Reason() string {
 				c.Reset()
 				c.Write(r.Metadata)
 			}
-			fmt.Fprintf(&b, " with metadata %q", c.String())
+			fmt.Fprintf(&b, " with metadata %s", quote(c.String()))
 		}
 	case Search:
-		fmt.Fprintf(&b, "search %s's messages for %q", r.Agent, r.Text)
+		fmt.Fprintf(&b, "search %s's messages for %s", escape(r.Agent), quote(r.Text))
 		keys := make([]string, 0, len(r.Filters))
 		for k := range r.Filters {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			fmt.Fprintf(&b, ", %s %q", k, r.Filters[k])
+			fmt.Fprintf(&b, ", %s %s", escape(k), quote(r.Filters[k]))
 		}
 	}
 	return b.String()
+}
+
+// quote is s as strconv.Quote has it, with the default-ignorable characters strconv.Quote prints as they are (variation
+// selectors, Hangul fillers) as their code too (hides), so that nothing the person reads is invisible or reorders the rest.
+func quote(s string) string {
+	var b strings.Builder
+	for _, r := range strconv.Quote(s) {
+		switch {
+		case !hides(r):
+			b.WriteRune(r)
+		case r > 0xFFFF:
+			fmt.Fprintf(&b, `\U%08x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
+}
+
+// escape is a name as quote has it, without the quotes: the dialog shows agent names bare.
+func escape(s string) string {
+	q := quote(s)
+	return q[1 : len(q)-1]
+}
+
+// hides reports whether r is invisible or reorders text and strconv.Quote may print it as it is: Unicode's
+// Default_Ignorable_Code_Point (format characters, variation selectors, Hangul fillers, tag characters) and the line and
+// paragraph separators. Line feed and tab are escaped by strconv.Quote already.
+func hides(r rune) bool {
+	return unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
 }
 
 // ErrUnavailable: this approver can't ask the person now (no Touch ID, locked out, the app closed, a text too long

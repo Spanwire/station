@@ -1,8 +1,9 @@
 {
   "type": "hello",
-  "protocol": 2,
+  "protocol": 3,
   "name": "devbox",
   "boundary": "presence",
+  "approve": true,
   "tokenPrefix": "Xk3pQ9vR",
   "version": "0.1.0",
   "settings": {

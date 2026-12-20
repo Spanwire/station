@@ -1,6 +1,9 @@
 package door
 
-import "fmt"
+import (
+	"fmt"
+	"runtime"
+)
 
 // TeamID and AppID name the only app the door lets in on macOS: Spanwire's, signed with its Developer ID. Set at
 // build time (-ldflags "-X github.com/Spanwire/station/station/internal/door.TeamID=…"); while either is empty the
@@ -22,4 +25,10 @@ func (s Signed) requirement() (string, error) {
 		return "", fmt.Errorf("%w: this station was built without Spanwire's Team ID and app identifier", ErrNotSigned)
 	}
 	return fmt.Sprintf(`anchor apple generic and certificate leaf[subject.OU] = "%s" and identifier "%s"`, s.TeamID, s.AppID), nil
+}
+
+// ChecksSignature says whether Verify lets in only a peer whose code signature it checked: on macOS, with the Team ID
+// and app identifier set. Only such a peer may approve what a session sends (door protocol 3).
+func (s Signed) ChecksSignature() bool {
+	return runtime.GOOS == "darwin" && s.TeamID != "" && s.AppID != ""
 }

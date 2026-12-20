@@ -69,3 +69,52 @@ func TestLocalFixtures(t *testing.T) {
 		t.Fatalf("sessions: %v %+v", err, s)
 	}
 }
+
+// Door protocol 3 (Spanwire #378): reachableAs on start and the session list, and the held sends with their answers.
+func TestLocalFixtures_Reachable(t *testing.T) {
+	var p, ps Pending
+	localRoundTrip(t, "pending.json", &p)
+	localRoundTrip(t, "pending-search.json", &ps)
+	if p.Type != FramePending || p.Kind != "send" || !p.TouchID || ps.Kind != "search" || ps.TouchID {
+		t.Fatalf("pending %+v / %+v", p, ps)
+	}
+	var s Settled
+	localRoundTrip(t, "settled.json", &s)
+	if s.Type != FrameSettled || s.ID != p.ID {
+		t.Fatalf("settled %+v", s)
+	}
+	for _, name := range []string{"request-approve.json", "request-refuse.json"} {
+		var r LocalRequest
+		localRoundTrip(t, name, &r)
+		var a ApprovalArgs
+		if err := json.Unmarshal(r.Args, &a); err != nil || a.ID == "" {
+			t.Fatalf("%s: %v %+v", name, err, a)
+		}
+	}
+	var start LocalRequest
+	localRoundTrip(t, "request-start-reachable.json", &start)
+	var named ReachableArgs
+	if err := json.Unmarshal(start.Args, &named); err != nil || named.ReachableAs != "apple" {
+		t.Fatalf("start reachableAs: %v %+v", err, named)
+	}
+	for name, reachable := range map[string]bool{"response-start-reachable.json": true, "response-start-unreachable.json": false} {
+		var r LocalResponse
+		localRoundTrip(t, name, &r)
+		var res StartResult
+		dec := json.NewDecoder(bytes.NewReader(r.Result))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&res); err != nil || res.ReachableAs == nil || res.ReachableAs.Reachable != reachable {
+			t.Fatalf("%s: %v %+v", name, err, res)
+		}
+		if !reachable && res.ReachableAs.Reason == "" {
+			t.Fatalf("%s: no reason", name)
+		}
+	}
+	var list SessionsFrame
+	if err := json.Unmarshal(localFixture(t, "sessions-reachable.json"), &list); err != nil {
+		t.Fatal(err)
+	}
+	if got := list.Snapshot.Sessions[0].ReachableAs; got == nil || got.Name != "apple" || !got.Reachable {
+		t.Fatalf("sessions reachableAs %+v", got)
+	}
+}

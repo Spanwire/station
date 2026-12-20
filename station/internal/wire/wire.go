@@ -180,6 +180,9 @@ type Driven struct {
 	LastSeq       int64      `json:"lastSeq"` // the last seq posted
 	StoppedReason string     `json:"stoppedReason"`
 	ContinuedAs   string     `json:"continuedAs,omitempty"` // protocol 7: the session it goes on as after /clear
+	// ReachableAs: the agent a presence-only station's session works as; only the door's list carries it (door
+	// protocol 3), and the hub client drops it.
+	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
 }
 
 type Mode struct {
@@ -297,6 +300,8 @@ type StartResult struct {
 	ShortID   string `json:"shortId"`
 	Name      string `json:"name"`
 	SessionID string `json:"sessionId,omitempty"` // protocol 4, driven: the ACP session id; ShortID is its first 8 characters
+	// ReachableAs: a start through the door that named an agent (door protocol 3); never to the hub.
+	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
 }
 
 // TakeOverArgs takes a terminal session (interactive or background) over as a driven session: its MCP, mode, model

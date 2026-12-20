@@ -397,18 +397,18 @@ func TestVersionReadIsBounded(t *testing.T) {
 
 // On a station that approves what its sessions send, the station keeps the token: the session gets the relay's stdio
 // server in its place, with the token in neither session/new, session/resume nor the adapter's argv and environment,
-// also for an old Claude Code; each relay ends with its session (ADR 0024).
+// also for an old Claude Code; each relay is bound to its session's id and ends with its session (ADR 0024).
 func TestRelayedSessionNeverHoldsTheToken(t *testing.T) {
 	token := "sw_ExampleSessionTokenNotRealCCCC"
 	for _, old := range []bool{false, true} {
 		f := setup(t)
 		exe, _ := os.Executable()
 		var mu sync.Mutex
-		var got []string
+		var got, bound []string
 		released := 0
 		cfg := Config{Command: []string{exe}, Claude: "/usr/local/bin/claude", Roots: []string{f.root},
 			Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log},
-			Relay: func(name string, m wire.SessionMCP) (Stdio, func()) {
+			Relay: func(name string, m wire.SessionMCP) (Stdio, Relayed) {
 				mu.Lock()
 				defer mu.Unlock()
 				got = append(got, name+" "+m.Token)
@@ -417,7 +417,11 @@ func TestRelayedSessionNeverHoldsTheToken(t *testing.T) {
 					released++
 					mu.Unlock()
 				}
-				return Stdio{Command: "/opt/station", Args: []string{"mcp"}, Env: map[string]string{"SPANWIRE_RELAY_HANDLE": "h1"}}, release
+				return Stdio{Command: "/opt/station", Args: []string{"mcp"}, Env: map[string]string{"SPANWIRE_RELAY_HANDLE": "h1"}}, Relayed{Release: release, Bind: func(id string) {
+					mu.Lock()
+					bound = append(bound, id)
+					mu.Unlock()
+				}}
 			}}
 		if old {
 			cfg.ClaudeVersion = func(context.Context) (string, error) { return "2.1.322 (Claude Code)", nil }
@@ -453,8 +457,8 @@ func TestRelayedSessionNeverHoldsTheToken(t *testing.T) {
 			}
 		}
 		mu.Lock()
-		if strings.Join(got, ",") != "apple "+token+",apple "+token || released != 2 {
-			t.Errorf("old %v: relayed %q, released %d", old, got, released)
+		if strings.Join(got, ",") != "apple "+token+",apple "+token || released != 2 || strings.Join(bound, ",") != s.ID()+","+s.ID() {
+			t.Errorf("old %v: relayed %q, released %d, bound %q", old, got, released, bound)
 		}
 		mu.Unlock()
 	}

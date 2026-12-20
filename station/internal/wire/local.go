@@ -8,8 +8,9 @@ import "encoding/json"
 // testdata/wire/local/ pin it.
 
 // LocalProtocol is the local door's version, apart from Protocol; the station says it in its hello. Protocol 2 adds
-// take_over and the token's prefix in hello (Spanwire ADR 0076).
-const LocalProtocol = 2
+// take_over and the token's prefix in hello (Spanwire ADR 0076). Protocol 3 adds start's reachableAs and the sends
+// held for the person's approval: pending, settled, approve and refuse (Spanwire #378, ADR 0077, station ADR 0024).
+const LocalProtocol = 3
 
 // Frame types.
 const (
@@ -19,12 +20,20 @@ const (
 	FrameClaimed  = "claimed"
 	FrameRequest  = "request"
 	FrameResponse = "response"
+	FramePending  = "pending"
+	FrameSettled  = "settled"
+)
+
+// The door's own actions (protocol 3): the person answers a send or search held for approval. Never the hub's.
+const (
+	ActionApprove = "approve"
+	ActionRefuse  = "refuse"
 )
 
 // LocalActions are the actions the door carries: never more than the hub may send.
 var LocalActions = map[string]bool{
 	ActionStart: true, ActionStop: true, ActionACP: true, ActionHistory: true, ActionReplay: true, ActionSettings: true, ActionReload: true,
-	ActionTakeOver: true,
+	ActionTakeOver: true, ActionApprove: true, ActionRefuse: true,
 }
 
 // Hello is the station's first frame.
@@ -35,10 +44,12 @@ type Hello struct {
 	Boundary Boundary `json:"boundary"`
 	// TokenPrefix names the station's token as the hub's pages do: the 8 characters after "sta_", never more of it;
 	// empty for a station without one (local). The app joins the station's row on the hub with its door by it.
-	TokenPrefix string          `json:"tokenPrefix,omitempty"`
-	Version     string          `json:"version"`
-	Settings    StationSettings `json:"settings"`
-	Limits      StationLimits   `json:"limits"`
+	TokenPrefix string `json:"tokenPrefix,omitempty"`
+	Version     string `json:"version"`
+	// Approve: the station holds its sessions' sends and searches for the person's approval (protocol 3).
+	Approve  bool            `json:"approve"`
+	Settings StationSettings `json:"settings"`
+	Limits   StationLimits   `json:"limits"`
 }
 
 // SessionsFrame carries the station's sessions, after hello and whenever they change.
@@ -76,4 +87,50 @@ type LocalResponse struct {
 	OK     bool            `json:"ok"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  string          `json:"error,omitempty"`
+}
+
+// ReachableAs is the agent a presence-only station's session works as (protocol 3): its name, and whether Spanwire
+// gave it, else why not, for the person. Only the door carries it.
+type ReachableAs struct {
+	Name      string `json:"name"`
+	Reachable bool   `json:"reachable"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// ReachableArgs are the door's start args beyond the hub's: the agent's name.
+type ReachableArgs struct {
+	ReachableAs string `json:"reachableAs"`
+}
+
+// Pending is a send or search held for the person's approval (protocol 3). Reason is the full text of what would leave;
+// TouchID says whether the Touch ID dialog was offered as well.
+type Pending struct {
+	Type      string            `json:"type"`
+	ID        string            `json:"id"`
+	SessionID string            `json:"sessionId"`
+	Agent     string            `json:"agent"`
+	Kind      string            `json:"kind"` // "send" or "search"
+	To        []string          `json:"to,omitempty"`
+	Person    string            `json:"person,omitempty"`
+	Workspace string            `json:"workspace,omitempty"`
+	Text      string            `json:"text"`
+	InReplyTo string            `json:"inReplyTo,omitempty"` // a send: the message it answers, apart from the text
+	Metadata  json.RawMessage   `json:"metadata,omitempty"`
+	Filters   map[string]string `json:"filters,omitempty"`
+	Reason    string            `json:"reason"`
+	TouchID   bool              `json:"touchId"`
+}
+
+// Settled ends a Pending: its outcome ("approved", "refused" or "ended") and who settled it ("touchid", "app" or
+// "station").
+type Settled struct {
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	Outcome string `json:"outcome"`
+	By      string `json:"by"`
+}
+
+// ApprovalArgs are approve's and refuse's: the Pending's id.
+type ApprovalArgs struct {
+	ID string `json:"id"`
 }

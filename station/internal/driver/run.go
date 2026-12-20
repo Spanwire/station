@@ -28,7 +28,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err != nil {
 		return wire.StartResult{}, err
 	}
-	agentName, key := "", ""
+	agentName, key, reason := "", "", ""
 	if d.o.Named != nil && a.Agent != "" && a.MCP == nil {
 		release, err := d.claimAgent(a.Agent)
 		if err != nil {
@@ -37,9 +37,9 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 		defer release()
 		agentName, key = a.Agent, newKey()
 		var keep bool
-		a.MCP, keep = d.namedAgent(ctx, agentName, key)
+		a.MCP, reason, keep = d.namedAgent(ctx, agentName, key)
 		if !keep {
-			agentName, key = "", ""
+			key = ""
 		}
 	}
 	sess, err := runner.Start(ctx, agent.StartSpec{Name: a.Name, Folder: folder, Mode: mode, Model: a.Model, Prompt: a.Prompt, MCP: a.MCP, RemoteControl: a.RemoteControl,
@@ -50,7 +50,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	dir, _ := agent.CheckFolder(folder, d.o.Roots)
 	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: dir, Agent: "claude-code", Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1,
-		AgentName: agentName, Key: key}
+		AgentName: agentName, Key: key, AgentReason: reason}
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)
 		return wire.StartResult{}, err
@@ -62,7 +62,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 		}
 	}
 	d.o.Changed()
-	return wire.StartResult{ShortID: e.SessionID[:8], Name: a.Name, SessionID: e.SessionID}, nil
+	return wire.StartResult{ShortID: e.SessionID[:8], Name: a.Name, SessionID: e.SessionID, ReachableAs: reachableAs(e)}, nil
 }
 
 // checkStart holds a start to the settings: its first prompt, its mode (the default mode when it names none) and

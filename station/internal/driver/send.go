@@ -213,7 +213,15 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 // to the rules of the station's own.
 func (d *Driver) freshToken(ctx context.Context, e agent.Entry) (*wire.SessionMCP, error) {
 	if d.o.Named != nil && e.Key != "" {
-		mcp, _ := d.namedAgent(ctx, e.AgentName, e.Key)
+		mcp, reason, keep := d.namedAgent(ctx, e.AgentName, e.Key)
+		if _, err := d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
+			e.AgentReason = reason
+			if !keep {
+				e.Key = ""
+			}
+		}); err != nil {
+			d.o.Log.Warn("named session: noting Spanwire's answer", "session", e.SessionID, "error", err)
+		}
 		return mcp, nil
 	}
 	if d.o.Tokens == nil {

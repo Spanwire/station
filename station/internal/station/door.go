@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/door"
 	"github.com/Spanwire/station/station/internal/driver"
@@ -36,7 +37,8 @@ func newDoor(path string, cfg config.Config, name, version string, p *Parts, dri
 	return &door.Server{
 		Path: path,
 		Hello: func() wire.Hello {
-			h := wire.Hello{Type: wire.FrameHello, Protocol: wire.LocalProtocol, Name: name, Boundary: cfg.Bound(), TokenPrefix: cfg.TokenPrefix(), Version: version}
+			h := wire.Hello{Type: wire.FrameHello, Protocol: wire.LocalProtocol, Name: name, Boundary: cfg.Bound(), TokenPrefix: cfg.TokenPrefix(), Version: version,
+				Approve: cfg.Approve}
 			if s := driven(); s != nil {
 				h.Settings = wire.StationSettings{AllowSlashCommands: s.AllowSlashCommands, AllowBypass: s.AllowBypass, DefaultMode: s.DefaultMode, Roots: s.Roots,
 					StopIdleAfterMinutes: s.StopIdleAfterMinutes}
@@ -46,23 +48,36 @@ func newDoor(path string, cfg config.Config, name, version string, p *Parts, dri
 			}
 			return h
 		},
-		Sessions: func(ctx context.Context) wire.Snapshot { return p.Builder.Build(ctx, false) },
-		Actions:  p.Actions,
-		Verify:   door.BuiltIn(),
-		Log:      log,
+		Sessions:  func(ctx context.Context) wire.Snapshot { return p.Builder.Build(ctx, false) },
+		Actions:   p.Actions,
+		Verify:    door.BuiltIn(),
+		Reachable: cfg.Bound() == wire.PresenceOnly,
+		Log:       log,
 	}
 }
 
 // frontDoor makes the local door where this OS has one, and shows it each new snapshot the loop builds; nil
 // elsewhere. driven is read only once the door serves, after the driver exists.
-func frontDoor(cfg config.Config, name, version string, p *Parts, l *Loop, driven func() *wire.DrivenStation, log *slog.Logger) (*door.Server, driver.Poster) {
+// held, on a station set to approve, gets the door's apps as a second way to ask, beside Touch ID.
+func frontDoor(cfg config.Config, name, version string, p *Parts, l *Loop, driven func() *wire.DrivenStation, held *approval.Held,
+	log *slog.Logger) (*door.Server, driver.Poster) {
 	path := DoorPath(runtime.GOOS, home(cfg), name)
 	if path == "" {
 		return nil, nil
 	}
 	front := newDoor(path, cfg, name, version, p, driven, log)
+	approveThrough(front, held)
 	l.Built = changes(front.SessionsChanged)
 	return front, front
+}
+
+// approveThrough makes the door's apps a way to answer what held holds, beside Touch ID; nothing without held.
+func approveThrough(front *door.Server, held *approval.Held) {
+	if held == nil {
+		return
+	}
+	front.Approvals = held
+	held.Show, held.Settle, held.CanApp = front.ShowPending, front.ShowSettled, front.CanApprove
 }
 
 // serveDoor opens the door and serves it until ctx is done; a door that can't open is logged, and the station

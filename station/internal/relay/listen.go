@@ -36,6 +36,16 @@ func (g *Registry) Add(a Agent) string {
 	return h
 }
 
+// Bind names the session a handle serves, once its id is known.
+func (g *Registry) Bind(h, sessionID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if a, ok := g.m[h]; ok {
+		a.SessionID = sessionID
+		g.m[h] = a
+	}
+}
+
 // Remove forgets a handle, when its session ends.
 func (g *Registry) Remove(h string) {
 	g.mu.Lock()
@@ -91,10 +101,16 @@ func (r *Relay) Listen(ctx context.Context, path string, g *Registry, version st
 			if err != nil {
 				return
 			}
-			a, ok := g.get(strings.TrimSpace(line))
+			h := strings.TrimSpace(line)
+			a, ok := g.get(h)
 			if !ok {
 				log.Warn("relay: a client named no session the station started")
 				return
+			}
+			// Claude Code starts the server during session/new, before the station knows the session's id
+			a.bound = func() string {
+				cur, _ := g.get(h)
+				return cur.SessionID
 			}
 			_ = r.Serve(ctx, struct {
 				io.Reader

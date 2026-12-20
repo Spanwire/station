@@ -239,7 +239,22 @@ func (c *Client) post(ctx context.Context, path string, body any) error {
 
 // PostSnapshot sends what the station knows.
 func (c *Client) PostSnapshot(ctx context.Context, s wire.Snapshot) error {
-	return c.post(ctx, wire.PathSnapshot, s)
+	return c.post(ctx, wire.PathSnapshot, forHub(s))
+}
+
+// forHub drops what only the local door carries: the agent a session works as (door protocol 3, Spanwire #378).
+func forHub(s wire.Snapshot) wire.Snapshot {
+	sessions := make([]wire.Session, len(s.Sessions))
+	for i, x := range s.Sessions {
+		if x.Driven != nil && x.ReachableAs != nil {
+			d := *x.Driven
+			d.ReachableAs = nil
+			x.Driven = &d
+		}
+		sessions[i] = x
+	}
+	s.Sessions = sessions
+	return s
 }
 
 // PostPresence reports that a presence-only station is online and how many of its sessions need their person.
