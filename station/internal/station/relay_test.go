@@ -53,3 +53,22 @@ func TestRelayOnlyWhereApproved(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// Without the relay a session's Spanwire MCP server is one that can't start, so nothing leaves unapproved.
+func TestRefuseGivesAServerThatCantStart(t *testing.T) {
+	s, release := refuse("apple", wire.SessionMCP{URL: "https://spanwire.example/mcp", Token: "sw_ExampleSessionTokenNotRealDDDD"})
+	defer release()
+	if s.Command != "false" || len(s.Args) != 0 || len(s.Env) != 0 {
+		t.Errorf("%+v", s)
+	}
+}
+
+// A station on a hub in the local network over plain HTTP relays as well.
+func TestRelayOnAnUnencryptedHub(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := config.Config{DataDir: t.TempDir(), URL: "http://192.168.1.5:8080", Approve: true}
+	if relayFor(ctx, cfg, "test", slog.New(slog.NewTextHandler(io.Discard, nil))) == nil {
+		t.Fatal("no relay")
+	}
+}
