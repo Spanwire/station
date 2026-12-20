@@ -34,7 +34,12 @@ func TestSigned_ChecksSignature(t *testing.T) {
 	if full.ChecksSignature() != (runtime.GOOS == "darwin") {
 		t.Errorf("full IDs on %s: %v", runtime.GOOS, full.ChecksSignature())
 	}
-	for _, s := range []Signed{{}, {TeamID: "ABCDE12345"}, {AppID: "app.spanwire.mac"}} {
+	incomplete := []Signed{
+		{},
+		{TeamID: "ABCDE12345"},
+		{AppID: "app.spanwire.mac"},
+	}
+	for _, s := range incomplete {
 		if s.ChecksSignature() {
 			t.Errorf("%+v checks a signature", s)
 		}
