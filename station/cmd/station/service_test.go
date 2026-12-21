@@ -190,6 +190,37 @@ func TestInstall_PresenceOnly(t *testing.T) {
 	}
 }
 
+// --approve is saved, so installing again (a new boundary, a new token) can't drop it and hand a session its
+// agent's token unasked (ADR 0024); without it the file says nothing of approve.
+func TestInstall_Approve(t *testing.T) {
+	useFakeServices(t)
+	can := config.CanApprove
+	t.Cleanup(func() { config.CanApprove = can })
+	config.CanApprove = true
+	f := newInstallFixture(t)
+	var out strings.Builder
+	if err := install(append(f.args, "--boundary", "presence", "--approve"), &out); err != nil {
+		t.Fatalf("install: %v\n%s", err, out.String())
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Approve {
+		t.Fatal("--approve not saved")
+	}
+	if err := install(append(f.args, "--boundary", "presence"), &out); err != nil {
+		t.Fatalf("install again: %v\n%s", err, out.String())
+	}
+	if cfg, _ = config.Load(f.cfgPath, os.Getenv("HOME")); cfg.Approve {
+		t.Fatal("approve saved without --approve")
+	}
+	config.CanApprove = false
+	if err := install(append(f.args, "--boundary", "presence", "--approve"), &out); err == nil {
+		t.Fatal("--approve taken where nobody can approve")
+	}
+}
+
 // --boundary local needs no token and no address, saves none, and sends Spanwire nothing (ADR 0017).
 func TestInstall_Local(t *testing.T) {
 	services := useFakeServices(t)
