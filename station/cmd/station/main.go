@@ -294,6 +294,9 @@ func install(args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "warning: %s is plain http: the station token travels unencrypted on your network. Switch to https as soon as you can.\n", cfg.URL)
 	}
+	if old, err := config.Load(*cfgPath, home()); err == nil && old.Approve && !cfg.Approve {
+		fmt.Fprintln(out, "warning: approve was on and is now off: named sessions get their agents' tokens and send without asking you. Install again with --approve to keep it.")
+	}
 	if err := config.Save(*cfgPath, cfg); err != nil {
 		return err
 	}

@@ -191,7 +191,7 @@ func TestInstall_PresenceOnly(t *testing.T) {
 }
 
 // --approve is saved, so installing again (a new boundary, a new token) can't drop it and hand a session its
-// agent's token unasked (ADR 0024); without it the file says nothing of approve.
+// agent's token unasked (ADR 0024); without it approve is off, and install says so when it was on.
 func TestInstall_Approve(t *testing.T) {
 	useFakeServices(t)
 	can := config.CanApprove
@@ -214,6 +214,16 @@ func TestInstall_Approve(t *testing.T) {
 	}
 	if cfg, _ = config.Load(f.cfgPath, os.Getenv("HOME")); cfg.Approve {
 		t.Fatal("approve saved without --approve")
+	}
+	if !strings.Contains(out.String(), "warning: approve was on and is now off") {
+		t.Errorf("turning approve off said nothing:\n%s", out.String())
+	}
+	out.Reset()
+	if err := install(append(f.args, "--boundary", "presence"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "approve was on") {
+		t.Errorf("warned though approve was already off:\n%s", out.String())
 	}
 	config.CanApprove = false
 	if err := install(append(f.args, "--boundary", "presence", "--approve"), &out); err == nil {
