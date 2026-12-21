@@ -160,9 +160,8 @@ jobs:
             test -s "$archive.cdx.json" || { echo "no SBOM for $archive"; exit 1; }
           done
           ls dist/*.tar.gz dist/*.deb dist/*.cdx.json
-      - name: The macOS station has Touch ID and lets Spanwire's app through its door
+      - name: The macOS station has Touch ID
         run: |
           for bin in dist/station_darwin_*/station; do
             otool -L "$bin" | grep -q LocalAuthentication || { echo "$bin: built without cgo, no Touch ID"; exit 1; }
-            grep -q Z6DPG9H8FJ "$bin" && grep -q app.spanwire.native "$bin" || { echo "$bin: no Team ID or app identifier"; exit 1; }
           done
