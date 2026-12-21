@@ -54,7 +54,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
   STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
         [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
         [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
-        [--boundary connected|presence|local]
+        [--boundary connected|presence|local] [--approve]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; the token comes from STATION_TOKEN, or from stdin with --token -
   station uninstall [--name <name>] [--keep-config]
@@ -216,6 +216,7 @@ func install(args []string, out io.Writer) error {
 	runnerFlag := fs.String("runner", "", "how driven sessions run Claude Code: acp or stream-json (default: acp when Node.js 22 or newer is installed, else stream-json)")
 	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
 	boundary := fs.String("boundary", "connected", "what reaches Spanwire: connected (everything), presence (only online and how many sessions need you; no commands) or local (nothing: no token, no --url); changed only by installing again")
+	approve := fs.Bool("approve", false, "macOS: keep the tokens of named sessions' agents in the station and ask you (Touch ID, or Spanwire's app) before a message or a search leaves; nothing leaves when nobody can answer")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -248,6 +249,7 @@ func install(args []string, out io.Writer) error {
 		URL: *url, Token: tok, StartDir: dir, AllowHTTP: *allowHTTP, DoneAfterMinutes: int(doneAfter.Minutes()), Home: home(),
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
 	}
+	cfg.Approve = *approve
 	cfg.AllowBypass, cfg.Runner, cfg.DataDir = *allowBypass, *runnerFlag, config.DataDirFor(root(), home(), *name)
 	if b != wire.Connected {
 		cfg.Boundary = b // a connected station's file stays as it was
@@ -291,6 +293,9 @@ func install(args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "warning: %s is plain http: the station token travels unencrypted on your network. Switch to https as soon as you can.\n", cfg.URL)
+	}
+	if old, err := config.Load(*cfgPath, home()); err == nil && old.Approve && !cfg.Approve {
+		fmt.Fprintln(out, "warning: approve was on and is now off: named sessions get their agents' tokens and send without asking you. Install again with --approve to keep it.")
 	}
 	if err := config.Save(*cfgPath, cfg); err != nil {
 		return err
@@ -367,8 +372,8 @@ func status(args []string, out io.Writer) error {
 		fmt.Fprintf(out, "          %v\n", err)
 	} else {
 		r := cfg.Redacted()
-		fmt.Fprintf(out, "spanwire  %s\ntoken     %s\nboundary  %s\nstart dir %s\ndone after %d min\nclaude    %s\nclaude config %s\n",
-			r.URL, r.Token, r.Bound(), r.StartDir, r.DoneAfterMinutes, r.Claude, r.ClaudeConfigDir)
+		fmt.Fprintf(out, "spanwire  %s\ntoken     %s\nboundary  %s\napprove   %t\nstart dir %s\ndone after %d min\nclaude    %s\nclaude config %s\n",
+			r.URL, r.Token, r.Bound(), r.Approve, r.StartDir, r.DoneAfterMinutes, r.Claude, r.ClaudeConfigDir)
 	}
 	sp, err := spec(*name, *cfgPath, cfg)
 	if err != nil {
