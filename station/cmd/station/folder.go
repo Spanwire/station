@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 
 	"github.com/Spanwire/station/station/internal/config"
@@ -107,7 +106,7 @@ func (s folderStation) add(pos []string, out io.Writer) error {
 	return nil
 }
 
-// remove takes the folder pos names out of the station's folders, and out of the approved ones.
+// remove takes the folder pos names out of whichever holds it: the station's folders, the approved ones, or both.
 func (s folderStation) remove(pos []string, out io.Writer) error {
 	if len(pos) != 1 {
 		return errors.New("folder remove takes the folder to remove")
@@ -116,17 +115,8 @@ func (s folderStation) remove(pos []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	folder := expandHome(pos[0])
-	if _, err := config.RemoveRoot(s.path, home(), folder); err != nil {
+	if err := config.RemoveFolder(s.path, home(), data, expandHome(pos[0])); err != nil {
 		return err
-	}
-	if abs, err := filepath.Abs(folder); err == nil {
-		if dir, err := filepath.EvalSymlinks(abs); err == nil {
-			abs = dir
-		}
-		if err := config.Unapprove(data, abs); err != nil {
-			return err
-		}
 	}
 	fmt.Fprintf(out, "removed %s: new sessions can't start there; running ones go on\n", pos[0])
 	return nil
