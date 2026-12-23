@@ -55,43 +55,39 @@ type expectation struct{ org, handle string }
 func (e expectation) set() bool { return e.org != "" || e.handle != "" }
 
 // pairingRequest is what the approval page shows of this station. A local name is required there: the default
-// station is "default", as its local door calls it. Control and format characters (bidi controls among them) are
-// left out of the texts Spanwire shows; a folder with one in its path can't be shown truthfully, so it doesn't pair.
+// station is "default", as its local door calls it. Spanwire refuses a report whose text holds a character that
+// would make the page show something other than what it is (pairing-request-hidden-text.json), so such a station
+// is stopped here, before anything is sent, with what to do instead.
 func pairingRequest(cfg config.Config, name string) (wire.PairingRequest, error) {
 	if name == "" {
 		name = "default"
 	}
 	hostname, _ := os.Hostname()
-	for _, f := range append([]string{cfg.StartDir}, cfg.Roots...) {
-		if strings.IndexFunc(f, unshowable) >= 0 {
-			return wire.PairingRequest{}, fmt.Errorf("the folder %q has a control or format character in its name, which Spanwire's approval page can't show; "+
-				"install with STATION_TOKEN instead (Spanwire: Stations, Add station)", f)
-		}
-	}
 	roots := cfg.Roots
 	if roots == nil {
 		roots = []string{}
 	}
-	return wire.PairingRequest{
-		Name: name, Hostname: shown(hostname), OS: shown(runtime.GOOS), Version: shown(version),
+	r := wire.PairingRequest{
+		Name: name, Hostname: hostname, OS: runtime.GOOS, Version: version,
 		Roots: roots, StartDir: cfg.StartDir, Boundary: cfg.Bound(),
-	}, nil
+	}
+	texts := []struct{ what, text string }{{"the hostname", r.Hostname}, {"the OS", r.OS}, {"the station's version", r.Version}, {"--start-dir", r.StartDir}}
+	for _, root := range roots {
+		texts = append(texts, struct{ what, text string }{"the --root", root})
+	}
+	for _, t := range texts {
+		if strings.IndexFunc(t.text, unshowable) >= 0 {
+			return wire.PairingRequest{}, fmt.Errorf("%s %q has a control, format or bidi character, which Spanwire's approval page refuses to show; "+
+				"nothing was sent. Rename it, or install with STATION_TOKEN (Spanwire: Stations, Add station)", t.what, t.text)
+		}
+	}
+	return r, nil
 }
 
 // unshowable is what Spanwire refuses in what its approval page shows: control characters (C0, DEL, C1), format
 // characters (Cf: bidi overrides, zero-width characters) and the line and paragraph separators.
 func unshowable(r rune) bool {
 	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
-}
-
-// shown is s without the characters Spanwire refuses to show.
-func shown(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unshowable(r) {
-			return -1
-		}
-		return r
-	}, s)
 }
 
 // pair gets the station's token through a pairing. The token goes into the configuration only: it is in no output,

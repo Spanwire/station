@@ -289,30 +289,50 @@ func TestPair_Interrupted(t *testing.T) {
 	}
 }
 
-// The request names the default station "default", leaves control and format characters out of what is only shown,
-// and doesn't pair a folder whose name has one.
+// The request names the default station "default", and nothing is sent for a station whose text Spanwire would
+// refuse (pairing-request-hidden-text.json): control, format and bidi characters and the line separators.
 func TestPairingRequest(t *testing.T) {
-	old := version
-	version = "1.2\u202e3\x07"
-	t.Cleanup(func() { version = old })
 	cfg := config.Config{URL: "https://x", StartDir: "/srv", Roots: []string{"/srv"}}
 	r, err := pairingRequest(cfg, "")
-	if err != nil || r.Name != "default" || r.Version != "1.23" || r.Boundary != wire.Connected || !reflect.DeepEqual(r.Roots, []string{"/srv"}) {
+	if err != nil || r.Name != "default" || r.Version != version || r.Boundary != wire.Connected || !reflect.DeepEqual(r.Roots, []string{"/srv"}) {
 		t.Fatalf("%+v %v", r, err)
-	}
-	var hidden wire.PairingRequest
-	_ = json.Unmarshal(wireFixture(t, "pairing-request-hidden-text.json"), &hidden)
-	if got := shown(hidden.Hostname); got != "devbox(verified by Spanwire)" || shown("a\u2028b\u200bc\u0085") != "abc" {
-		t.Fatalf("shown %q", got)
 	}
 	if r, _ := pairingRequest(cfg, "devbox"); r.Name != "devbox" {
 		t.Fatalf("%+v", r)
 	}
-	bads := []config.Config{{StartDir: "/srv/\u2066x"}, {StartDir: "/srv", Roots: []string{"/srv/a\nb"}}}
+	var hidden wire.PairingRequest
+	_ = json.Unmarshal(wireFixture(t, "pairing-request-hidden-text.json"), &hidden)
+	bads := []config.Config{{StartDir: "/srv/\u2066x"}, {StartDir: "/srv", Roots: []string{"/srv/a\nb"}}, {StartDir: "/srv/a\u2028b"},
+		{StartDir: "/srv/a\u200bb"}, {StartDir: "/srv/a\u0085b"}, {StartDir: hidden.Hostname}}
 	for _, bad := range bads {
-		if _, err := pairingRequest(bad, ""); err == nil || !strings.Contains(err.Error(), "STATION_TOKEN") {
+		if _, err := pairingRequest(bad, ""); err == nil || !strings.Contains(err.Error(), "nothing was sent") || !strings.Contains(err.Error(), "STATION_TOKEN") {
 			t.Errorf("%q: %v", bad.StartDir, err)
 		}
+	}
+	old := version
+	version = "1.2\u202e3"
+	t.Cleanup(func() { version = old })
+	if _, err := pairingRequest(cfg, ""); err == nil || !strings.Contains(err.Error(), "the station's version") {
+		t.Fatal(err)
+	}
+}
+
+// A station whose report Spanwire would refuse sends nothing at all.
+func TestPair_HiddenTextSendsNothing(t *testing.T) {
+	h := newPairingHub(t)
+	services := useFakeServices(t)
+	f := newInstallFixture(t)
+	t.Setenv("STATION_TOKEN", "")
+	dir := filepath.Join(t.TempDir(), "a\u202eb")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args := append([]string{"--url", h.URL, "--root", dir}, f.args[2:]...)
+	if err := install(args, io.Discard); err == nil || !strings.Contains(err.Error(), "nothing was sent") {
+		t.Fatal(err)
+	}
+	if len(h.bodies) != 0 || len(services.installed) != 0 {
+		t.Fatalf("sent %d, installed %d", len(h.bodies), len(services.installed))
 	}
 }
 
