@@ -7,6 +7,7 @@ package acpbridge
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +18,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -33,8 +33,24 @@ const MaxMessage = 16 << 20
 // hub that went away.
 const PingEvery = 30 * time.Second
 
-// closedError is what each request still open gets when the hub's connection ends: the client is never left waiting.
-const closedError = "the Spanwire connection closed; start the agent again to reconnect"
+// droppedError is what each request still open, or sent while the bridge reconnects, gets: the client is never left waiting.
+const droppedError = "the Spanwire connection dropped; it reconnects on its own, try again in a moment"
+
+// RetryMax is the longest wait between two attempts to reconnect; the wait doubles from Options.RetryAfter up to it.
+const RetryMax = 30 * time.Second
+
+// MetaMissed marks the session_info_update a resumed session gets after a reconnect: updates sent while the connection was down are
+// not replayed, so the client reloads the session (Import Threads) to see them.
+const MetaMissed = "spanwire.app/missed"
+
+// MetaSessionID is what the hub puts in a new thread's session_info_update once its first prompt started a session: that session's id.
+const MetaSessionID = "spanwire.app/sessionId"
+
+// MetaAs asks the hub, on session/resume, to carry the session under the new thread's id the client knows.
+const MetaAs = "spanwire.app/as"
+
+// ownID starts the ids of the requests the bridge itself sends on a reconnect; their answers never reach the client.
+const ownID = "spanwire-acp:"
 
 // Options say where the hub is and as whom to connect.
 type Options struct {
@@ -50,6 +66,8 @@ type Options struct {
 	HTTP *http.Client
 	// PingEvery is how often the hub is pinged; PingEvery by default.
 	PingEvery time.Duration
+	// RetryAfter is the first wait before reconnecting; a second by default.
+	RetryAfter time.Duration
 }
 
 // Endpoint is the WebSocket address of the hub's ACP endpoint.
@@ -71,7 +89,8 @@ func Endpoint(hub string) (string, error) {
 	return u.String(), nil
 }
 
-// Run carries ACP between in/out (one JSON-RPC message per line) and the hub until in ends or the hub closes the connection.
+// Run carries ACP between in/out (one JSON-RPC message per line) and the hub until in ends. A dropped connection is dialled again, with
+// the client's initialize and its sessions replayed; a token the hub refuses ends it.
 func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	if strings.HasPrefix(o.Token, "sw_") {
 		return errors.New("that is an agent's token (sw_…); use an API token (swp_…) from your Spanwire account page")
@@ -83,46 +102,159 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	if err != nil {
 		return err
 	}
-	c, res, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{
-		HTTPClient: o.HTTP,
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + o.Token}},
-	})
-	if err != nil {
-		if res != nil && res.StatusCode == http.StatusUnauthorized {
-			return errors.New("the hub refused the token: it may be revoked or expired; make a new API token on your Spanwire account page")
-		}
-		if res != nil && res.StatusCode == http.StatusForbidden {
-			return errors.New("the hub refused the token: it is read-only; spanwire acp needs an API token with read+write scope")
-		}
-		return fmt.Errorf("the hub's ACP endpoint %s: %w", endpoint, err)
+	if o.Exists == nil {
+		o.Exists = exists
 	}
-	defer c.CloseNow()
-	c.SetReadLimit(MaxMessage)
-	b := &bridge{o: o, open: map[string]string{}}
-	if b.o.Exists == nil {
-		b.o.Exists = exists
+	if o.PingEvery <= 0 {
+		o.PingEvery = PingEvery
 	}
+	if o.RetryAfter <= 0 {
+		o.RetryAfter = time.Second
+	}
+	b := &bridge{o: o, endpoint: endpoint, out: out, open: map[string]request{}, sessions: map[string]*known{}}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	fromHub := make(chan error, 1)
-	go func() { fromHub <- b.toClient(ctx, c, out) }()
-	toHub := make(chan error, 1)
-	go func() { toHub <- b.toHub(ctx, c, in) }()
-	every := o.PingEvery
-	if every <= 0 {
-		every = PingEvery
+	l, err := b.dial(ctx)
+	if err != nil {
+		return err
 	}
-	go keepAlive(ctx, c, every)
-	select {
-	case err := <-toHub:
-		_ = c.Close(websocket.StatusNormalClosure, "")
-		return err
-	case err := <-fromHub:
-		return err
+	lines := make(chan []byte)
+	read := make(chan error, 1)
+	go func() { read <- readLines(ctx, in, lines) }()
+	redialed := make(chan dialed, 1)
+	for {
+		var msgs <-chan []byte
+		var ended <-chan error
+		if l != nil {
+			msgs, ended = l.msgs, l.ended
+		}
+		select {
+		case line := <-lines:
+			if l != nil && b.send(ctx, l, line) != nil {
+				l.close()
+			}
+			if l == nil {
+				b.refuse(line)
+			}
+		case err := <-read:
+			if l != nil {
+				_ = l.c.Close(websocket.StatusNormalClosure, "")
+			}
+			return err
+		case data := <-msgs:
+			b.fromHub(ctx, l, data)
+		case <-ended:
+			b.answerOpen()
+			l = nil
+			go func() { redialed <- b.redial(ctx) }()
+		case d := <-redialed:
+			if d.err != nil {
+				return d.err
+			}
+			l = d.l
+			b.replay(ctx, l)
+		}
 	}
 }
 
-// keepAlive pings the hub until ctx ends; a ping that gets no answer closes the connection, which ends the bridge.
+// readLines hands each non-empty line of in to lines until in ends.
+func readLines(ctx context.Context, in io.Reader, lines chan<- []byte) error {
+	s := bufio.NewScanner(in)
+	s.Buffer(make([]byte, 64<<10), MaxMessage)
+	for s.Scan() {
+		if len(strings.TrimSpace(s.Text())) == 0 {
+			continue
+		}
+		select {
+		case lines <- bytes.Clone(s.Bytes()):
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	return s.Err()
+}
+
+// link is one WebSocket connection to the hub: what it reads arrives on msgs, and ended closes when it is gone.
+type link struct {
+	c      *websocket.Conn
+	msgs   chan []byte
+	ended  chan error
+	cancel context.CancelFunc
+}
+
+func (l *link) close() { l.c.CloseNow() }
+
+type dialed struct {
+	l   *link
+	err error
+}
+
+// dial opens a link; a token the hub refuses is an error of its own, which redial doesn't retry.
+func (b *bridge) dial(ctx context.Context) (*link, error) {
+	c, res, err := websocket.Dial(ctx, b.endpoint, &websocket.DialOptions{
+		HTTPClient: b.o.HTTP,
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + b.o.Token}},
+	})
+	if err != nil {
+		if res != nil && res.StatusCode == http.StatusUnauthorized {
+			return nil, refused("the hub refused the token: it may be revoked or expired; make a new API token on your Spanwire account page")
+		}
+		if res != nil && res.StatusCode == http.StatusForbidden {
+			return nil, refused("the hub refused the token: it is read-only; spanwire acp needs an API token with read+write scope")
+		}
+		return nil, fmt.Errorf("the hub's ACP endpoint %s: %w", b.endpoint, err)
+	}
+	c.SetReadLimit(MaxMessage)
+	lctx, cancel := context.WithCancel(ctx)
+	l := &link{c: c, msgs: make(chan []byte), ended: make(chan error, 1), cancel: cancel}
+	go l.read(lctx)
+	go keepAlive(lctx, c, b.o.PingEvery)
+	return l, nil
+}
+
+// read hands what the hub sends to msgs until the connection ends.
+func (l *link) read(ctx context.Context) {
+	defer l.cancel()
+	for {
+		_, data, err := l.c.Read(ctx)
+		if err != nil {
+			l.ended <- err
+			return
+		}
+		select {
+		case l.msgs <- data:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// refusedError is a dial the hub answered with 401 or 403: trying again won't help.
+type refusedError string
+
+func (e refusedError) Error() string { return string(e) }
+
+func refused(msg string) error { return refusedError(msg) }
+
+// redial dials until a link opens, waiting twice as long after each failure up to RetryMax; a refused token ends it.
+func (b *bridge) redial(ctx context.Context) dialed {
+	wait := b.o.RetryAfter
+	for {
+		select {
+		case <-ctx.Done():
+			return dialed{err: ctx.Err()}
+		case <-time.After(wait):
+		}
+		l, err := b.dial(ctx)
+		var r refusedError
+		if err == nil || errors.As(err, &r) {
+			return dialed{l: l, err: err}
+		}
+		wait = min(2*wait, RetryMax)
+	}
+}
+
+// keepAlive pings the hub until ctx ends; a ping that gets no answer closes the connection, which then dials again.
 func keepAlive(ctx context.Context, c *websocket.Conn, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -153,72 +285,196 @@ func loopback(host string) bool {
 }
 
 type bridge struct {
-	o  Options
-	mu sync.Mutex
-	// open are the client's requests still waiting for their answer: method by id.
-	open map[string]string
+	o        Options
+	endpoint string
+	out      io.Writer
+	// open are the client's requests still waiting for their answer, by id.
+	open map[string]request
+	// initialize is the client's initialize request, sent again on each reconnect.
+	initialize []byte
+	// sessions are the sessions the client opened (loaded, resumed or made), by the id the client knows, resumed on each reconnect.
+	sessions map[string]*known
+	// resuming are the bridge's own session/resume requests on a reconnect: the client's session id by request id.
+	resuming map[string]string
+	ownSeq   int
 }
 
-// envelope is what the bridge reads of a message: its id and method.
+// request is a client's request the bridge waits on the answer of.
+type request struct {
+	method string
+	params params
+}
+
+// known is a session the client opened: where it is, and for a new thread the session its first prompt started.
+type known struct {
+	cwd     string
+	started string
+}
+
+// envelope is what the bridge reads of a message.
 type envelope struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
+	Params params          `json:"params"`
+	Result struct {
+		SessionID string `json:"sessionId"`
+	} `json:"result"`
+	Error json.RawMessage `json:"error"`
 }
 
-func (b *bridge) toHub(ctx context.Context, c *websocket.Conn, in io.Reader) error {
-	s := bufio.NewScanner(in)
-	s.Buffer(make([]byte, 64<<10), MaxMessage)
-	for s.Scan() {
-		line := s.Bytes()
-		if len(strings.TrimSpace(string(line))) == 0 {
-			continue
-		}
-		var e envelope
-		if json.Unmarshal(line, &e) == nil && e.Method != "" && len(e.ID) > 0 {
-			b.mu.Lock()
-			b.open[string(e.ID)] = e.Method
-			b.mu.Unlock()
-		}
-		if err := c.Write(ctx, websocket.MessageText, line); err != nil {
-			return err
-		}
-	}
-	return s.Err()
+type params struct {
+	SessionID string `json:"sessionId"`
+	Cwd       string `json:"cwd"`
+	Update    struct {
+		SessionUpdate string         `json:"sessionUpdate"`
+		Meta          map[string]any `json:"_meta"`
+	} `json:"update"`
 }
 
-func (b *bridge) toClient(ctx context.Context, c *websocket.Conn, out io.Writer) error {
-	for {
-		_, data, err := c.Read(ctx)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return nil
-			}
-			b.answerOpen(out)
-			if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
-				return errors.New("the hub closed the ACP connection")
-			}
-			return fmt.Errorf("the hub's ACP endpoint: %w", err)
-		}
-		data = b.local(data)
-		if _, err := out.Write(append(data, '\n')); err != nil {
-			return err
-		}
-	}
-}
-
-// local gives each session of an answer to session/list a folder this machine has; any other message passes unchanged.
-func (b *bridge) local(data []byte) []byte {
+// send carries one of the client's lines to the hub, keeping what a reconnect needs of it.
+func (b *bridge) send(ctx context.Context, l *link, line []byte) error {
 	var e envelope
-	if json.Unmarshal(data, &e) != nil || e.Method != "" || len(e.ID) == 0 {
-		return data
+	if json.Unmarshal(line, &e) == nil && e.Method != "" {
+		b.keep(e, line)
 	}
-	b.mu.Lock()
-	list := b.open[string(e.ID)] == "session/list"
+	return l.c.Write(ctx, websocket.MessageText, line)
+}
+
+// keep notes a client's message: a request until its answer, initialize for good, a closed session no longer.
+func (b *bridge) keep(e envelope, line []byte) {
+	if len(e.ID) > 0 {
+		b.open[string(e.ID)] = request{method: e.Method, params: e.Params}
+	}
+	switch e.Method {
+	case "initialize":
+		b.initialize = line
+	case "session/close", "session/delete":
+		delete(b.sessions, e.Params.SessionID)
+	}
+}
+
+// refuse answers a request sent while the bridge reconnects; a notification (a cancel) has nothing left to stop.
+func (b *bridge) refuse(line []byte) {
+	var e envelope
+	if json.Unmarshal(line, &e) == nil && e.Method != "" && len(e.ID) > 0 {
+		b.write(errorAnswer(e.ID, droppedError))
+	}
+}
+
+// fromHub hands a message of the hub's to the client, after the bridge took what is its own.
+func (b *bridge) fromHub(ctx context.Context, l *link, data []byte) {
+	var e envelope
+	if json.Unmarshal(data, &e) != nil {
+		b.write(data)
+		return
+	}
+	if e.Method == "" && strings.HasPrefix(strings.Trim(string(e.ID), `"`), ownID) {
+		b.ownAnswer(ctx, l, strings.Trim(string(e.ID), `"`))
+		return
+	}
+	if e.Method == "session/update" && e.Params.Update.SessionUpdate == "session_info_update" {
+		if started, _ := e.Params.Update.Meta[MetaSessionID].(string); started != "" {
+			if k := b.sessions[e.Params.SessionID]; k != nil {
+				k.started = started
+			}
+		}
+	}
+	if e.Method == "" && len(e.ID) > 0 {
+		data = b.answered(e, data)
+	}
+	b.write(data)
+}
+
+// answered is a client's request's answer: a session it opened is kept, a list's folders made local.
+func (b *bridge) answered(e envelope, data []byte) []byte {
+	r, ok := b.open[string(e.ID)]
 	delete(b.open, string(e.ID))
-	b.mu.Unlock()
-	if !list {
+	if !ok || len(e.Error) > 0 {
 		return data
 	}
+	switch r.method {
+	case "session/new":
+		b.sessions[e.Result.SessionID] = &known{cwd: r.params.Cwd}
+	case "session/load", "session/resume":
+		b.sessions[r.params.SessionID] = &known{cwd: r.params.Cwd}
+	case "session/list":
+		return b.local(data)
+	}
+	return data
+}
+
+// replay sends the client's initialize again on a new link; its answer resumes the sessions (ownAnswer).
+func (b *bridge) replay(ctx context.Context, l *link) {
+	if b.initialize == nil {
+		return
+	}
+	var whole map[string]any
+	if json.Unmarshal(b.initialize, &whole) != nil {
+		return
+	}
+	whole["id"] = ownID + "initialize"
+	b.ownWrite(ctx, l, whole)
+}
+
+// ownAnswer takes the answer to one of the bridge's own requests: after initialize the sessions are resumed, after a resume the client
+// learns that what happened meanwhile is missing.
+func (b *bridge) ownAnswer(ctx context.Context, l *link, id string) {
+	if id != ownID+"initialize" {
+		if s, ok := b.resuming[id]; ok {
+			delete(b.resuming, id)
+			b.missed(s)
+		}
+		return
+	}
+	b.resuming = map[string]string{}
+	for s, k := range b.sessions {
+		target, meta := s, map[string]any{}
+		if strings.HasPrefix(s, "new~") {
+			if k.started == "" {
+				// A thread never prompted lived only in the hub's connection: it is gone, and the client hears so.
+				b.missed(s)
+				continue
+			}
+			target, meta = k.started, map[string]any{MetaAs: s}
+		}
+		b.ownSeq++
+		rid := fmt.Sprintf("%s%d", ownID, b.ownSeq)
+		b.resuming[rid] = s
+		p := map[string]any{"sessionId": target, "cwd": k.cwd, "mcpServers": []any{}}
+		if len(meta) > 0 {
+			p["_meta"] = meta
+		}
+		b.ownWrite(ctx, l, map[string]any{"jsonrpc": "2.0", "id": rid, "method": "session/resume", "params": p})
+	}
+}
+
+func (b *bridge) ownWrite(ctx context.Context, l *link, msg map[string]any) {
+	data, _ := json.Marshal(msg)
+	if l.c.Write(ctx, websocket.MessageText, data) != nil {
+		l.close()
+	}
+}
+
+// missed tells the client a session may lack what happened while the connection was down.
+func (b *bridge) missed(session string) {
+	data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+		"sessionId": session,
+		"update":    map[string]any{"sessionUpdate": "session_info_update", "_meta": map[string]any{MetaMissed: true}},
+	}})
+	b.write(data)
+}
+
+func (b *bridge) write(data []byte) {
+	_, _ = b.out.Write(append(data, '\n'))
+}
+
+func errorAnswer(id json.RawMessage, msg string) []byte {
+	line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32000, "message": msg}})
+	return line
+}
+
+// local gives each session of an answer to session/list a folder this machine has.
+func (b *bridge) local(data []byte) []byte {
 	var whole map[string]any
 	if json.Unmarshal(data, &whole) != nil {
 		return data
@@ -243,12 +499,9 @@ func (b *bridge) local(data []byte) []byte {
 }
 
 // answerOpen answers every request still open with an error, so the client stops waiting on a connection that is gone.
-func (b *bridge) answerOpen(out io.Writer) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+func (b *bridge) answerOpen() {
 	for id := range b.open {
-		line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "error": map[string]any{"code": -32000, "message": closedError}})
-		_, _ = out.Write(append(line, '\n'))
+		b.write(errorAnswer(json.RawMessage(id), droppedError))
 		delete(b.open, id)
 	}
 }

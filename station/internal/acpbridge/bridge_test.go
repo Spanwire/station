@@ -3,12 +3,14 @@ package acpbridge
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,7 +181,8 @@ func TestEndpoint(t *testing.T) {
 	refused("ftp://x")
 }
 
-// When the hub closes the connection, every request still open is answered with an error and the bridge ends with one.
+// When the hub closes the connection, every request still open is answered with an error, and a request sent before it is back gets one
+// too: the client is never left waiting.
 func TestHubClosingAnswersOpenRequests(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
@@ -187,35 +190,118 @@ func TestHubClosingAnswersOpenRequests(t *testing.T) {
 			return
 		}
 		_, _, _ = c.Read(r.Context())
-		_ = c.Close(websocket.StatusNormalClosure, "deploying")
+		_ = c.Close(websocket.StatusGoingAway, "deploying")
+	}))
+	t.Cleanup(s.Close)
+	got, err := exchange(t, Options{Hub: s.URL, Token: token, RetryAfter: time.Hour},
+		`{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{}}`, `{"jsonrpc":"2.0","id":8,"method":"session/prompt","params":{}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range got {
+		e, _ := m["error"].(map[string]any)
+		if m["id"] != float64(7+i) || e == nil || !strings.Contains(e["message"].(string), "dropped") {
+			t.Errorf("answer %d: %v", i, m)
+		}
+	}
+}
+
+// A dropped connection is dialled again: the client's initialize goes again, every session it opened is resumed (a started new thread
+// under its new~ id), and each such session, and a thread that never started, hears that it may have missed something.
+func TestReconnectResumesTheSessions(t *testing.T) {
+	second := make(chan map[string]any, 10)
+	var conns atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		first := conns.Add(1) == 1
+		for {
+			_, data, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var msg map[string]any
+			_ = json.Unmarshal(data, &msg)
+			if !first {
+				second <- msg
+			}
+			send(r.Context(), c, answerTo(msg))
+			if first && msg["method"] == "session/prompt" {
+				info := map[string]any{"sessionUpdate": "session_info_update", "_meta": map[string]any{MetaSessionID: "st~real"}}
+				send(r.Context(), c, map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "new~t1", "update": info}})
+				_ = c.Close(websocket.StatusGoingAway, "deploying")
+				return
+			}
+		}
+	}))
+	t.Cleanup(s.Close)
+	got, err := exchange(t, Options{Hub: s.URL, Token: token, RetryAfter: time.Millisecond},
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"st~a","cwd":"/a","mcpServers":[]}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/b","mcpServers":[]}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"session/new","params":{"cwd":"/c","mcpServers":[]}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"new~t1"}}`,
+		"", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	missed := map[string]bool{}
+	for _, m := range got {
+		if p, _ := m["params"].(map[string]any); m["method"] == "session/update" && p["update"].(map[string]any)["_meta"].(map[string]any)[MetaMissed] == true {
+			missed[p["sessionId"].(string)] = true
+		}
+	}
+	if !missed["st~a"] || !missed["new~t1"] || !missed["new~t2"] {
+		t.Errorf("missed %v in %v", missed, got)
+	}
+	resumed := map[string]any{}
+	for len(second) > 0 {
+		msg := <-second
+		if p, _ := msg["params"].(map[string]any); msg["method"] == "session/resume" {
+			resumed[p["sessionId"].(string)] = p["_meta"]
+		}
+	}
+	if _, ok := resumed["st~a"]; !ok || resumed["st~real"].(map[string]any)[MetaAs] != "new~t1" || len(resumed) != 2 {
+		t.Errorf("resumed %v", resumed)
+	}
+}
+
+// answerTo is the fake hub's answer: a new session gets the next new~ id, anything else an empty result.
+func answerTo(msg map[string]any) map[string]any {
+	result := map[string]any{}
+	if msg["method"] == "session/new" {
+		result["sessionId"] = fmt.Sprintf("new~t%v", msg["id"].(float64)-2)
+	}
+	return map[string]any{"jsonrpc": "2.0", "id": msg["id"], "result": result}
+}
+
+func send(ctx context.Context, c *websocket.Conn, msg any) {
+	data, _ := json.Marshal(msg)
+	_ = c.Write(ctx, websocket.MessageText, data)
+}
+
+// A token the hub refuses on a reconnect ends the bridge: trying again won't help.
+func TestReconnectEndsOnARefusedToken(t *testing.T) {
+	var conns atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if conns.Add(1) > 1 {
+			http.Error(w, "revoked", http.StatusUnauthorized)
+			return
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err == nil {
+			_ = c.Close(websocket.StatusGoingAway, "deploying")
+		}
 	}))
 	t.Cleanup(s.Close)
 	inR, inW := io.Pipe()
 	t.Cleanup(func() { _ = inW.Close() })
-	var out strings.Builder
-	done := make(chan error, 1)
-	go func() {
-		done <- Run(context.Background(), inR, &out, Options{Hub: s.URL, Token: token, Home: "/home/you"})
-	}()
-	if _, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{}}`+"\n"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "closed") {
-			t.Errorf("Run: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the bridge kept running after the hub closed")
-	}
-	var answer struct {
-		ID    int `json:"id"`
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &answer); err != nil || answer.ID != 7 || !strings.Contains(answer.Error.Message, "closed") {
-		t.Errorf("answer %q: %v", out.String(), err)
+	err := Run(context.Background(), inR, io.Discard, Options{Hub: s.URL, Token: token, RetryAfter: time.Millisecond})
+	if err == nil || !strings.Contains(err.Error(), "revoked or expired") {
+		t.Errorf("Run: %v", err)
 	}
 }
 
@@ -231,30 +317,32 @@ func TestExists(t *testing.T) {
 	}
 }
 
-// A hub that stops answering pings is noticed: the bridge ends instead of hanging on a dead connection.
-func TestSilentHubEndsTheBridge(t *testing.T) {
+// A hub that stops answering pings is noticed: the bridge dials again instead of hanging on a dead connection.
+func TestSilentHubIsDialledAgain(t *testing.T) {
+	dialled := make(chan struct{}, 10)
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
 		defer c.CloseNow()
+		dialled <- struct{}{}
 		// Never reads, so never answers a ping.
 		<-r.Context().Done()
 	}))
 	t.Cleanup(s.Close)
 	inR, inW := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	t.Cleanup(func() { _ = inW.Close() })
-	done := make(chan error, 1)
 	go func() {
-		done <- Run(context.Background(), inR, io.Discard, Options{Hub: s.URL, Token: token, PingEvery: 20 * time.Millisecond})
+		_ = Run(ctx, inR, io.Discard, Options{Hub: s.URL, Token: token, PingEvery: 20 * time.Millisecond, RetryAfter: time.Millisecond})
 	}()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Error("Run ended without an error")
+	for i := range 2 {
+		select {
+		case <-dialled:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("dialled %d times, not again after a silent hub", i)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the bridge kept running on a silent hub")
 	}
 }
