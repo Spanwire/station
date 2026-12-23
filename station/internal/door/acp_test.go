@@ -1,6 +1,7 @@
 package door
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -20,19 +21,23 @@ type station struct {
 	page    wire.HistoryPage
 	refuse  map[string]string // action → why
 	history chan struct{}     // when set, a history waits for it
+	started string            // when set, the session a start answers with
 }
 
 func (f *station) Do(_ context.Context, c wire.Command) wire.Result {
 	f.mu.Lock()
 	f.got = append(f.got, c)
 	why, refused := f.refuse[c.Action]
-	page, wait := f.page, f.history
+	page, wait, started := f.page, f.history, f.started
 	f.mu.Unlock()
 	if refused {
 		return wire.Fail("refused: " + why)
 	}
 	switch c.Action {
 	case wire.ActionStart:
+		if started != "" {
+			return wire.Ok(wire.StartResult{ShortID: started[:8], Name: "devbox-4b19", SessionID: started})
+		}
 		return wire.Ok(wire.StartResult{ShortID: "9c1d2e3f", Name: "devbox-1", SessionID: "9c1d2e3f-0000-4000-8000-000000000001"})
 	case wire.ActionHistory:
 		if wait != nil {
@@ -395,5 +400,64 @@ func TestACP_ControlBesideACP(t *testing.T) {
 	s.SessionsChanged(wire.Snapshot{Sessions: []wire.Session{{SessionID: s1}}})
 	if m := c.frame(t); m["method"] != "_spanwire.app/sessions" || m["id"] != nil {
 		t.Fatalf("sessions: %v", m)
+	}
+}
+
+// The door's ACP face says what Spanwire's fixtures in wire/fixtures/local/acp pin: initialize, session/list, session/new, a load's
+// replayed update, the agent's request and a refusal.
+func TestACP_Fixtures(t *testing.T) {
+	const session = "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84"
+	var hello wire.Hello
+	if err := json.Unmarshal(fixture(t, "hello.json"), &hello); err != nil {
+		t.Fatal(err)
+	}
+	f := &station{page: wire.HistoryPage{Entries: []wire.HistoryEntry{{At: "2026-12-05T09:14:05Z",
+		Update: json.RawMessage(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Fix the flaky login test in webapp and open a pull request"}}`)}}}}
+	model := "claude-opus-5-5"
+	s := openACP(t, f, func(s *Server) {
+		s.Hello = func() wire.Hello { return hello }
+		s.Sessions = func(context.Context) wire.Snapshot {
+			return wire.Snapshot{Sessions: []wire.Session{{SessionID: session, Name: "devbox-4b19", Kind: "driven", Cwd: "/home/you/projects/webapp",
+				Status: "idle", StatusSince: "2026-12-05T09:21:13Z", State: "idle", Driven: &wire.Driven{Model: &model, Mode: "default"}}}}
+		}
+	})
+	c := acpClient{dial(t, s.Path)}
+	ask := func(name string) []byte {
+		t.Helper()
+		line := fixture(t, "acp/"+name)
+		if _, err := c.c.Write(line); err != nil {
+			t.Fatal(err)
+		}
+		got, err := c.r.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	sameJSON(t, ask("initialize.json"), fixture(t, "acp/initialize-result.json"))
+	got, _ := json.Marshal(func() map[string]any {
+		m, _ := c.call(t, `{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)
+		return m
+	}())
+	sameJSON(t, got, fixture(t, "acp/session-list-result.json"))
+	f.mu.Lock()
+	f.started = session
+	f.mu.Unlock()
+	sameJSON(t, ask("session-new.json"), fixture(t, "acp/session-new-result.json"))
+	c.send(t, `{"jsonrpc":"2.0","id":3,"method":"session/load","params":{"sessionId":"`+session+`","cwd":"/","mcpServers":[]}}`)
+	line, _ := c.r.ReadBytes('\n')
+	sameJSON(t, line, fixture(t, "acp/session-load-update.json"))
+	c.frame(t) // the load's answer
+	post(t, s, wire.ACPItem{SessionID: session, Seq: 1, Message: json.RawMessage(`{"jsonrpc":"2.0","id":"1:0","method":"session/request_permission","params":{"sessionId":"` + session +
+		`","toolCall":{"toolCallId":"toolu_01","title":"git push"},"options":[{"optionId":"allow-once","name":"Allow","kind":"allow_once"}]}}`)})
+	line, _ = c.r.ReadBytes('\n')
+	sameJSON(t, line, fixture(t, "acp/request-permission.json"))
+	got, _ = json.Marshal(func() map[string]any {
+		m, _ := c.call(t, `{"jsonrpc":"2.0","id":5,"method":"session/new","params":{"cwd":"/","mcpServers":[{"type":"http","name":"spanwire","url":"https://x","headers":[]}]}}`)
+		return m
+	}())
+	sameJSON(t, got, fixture(t, "acp/refused.json"))
+	if got, _ := c.call(t, string(bytes.TrimSpace(fixture(t, "acp/settings.json")))); got["error"] != nil {
+		t.Fatalf("settings: %v", got)
 	}
 }
