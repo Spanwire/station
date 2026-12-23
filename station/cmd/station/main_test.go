@@ -97,3 +97,17 @@ func TestResolveConfigDir(t *testing.T) {
 		t.Fatalf("tilde %s", got)
 	}
 }
+
+// The binary answers as spanwire too (Spanwire ADR 0078): `spanwire station <command>` is `station <command>`, and the rest is unchanged.
+func TestAsStation(t *testing.T) {
+	for _, c := range []struct{ in, want []string }{
+		{[]string{"/usr/bin/spanwire", "station", "status"}, []string{"/usr/bin/spanwire", "status"}},
+		{[]string{"/usr/bin/spanwire", "acp"}, []string{"/usr/bin/spanwire", "acp"}},
+		{[]string{"/usr/bin/station", "station", "status"}, []string{"/usr/bin/station", "station", "status"}},
+		{[]string{"spanwire", "station"}, []string{"spanwire", "station"}},
+	} {
+		if got := asStation(c.in); strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%v: %v", c.in, got)
+		}
+	}
+}

@@ -70,13 +70,20 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         check that /clear works with this machine's Claude Code: starts a driven session with
         Remote Control (without it: --no-remote-control), clears it and checks the split; run it after
         updating Claude Code or the station
+  station acp [--url <spanwire url>] [--token-file <file>]
+        Spanwire as one ACP agent on stdio, for your ACP client (Zed, JetBrains, a terminal client):
+        every driven session you may drive, on every station; the token comes from SPANWIRE_TOKEN
+        (an API token, swp_…) or --token-file
   station version
 
 --name runs one of several stations on this machine, each with its own configuration and service,
 e.g. one per Claude Code setup; without it, the default station.
+
+Installed as spanwire too (ADR 0078's one CLI): spanwire acp, and spanwire station <command> for the above.
 `
 
 func main() {
+	os.Args = asStation(os.Args)
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -97,6 +104,8 @@ func main() {
 		err = sessionsCmd(args)
 	case "check":
 		err = checkCmd(args, os.Stdout)
+	case "acp":
+		err = acpCmd(args, os.Stdin, os.Stdout)
 	case "mcp": // Spanwire's MCP server in a session of a station set to approve (ADR 0024), not for people
 		err = mcpCmd(os.Stdin, os.Stdout)
 	case appstop.Command: // the driven sessions' UserPromptSubmit hook (ADR 0022), not for people
@@ -116,6 +125,15 @@ func main() {
 }
 
 func root() bool { return os.Geteuid() == 0 }
+
+// asStation lets the binary answer as spanwire as well (Spanwire ADR 0078): `spanwire station <command>` is `station <command>`, and
+// `spanwire acp` is `station acp`.
+func asStation(args []string) []string {
+	if len(args) > 2 && filepath.Base(args[0]) == "spanwire" && args[1] == "station" {
+		return append([]string{args[0]}, args[2:]...)
+	}
+	return args
+}
 
 func home() string {
 	h, err := os.UserHomeDir()
