@@ -144,20 +144,69 @@ func TestRunRefusesWithoutAPersonsToken(t *testing.T) {
 
 // The hub's address becomes its ACP endpoint's WebSocket address; anything but http(s) is refused.
 func TestEndpoint(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://app.spanwire.app":  "wss://app.spanwire.app/api/live/acp",
-		"https://app.spanwire.app/": "wss://app.spanwire.app/api/live/acp",
-		"http://192.168.1.5:8080":   "ws://192.168.1.5:8080/api/live/acp",
-		"https://example.org/hub":   "wss://example.org/hub/api/live/acp",
-	} {
+	maps := func(in, want string) {
+		t.Helper()
 		if got, err := Endpoint(in); err != nil || got != want {
 			t.Errorf("%s: %q, %v", in, got, err)
 		}
 	}
-	for _, bad := range []string{"", "app.spanwire.app", "ftp://x"} {
-		if _, err := Endpoint(bad); err == nil {
-			t.Errorf("%q taken", bad)
+	maps("https://app.spanwire.app", "wss://app.spanwire.app/api/live/acp")
+	maps("https://app.spanwire.app/", "wss://app.spanwire.app/api/live/acp")
+	maps("https://example.org/hub", "wss://example.org/hub/api/live/acp")
+	maps("http://localhost:3001", "ws://localhost:3001/api/live/acp")
+	maps("http://127.0.0.1:3001", "ws://127.0.0.1:3001/api/live/acp")
+	maps("http://[::1]:3001", "ws://[::1]:3001/api/live/acp")
+	refused := func(in string) {
+		t.Helper()
+		if _, err := Endpoint(in); err == nil {
+			t.Errorf("%q taken", in)
 		}
+	}
+	// Plain http anywhere but this machine would send the token in the clear.
+	refused("http://app.spanwire.app")
+	refused("http://192.168.1.5:8080")
+	refused("")
+	refused("app.spanwire.app")
+	refused("ftp://x")
+}
+
+// When the hub closes the connection, every request still open is answered with an error and the bridge ends with one.
+func TestHubClosingAnswersOpenRequests(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		_, _, _ = c.Read(r.Context())
+		_ = c.Close(websocket.StatusNormalClosure, "deploying")
+	}))
+	t.Cleanup(s.Close)
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close() })
+	var out strings.Builder
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(context.Background(), inR, &out, Options{Hub: s.URL, Token: token, Home: "/home/you"})
+	}()
+	if _, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "closed") {
+			t.Errorf("Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the bridge kept running after the hub closed")
+	}
+	var answer struct {
+		ID    int `json:"id"`
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &answer); err != nil || answer.ID != 7 || !strings.Contains(answer.Error.Message, "closed") {
+		t.Errorf("answer %q: %v", out.String(), err)
 	}
 }
 
@@ -170,5 +219,33 @@ func TestExists(t *testing.T) {
 	}
 	if !exists(dir) || exists(file) || exists(filepath.Join(dir, "missing")) {
 		t.Errorf("dir %v, file %v, missing %v", exists(dir), exists(file), exists(filepath.Join(dir, "missing")))
+	}
+}
+
+// A hub that stops answering pings is noticed: the bridge ends instead of hanging on a dead connection.
+func TestSilentHubEndsTheBridge(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		// Never reads, so never answers a ping.
+		<-r.Context().Done()
+	}))
+	t.Cleanup(s.Close)
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close() })
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(context.Background(), inR, io.Discard, Options{Hub: s.URL, Token: token, PingEvery: 20 * time.Millisecond})
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("Run ended without an error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the bridge kept running on a silent hub")
 	}
 }

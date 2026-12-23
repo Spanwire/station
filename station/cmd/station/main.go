@@ -115,11 +115,11 @@ func main() {
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 	default:
-		fmt.Fprintf(os.Stderr, "station: unknown command %q\n\n%s", cmd, usage)
+		fmt.Fprintf(os.Stderr, "%s: unknown command %q\n\n%s", filepath.Base(os.Args[0]), cmd, usage)
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "station:", err)
+		fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+":", err)
 		os.Exit(1)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -28,11 +29,11 @@ func acpCmd(args []string, in io.Reader, out io.Writer) error {
 	}
 	token := os.Getenv("SPANWIRE_TOKEN")
 	if *tokenFile != "" {
-		b, err := os.ReadFile(*tokenFile)
+		t, err := readTokenFile(*tokenFile)
 		if err != nil {
-			return fmt.Errorf("the token file: %w", err)
+			return err
 		}
-		token = strings.TrimSpace(string(b))
+		token = t
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -53,4 +54,20 @@ func asStation(args []string) []string {
 		return append([]string{args[0]}, args[2:]...)
 	}
 	return args
+}
+
+// readTokenFile reads the API token from a file only its owner may read, as ssh does with a key: a token others can read is refused.
+func readTokenFile(path string) (string, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("the token file: %w", err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("the token file %s can be read by others: chmod 600 %s", path, path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("the token file: %w", err)
+	}
+	return strings.TrimSpace(string(b)), nil
 }

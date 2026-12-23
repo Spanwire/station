@@ -31,6 +31,11 @@ func TestACPCmdTakesTheToken(t *testing.T) {
 	refused("an agent's token", "--token-file", agentToken)
 	refused("the token file", "--token-file", filepath.Join(dir, "missing"))
 	refused("not defined", "--nope")
+	loose := filepath.Join(dir, "loose")
+	if err := os.WriteFile(loose, []byte("swp_TestTokenNotReal\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refused("can be read by others", "--token-file", loose)
 }
 
 func TestEnvOr(t *testing.T) {

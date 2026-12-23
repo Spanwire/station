@@ -12,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -26,6 +28,13 @@ const Path = "/api/live/acp"
 
 // MaxMessage is the largest ACP message carried either way, in bytes: a session's history comes in messages of its own.
 const MaxMessage = 16 << 20
+
+// PingEvery is how often the bridge pings the hub: it keeps an idle connection open through proxies that drop quiet ones, and notices a
+// hub that went away.
+const PingEvery = 30 * time.Second
+
+// closedError is what each request still open gets when the hub's connection ends: the client is never left waiting.
+const closedError = "the Spanwire connection closed; start the agent again to reconnect"
 
 // Options say where the hub is and as whom to connect.
 type Options struct {
@@ -39,6 +48,8 @@ type Options struct {
 	Exists func(string) bool
 	// HTTP is the client the WebSocket is opened with; http.DefaultClient by default.
 	HTTP *http.Client
+	// PingEvery is how often the hub is pinged; PingEvery by default.
+	PingEvery time.Duration
 }
 
 // Endpoint is the WebSocket address of the hub's ACP endpoint.
@@ -47,13 +58,14 @@ func Endpoint(hub string) (string, error) {
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("not a hub address: %q", hub)
 	}
-	switch u.Scheme {
-	case "https":
+	switch {
+	case u.Scheme == "https":
 		u.Scheme = "wss"
-	case "http":
+	case u.Scheme == "http" && loopback(u.Hostname()):
+		// Only this machine: the token would go unencrypted anywhere else.
 		u.Scheme = "ws"
 	default:
-		return "", fmt.Errorf("the hub's address starts with https:// (or http:// on a local network): %q", hub)
+		return "", fmt.Errorf("the hub's address starts with https:// (http:// only on this machine, where the token can't be read on the way): %q", hub)
 	}
 	u.Path += Path
 	return u.String(), nil
@@ -79,11 +91,14 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 		if res != nil && res.StatusCode == http.StatusUnauthorized {
 			return errors.New("the hub refused the token: it may be revoked or expired; make a new API token on your Spanwire account page")
 		}
+		if res != nil && res.StatusCode == http.StatusForbidden {
+			return errors.New("the hub refused the token: it is read-only; spanwire acp needs an API token with read+write scope")
+		}
 		return fmt.Errorf("the hub's ACP endpoint %s: %w", endpoint, err)
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(MaxMessage)
-	b := &bridge{o: o, lists: map[string]bool{}}
+	b := &bridge{o: o, open: map[string]string{}}
 	if b.o.Exists == nil {
 		b.o.Exists = exists
 	}
@@ -93,6 +108,11 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	go func() { fromHub <- b.toClient(ctx, c, out) }()
 	toHub := make(chan error, 1)
 	go func() { toHub <- b.toHub(ctx, c, in) }()
+	every := o.PingEvery
+	if every <= 0 {
+		every = PingEvery
+	}
+	go keepAlive(ctx, c, every)
 	select {
 	case err := <-toHub:
 		_ = c.Close(websocket.StatusNormalClosure, "")
@@ -102,11 +122,41 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	}
 }
 
+// keepAlive pings the hub until ctx ends; a ping that gets no answer closes the connection, which ends the bridge.
+func keepAlive(ctx context.Context, c *websocket.Conn, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			pctx, cancel := context.WithTimeout(ctx, every)
+			err := c.Ping(pctx)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				// No close handshake: a hub that doesn't answer pings won't answer that either.
+				c.CloseNow()
+				return
+			}
+		}
+	}
+}
+
+// loopback says whether host is this machine: localhost, 127.0.0.0/8 or ::1.
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 type bridge struct {
 	o  Options
 	mu sync.Mutex
-	// lists are the ids of the client's session/list requests still waiting for their answer.
-	lists map[string]bool
+	// open are the client's requests still waiting for their answer: method by id.
+	open map[string]string
 }
 
 // envelope is what the bridge reads of a message: its id and method.
@@ -124,9 +174,9 @@ func (b *bridge) toHub(ctx context.Context, c *websocket.Conn, in io.Reader) err
 			continue
 		}
 		var e envelope
-		if json.Unmarshal(line, &e) == nil && e.Method == "session/list" && len(e.ID) > 0 {
+		if json.Unmarshal(line, &e) == nil && e.Method != "" && len(e.ID) > 0 {
 			b.mu.Lock()
-			b.lists[string(e.ID)] = true
+			b.open[string(e.ID)] = e.Method
 			b.mu.Unlock()
 		}
 		if err := c.Write(ctx, websocket.MessageText, line); err != nil {
@@ -140,8 +190,12 @@ func (b *bridge) toClient(ctx context.Context, c *websocket.Conn, out io.Writer)
 	for {
 		_, data, err := c.Read(ctx)
 		if err != nil {
-			if websocket.CloseStatus(err) == websocket.StatusNormalClosure || errors.Is(err, context.Canceled) {
+			if errors.Is(err, context.Canceled) {
 				return nil
+			}
+			b.answerOpen(out)
+			if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+				return errors.New("the hub closed the ACP connection")
 			}
 			return fmt.Errorf("the hub's ACP endpoint: %w", err)
 		}
@@ -159,8 +213,8 @@ func (b *bridge) local(data []byte) []byte {
 		return data
 	}
 	b.mu.Lock()
-	list := b.lists[string(e.ID)]
-	delete(b.lists, string(e.ID))
+	list := b.open[string(e.ID)] == "session/list"
+	delete(b.open, string(e.ID))
 	b.mu.Unlock()
 	if !list {
 		return data
@@ -186,6 +240,17 @@ func (b *bridge) local(data []byte) []byte {
 		return data
 	}
 	return changed
+}
+
+// answerOpen answers every request still open with an error, so the client stops waiting on a connection that is gone.
+func (b *bridge) answerOpen(out io.Writer) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id := range b.open {
+		line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "error": map[string]any{"code": -32000, "message": closedError}})
+		_, _ = out.Write(append(line, '\n'))
+		delete(b.open, id)
+	}
 }
 
 func exists(dir string) bool {
