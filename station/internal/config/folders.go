@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // The station's folders (roots) are added and removed on its machine, never through Spanwire (ADR 0025): station
@@ -32,6 +33,14 @@ func ResolveFolder(folder string) (string, error) {
 	return dir, nil
 }
 
+// CheckAddable refuses a folder that would let sessions work anywhere on the machine: the filesystem's root.
+func CheckAddable(dir string) error {
+	if dir == filepath.Dir(dir) {
+		return fmt.Errorf("%s is the whole machine; add the folders sessions should work in instead", dir)
+	}
+	return nil
+}
+
 // CoveredBy is the root of roots that dir is, or lies below; "" when none. Roots are compared with their links
 // resolved, as a start checks them.
 func CoveredBy(dir string, roots []string) string {
@@ -52,6 +61,9 @@ func CoveredBy(dir string, roots []string) string {
 func AddRoot(path, home, folder string) (dir, covered string, roots []string, err error) {
 	dir, err = ResolveFolder(folder)
 	if err != nil {
+		return "", "", nil, err
+	}
+	if err := CheckAddable(dir); err != nil {
 		return "", "", nil, err
 	}
 	roots, err = editRoots(path, home, func(cur []string) ([]string, error) {
@@ -101,6 +113,9 @@ func RemoveRoot(path, home, folder string) ([]string, error) {
 // (the start folder when the file names none) and returns the new ones, or nil to change nothing. Every other field
 // of the file stays as it is, unknown ones too, and so does its mode; the file is replaced in one step.
 func editRoots(path, home string, change func(cur []string) ([]string, error)) ([]string, error) {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target // a configuration file that is a link (dotfiles) is written through to its target
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -138,7 +153,8 @@ func editRoots(path, home string, change func(cur []string) ([]string, error)) (
 	return next, replace(path, append(out, '\n'), info.Mode().Perm())
 }
 
-// replace writes data to path with mode perm through a file next to it, renamed over path in one step.
+// replace writes data to path with mode perm through a file next to it, renamed over path in one step. A file that
+// was there keeps its owner and group: sudo station folder add leaves the user's configuration the user's.
 func replace(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.json")
 	if err != nil {
@@ -146,6 +162,10 @@ func replace(path string, data []byte, perm os.FileMode) error {
 	}
 	defer os.Remove(tmp.Name())
 	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := keepOwner(tmp, path); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -205,4 +225,21 @@ func ListInstalled(root bool, home string) ([]Installed, error) {
 	}
 	slices.SortFunc(out, func(a, b Installed) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// keepOwner gives tmp the owner and group of the file at path, when there is one. Only root can give a file away;
+// anyone else's files are theirs already, or the change is left as it is.
+func keepOwner(tmp *os.File, path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	if err := tmp.Chown(int(st.Uid), int(st.Gid)); err != nil && os.Geteuid() == 0 {
+		return err
+	}
+	return nil
 }

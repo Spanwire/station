@@ -30,13 +30,13 @@ func newFolder(t *testing.T) string {
 	return dir
 }
 
-// A start outside the station's folders is refused with the command that adds the folder on the machine, quoted for
-// a shell; a named station's names its --name.
+// A start outside the station's folders is refused, saying that the person at the machine can add it there, with the
+// command quoted for a shell; a named station's names its --name.
 func TestStartOutsideNamesFolderAdd(t *testing.T) {
 	f := setup(t, fakeagent.Script{}, false)
 	other := newFolder(t)
 	_, err := startIn(f.d, other)
-	if !errors.Is(err, agent.ErrOutside) || !strings.Contains(err.Error(), "run `station folder add '"+other+"'` on this machine") {
+	if !errors.Is(err, agent.ErrOutside) || !strings.Contains(err.Error(), "Only the person at this machine can allow it, there, with `station folder add '"+other+"'`, which asks them to confirm") {
 		t.Fatalf("refusal %v", err)
 	}
 	g := setup(t, fakeagent.Script{}, false, func(o *Options) { o.AddFolder = "station folder add --name work" })
@@ -167,5 +167,37 @@ func checkOutsideStart(t *testing.T, f *fixture, res wire.StartResult, err error
 	e, _ := f.d.entry(res.SessionID)
 	if e.Folder != folder {
 		t.Fatalf("started in %s", e.Folder)
+	}
+}
+
+// A folder whose link is swapped while the person approves it doesn't start: the start goes on only in the folder as
+// it was approved.
+func TestOutsideFolderSwappedWhileApproved(t *testing.T) {
+	base := newFolder(t)
+	a, b := filepath.Join(base, "a"), filepath.Join(base, "b")
+	_ = os.MkdirAll(a, 0o755)
+	_ = os.MkdirAll(b, 0o755)
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(a, link); err != nil {
+		t.Fatal(err)
+	}
+	var f *fixture
+	ask := func(_ context.Context, dir string) (bool, error) {
+		if dir != a {
+			t.Errorf("asked for %s, want %s", dir, a)
+		}
+		f.d.SetRoots(append(f.d.limits().Roots, base)) // approves more than asked, as a confused caller might
+		_ = os.Remove(link)
+		_ = os.Symlink(b, link)
+		return true, nil
+	}
+	f = setup(t, fakeagent.Script{}, false, func(o *Options) { o.OutsideFolder = ask })
+	res, err := startIn(f.d, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := f.d.entry(res.SessionID)
+	if e.Folder != a {
+		t.Fatalf("started in %s, approved %s", e.Folder, a)
 	}
 }

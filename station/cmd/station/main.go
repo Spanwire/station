@@ -73,11 +73,11 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         Remote Control (without it: --no-remote-control), clears it and checks the split; run it after
         updating Claude Code or the station
   station folder add [<path>] [--name <name>] [--config <file>]
-        let driven sessions start in <path> (default: the current folder) and below it; the running
-        station picks it up without a restart
+        let driven sessions start in <path> (default: the current folder) and below it, once you
+        confirm it (Touch ID on macOS, else on the terminal); the running station uses it at once
   station folder remove <path> [--name <name>] [--config <file>]
   station folder list [--name <name>] [--config <file>]
-        the station's folders, one absolute path per line
+        the station's approved folders, one absolute path per line
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
   station version
@@ -312,6 +312,9 @@ func install(args []string, out io.Writer) error {
 		fmt.Fprintln(out, "warning: approve was on and is now off: named sessions get their agents' tokens and send without asking you. Install again with --approve to keep it.")
 	}
 	if err := config.Save(*cfgPath, cfg); err != nil {
+		return err
+	}
+	if err := config.WriteApproved(cfg.DataDir, cfg.Roots); err != nil { // installing is the person's approval
 		return err
 	}
 	fmt.Fprintf(out, "saved %s (readable only by you)\n", *cfgPath)

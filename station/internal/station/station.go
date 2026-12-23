@@ -37,7 +37,7 @@ func Build(cfg config.Config, version string) *Parts { return build(cfg, version
 
 func build(cfg config.Config, version string, runner run.Runner) *Parts {
 	hostname, _ := os.Hostname()
-	cli := claude.CLI{Runner: runner, Command: cfg.Claude, ConfigDir: cfg.ClaudeConfigDir, Env: cfg.ClaudeEnv()}
+	cli := claude.CLI{Runner: runner, Command: cfg.Claude, ConfigDir: cfg.ClaudeConfigDir, Env: append([]string{config.SessionEnv + "=1"}, cfg.ClaudeEnv()...)}
 	tm := tmux.Tmux{Command: cfg.Tmux, Runner: runner}
 	b := &snapshot.Builder{
 		Station: wire.Station{Hostname: hostname, OS: runtime.GOOS, Version: version, StartDir: cfg.StartDir, DoneAfterMinutes: cfg.DoneAfterMinutes},
@@ -62,6 +62,9 @@ func build(cfg config.Config, version string, runner run.Runner) *Parts {
 // cfgPath is its configuration file, which it follows for the station's folders (ADR 0025).
 func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, log *slog.Logger) error {
 	setEnv(cfg)
+	held := approvals(cfg)
+	f := Folders{Path: cfgPath, Name: name, DataDir: cfg.DataDir, Home: home(cfg), Ask: askTouchID(held, name)}
+	cfg.Roots = f.startRoots(cfg.Roots, log) // only the approved ones (ADR 0025)
 	p := Build(cfg, version)
 	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log, Boundary: cfg.Bound()}
 	if cfg.Unencrypted() {
@@ -84,14 +87,13 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 	p.Actions.Changed = l.Changed
 	p.Actions.Log = log
 	var d *driver.Driver
-	held := approvals(cfg)
 	front, local := frontDoor(cfg, name, version, p, l, func() *wire.DrivenStation { return d.Station() }, held, log)
 	var ap approval.Approver
 	if held != nil {
 		ap = held
 	}
-	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, Folders{Path: cfgPath, Name: name}, log)
-	followRoots(ctx, cfg, cfgPath, d, log)
+	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, f, log)
+	f.follow(ctx, d, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
 	// a /clear from Remote Control or the terminal only rewrites the process's session file (ADR 0016)
 	l.Watch = func(ctx context.Context, notify func(fresh bool)) error {

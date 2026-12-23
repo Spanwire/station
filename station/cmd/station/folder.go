@@ -6,13 +6,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 
 	"github.com/Spanwire/station/station/internal/config"
 )
 
-// folderCmd adds, removes and lists the station's folders (roots), on this machine only (ADR 0025): the running
-// station picks a change up without a restart. It never prompts, so an agent can run it: exit 0 on success, also
-// when a folder is covered already; otherwise an error on one line.
+// folderCmd adds, removes and lists the station's folders (roots), on this machine only (ADR 0025). It never
+// prompts on stdin: exit 0 on success, also when a folder is covered already; otherwise an error on one line. add
+// asks the person (Touch ID, or the terminal) and keeps the folder among the approved ones, which the running station
+// uses at once; a folder only written into the configuration waits for that approval.
 func folderCmd(args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("folder needs add, remove or list")
@@ -20,7 +22,7 @@ func folderCmd(args []string, out io.Writer) error {
 	sub, args := args[0], args[1:]
 	fs := flag.NewFlagSet("folder "+sub, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	_, cfgPath, resolve := instanceFlags(fs, "the configuration file")
+	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return fmt.Errorf("folder %s: %w", sub, err)
@@ -28,19 +30,32 @@ func folderCmd(args []string, out io.Writer) error {
 	if err := resolve(); err != nil {
 		return err
 	}
+	st := folderStation{name: *name, path: *cfgPath}
 	switch sub {
 	case "add":
-		return folderAdd(*cfgPath, pos, out)
+		return st.add(pos, out)
 	case "remove":
-		return folderRemove(*cfgPath, pos, out)
+		return st.remove(pos, out)
 	case "list":
-		return folderList(*cfgPath, pos, out)
+		return st.list(pos, out)
 	}
 	return fmt.Errorf("folder %s: use add, remove or list", sub)
 }
 
-// folderAdd adds the folder pos names, or the current one, to the station's folders.
-func folderAdd(cfgPath string, pos []string, out io.Writer) error {
+// folderStation is the station a folder command changes: its instance name and configuration file.
+type folderStation struct{ name, path string }
+
+// dataDir is where the station keeps its approved folders.
+func (s folderStation) dataDir() (string, error) {
+	cfg, err := loadInstance(s.path, s.name)
+	if err != nil {
+		return "", err
+	}
+	return cfg.DataDir, nil
+}
+
+// add adds the folder pos names, or the current one, to the station's folders, once the person confirmed it.
+func (s folderStation) add(pos []string, out io.Writer) error {
 	if len(pos) > 1 {
 		return errors.New("folder add takes one folder")
 	}
@@ -48,40 +63,97 @@ func folderAdd(cfgPath string, pos []string, out io.Writer) error {
 	if len(pos) == 1 {
 		folder = expandHome(pos[0])
 	}
-	dir, covered, _, err := config.AddRoot(cfgPath, home(), folder)
+	dir, err := config.ResolveFolder(folder)
 	if err != nil {
 		return err
 	}
-	if covered != "" {
-		fmt.Fprintf(out, "%s is in %s, one of this station's folders already; nothing changed\n", dir, covered)
+	if err := config.CheckAddable(dir); err != nil {
+		return err
+	}
+	data, err := s.dataDir()
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(s.path, home())
+	if err != nil {
+		return err
+	}
+	approved, ok, err := config.ReadApproved(data)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		approved = cfg.Roots // as a station starting without approved folders takes them
+	}
+	if c := config.CoveredBy(dir, cfg.Roots); c != "" && config.CoveredBy(dir, approved) != "" {
+		fmt.Fprintf(out, "%s is in %s, one of this station's folders already; nothing changed\n", dir, c)
 		return nil
+	}
+	if inSession() {
+		return errInSession
+	}
+	if err := confirmFolder(s.name, dir); err != nil {
+		return err
+	}
+	// approved first: the running station then takes it at once
+	if config.CoveredBy(dir, approved) == "" {
+		approved = append(approved, dir)
+	}
+	if err := config.WriteApproved(data, approved); err != nil {
+		return err
+	}
+	if _, _, _, err := config.AddRoot(s.path, home(), dir); err != nil {
+		return err
 	}
 	fmt.Fprintf(out, "added %s: sessions may start there now\n", dir)
 	return nil
 }
 
-// folderRemove takes the folder pos names out of the station's folders.
-func folderRemove(cfgPath string, pos []string, out io.Writer) error {
+// remove takes the folder pos names out of the station's folders, and out of the approved ones.
+func (s folderStation) remove(pos []string, out io.Writer) error {
 	if len(pos) != 1 {
 		return errors.New("folder remove takes the folder to remove")
 	}
-	if _, err := config.RemoveRoot(cfgPath, home(), expandHome(pos[0])); err != nil {
+	data, err := s.dataDir()
+	if err != nil {
 		return err
+	}
+	folder := expandHome(pos[0])
+	if _, err := config.RemoveRoot(s.path, home(), folder); err != nil {
+		return err
+	}
+	if abs, err := filepath.Abs(folder); err == nil {
+		if dir, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = dir
+		}
+		if err := config.Unapprove(data, abs); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(out, "removed %s: new sessions can't start there; running ones go on\n", pos[0])
 	return nil
 }
 
-// folderList prints the station's folders, one absolute path per line.
-func folderList(cfgPath string, pos []string, out io.Writer) error {
+// list prints the station's folders in use, approved ones, one absolute path per line.
+func (s folderStation) list(pos []string, out io.Writer) error {
 	if len(pos) != 0 {
 		return errors.New("folder list takes no folder")
 	}
-	cfg, err := config.Load(cfgPath, home())
+	data, err := s.dataDir()
 	if err != nil {
 		return err
 	}
-	for _, r := range cfg.Roots {
+	cfg, err := config.Load(s.path, home())
+	if err != nil {
+		return err
+	}
+	roots := cfg.Roots
+	if approved, ok, err := config.ReadApproved(data); err != nil {
+		return err
+	} else if ok {
+		roots, _ = config.SplitApproved(cfg.Roots, approved)
+	}
+	for _, r := range roots {
 		fmt.Fprintln(out, r)
 	}
 	return nil

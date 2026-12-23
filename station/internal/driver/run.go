@@ -95,7 +95,7 @@ func (d *Driver) checkStart(ctx context.Context, a wire.StartArgs) (folder, mode
 		folder = set.Roots[0]
 	}
 	if _, err := agent.CheckFolder(folder, set.Roots); err != nil {
-		if err = d.outside(ctx, folder, err); err != nil {
+		if folder, err = d.outside(ctx, folder, err); err != nil {
 			return "", "", err
 		}
 	}
@@ -104,29 +104,32 @@ func (d *Driver) checkStart(ctx context.Context, a wire.StartArgs) (folder, mode
 
 // outside answers a start whose folder CheckFolder refused with err: a folder outside the roots is let in when the
 // person on the machine approves it and it was added to the roots (Options.OutsideFolder, ADR 0025); otherwise the
-// refusal names the command that adds it on the machine. Every other refusal stays as it is.
-func (d *Driver) outside(ctx context.Context, folder string, err error) error {
+// refusal says that the person can add it on the machine. Every other refusal stays as it is. The start goes on in
+// the folder as it was approved, resolved, and only while it still resolves to itself: a link swapped in after the
+// dialog can't move it elsewhere.
+func (d *Driver) outside(ctx context.Context, folder string, err error) (string, error) {
 	if !errors.Is(err, agent.ErrOutside) {
-		return err
+		return "", err
 	}
-	if d.o.OutsideFolder != nil {
-		dir, rerr := filepath.EvalSymlinks(filepath.Clean(folder))
-		if rerr != nil {
-			return err
-		}
-		ok, aerr := d.o.OutsideFolder(ctx, dir)
-		switch {
-		case aerr != nil:
-			d.o.Log.Info("driven sessions: a start outside the station's folders was not approved", "folder", dir, "error", aerr)
-		case ok:
-			if _, cerr := agent.CheckFolder(folder, d.current().Roots); cerr == nil {
-				return nil
-			}
-		default:
-			return fmt.Errorf("%w: the person on this machine refused a session in %s", agent.ErrRefused, dir)
-		}
+	if d.o.OutsideFolder == nil {
+		return "", d.addHint(err, folder)
 	}
-	return d.addHint(err, folder)
+	dir, rerr := filepath.EvalSymlinks(filepath.Clean(folder))
+	if rerr != nil {
+		return "", err
+	}
+	ok, aerr := d.o.OutsideFolder(ctx, dir)
+	switch {
+	case aerr != nil:
+		d.o.Log.Info("driven sessions: a start outside the station's folders was not approved", "folder", dir, "error", aerr)
+		return "", d.addHint(err, folder)
+	case !ok:
+		return "", fmt.Errorf("%w: the person on this machine refused a session in %s", agent.ErrRefused, dir)
+	}
+	if now, cerr := agent.CheckFolder(dir, d.current().Roots); cerr != nil || now != dir {
+		return "", fmt.Errorf("%w: %s changed while it was being approved", agent.ErrRefused, dir)
+	}
+	return dir, nil
 }
 
 // addHint is a refusal of folder for lying outside the roots, with the command that adds it on the machine.
@@ -134,7 +137,7 @@ func (d *Driver) addHint(err error, folder string) error {
 	if !errors.Is(err, agent.ErrOutside) {
 		return err
 	}
-	return fmt.Errorf("%w; to allow it, run `%s %s` on this machine", err, d.o.AddFolder, shellWord(folder))
+	return fmt.Errorf("%w. Only the person at this machine can allow it, there, with `%s %s`, which asks them to confirm", err, d.o.AddFolder, shellWord(folder))
 }
 
 // shellWord is s as one word for a shell: as it is when it holds only safe characters, else in single quotes.

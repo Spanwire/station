@@ -211,6 +211,9 @@ func (d *Driver) Station() *wire.DrivenStation {
 		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}}
 }
 
+// Roots are the machine owner's roots as they hold now.
+func (d *Driver) Roots() []string { return d.roots.Get() }
+
 // UseRunner ends "installing": new sessions start with name from now on (with a, when it is a runner the driver
 // doesn't have yet), reason saying why it isn't ACP; the sessions that waited for the runner are taken over.
 func (d *Driver) UseRunner(name string, a agent.Agent, reason string) {

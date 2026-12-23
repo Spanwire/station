@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -164,5 +165,88 @@ func TestListInstalled(t *testing.T) {
 	}
 	if none, err := ListInstalled(false, t.TempDir()); err != nil || len(none) != 0 {
 		t.Fatalf("no stations: %v %v", none, err)
+	}
+}
+
+// The filesystem's root is refused: it would let sessions work anywhere; the home folder is a folder like any.
+func TestAddRootRefusesTheWholeMachine(t *testing.T) {
+	path, _ := folders(t, nil)
+	if _, _, _, err := AddRoot(path, "/home/you", "/"); err == nil || !strings.Contains(err.Error(), "whole machine") {
+		t.Fatalf("added /: %v", err)
+	}
+	if err := CheckAddable(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A configuration file that is a link (dotfiles) is written through to its target, and stays a link.
+func TestAddRootWritesThroughALink(t *testing.T) {
+	path, start := folders(t, nil)
+	link := filepath.Join(t.TempDir(), "config.json")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(filepath.Dir(start), "repo")
+	_ = os.MkdirAll(repo, 0o755)
+	if _, _, _, err := AddRoot(link, "/home/you", repo); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v %v", info, err)
+	}
+	c, err := Load(path, "/home/you")
+	if err != nil || !reflect.DeepEqual(c.Roots, []string{start, repo}) {
+		t.Fatalf("target %v %v", c.Roots, err)
+	}
+}
+
+// The file keeps its owner and group (as root, sudo station folder add; as anyone else, their own).
+func TestReplaceKeepsOwner(t *testing.T) {
+	path, start := folders(t, nil)
+	before, _ := os.Stat(path)
+	repo := filepath.Join(filepath.Dir(start), "repo")
+	_ = os.MkdirAll(repo, 0o755)
+	if _, _, _, err := AddRoot(path, "/home/you", repo); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(path)
+	b, a := before.Sys().(*syscall.Stat_t), after.Sys().(*syscall.Stat_t)
+	if a.Uid != b.Uid || a.Gid != b.Gid {
+		t.Fatalf("owner %d:%d, was %d:%d", a.Uid, a.Gid, b.Uid, b.Gid)
+	}
+}
+
+// The approved folders: a root of the configuration holds only when one of them covers it; approving and taking out.
+func TestApproved(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	a, b := filepath.Join(base, "a"), filepath.Join(base, "b")
+	_ = os.MkdirAll(filepath.Join(a, "sub"), 0o755)
+	_ = os.MkdirAll(b, 0o755)
+	if _, ok, err := ReadApproved(data); ok || err != nil {
+		t.Fatalf("before any: %v %v", ok, err)
+	}
+	if err := WriteApproved(data, []string{a}); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(ApprovedPath(data)); info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", info.Mode().Perm())
+	}
+	got, _, _ := ReadApproved(data)
+	hold, waiting := SplitApproved([]string{filepath.Join(a, "sub"), b}, got)
+	if !reflect.DeepEqual(hold, []string{filepath.Join(a, "sub")}) || !reflect.DeepEqual(waiting, []string{b}) {
+		t.Fatalf("hold %v waiting %v", hold, waiting)
+	}
+	_ = Approve(data, b)
+	_ = Approve(data, filepath.Join(a, "sub")) // covered: unchanged
+	got, _, _ = ReadApproved(data)
+	if !reflect.DeepEqual(got, []string{a, b}) {
+		t.Fatalf("approved %v", got)
+	}
+	_ = Unapprove(data, a)
+	got, _, _ = ReadApproved(data)
+	if !reflect.DeepEqual(got, []string{b}) {
+		t.Fatalf("after taking a out %v", got)
 	}
 }

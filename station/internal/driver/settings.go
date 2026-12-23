@@ -50,10 +50,7 @@ func (d *Driver) loadSettings() wire.StationSettings {
 	if !ok {
 		return lim
 	}
-	if s.LimitRoots != nil {
-		s.StationSettings = withNewRoots(s.StationSettings, s.LimitRoots, lim.Roots)
-	}
-	return within(s.StationSettings, lim)
+	return within(withNewRoots(s.StationSettings, s.LimitRoots, lim.Roots), lim)
 }
 
 // storedSettings are the settings as the station keeps them: with the owner's roots they were kept with, so a folder

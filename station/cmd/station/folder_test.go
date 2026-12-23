@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,51 +26,135 @@ func folderHome(t *testing.T) (start string) {
 	return start
 }
 
-// folder add (the current folder by default, --name before or after the folder), list (one absolute path per line)
-// and remove, as an agent runs them: no prompt, an error on one line.
+// consent replaces the person's confirmation and the session check for a test: yes or no, inside a session or not.
+func consent(t *testing.T, yes, inside bool) *[]string {
+	t.Helper()
+	var asked []string
+	c, s := confirmFolder, inSession
+	confirmFolder = func(name, dir string) error {
+		asked = append(asked, name+" "+dir)
+		if !yes {
+			return errors.New("not added")
+		}
+		return nil
+	}
+	inSession = func() bool { return inside }
+	t.Cleanup(func() { confirmFolder, inSession = c, s })
+	return &asked
+}
+
+func runFolder(args ...string) (string, error) {
+	var out bytes.Buffer
+	err := folderCmd(args, &out)
+	return out.String(), err
+}
+
+func approvedOf(t *testing.T) []string {
+	t.Helper()
+	got, _, err := config.ReadApproved(config.DataDirFor(root(), os.Getenv("HOME"), "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// folder add (the current folder by default, --name before or after the folder) asks the person once and writes the
+// folder to the configuration and the approved folders; list prints one absolute path per line; remove takes it out
+// of both. Errors come on one line.
 func TestFolderCommands(t *testing.T) {
 	start := folderHome(t)
+	asked := consent(t, true, false)
 	repo := filepath.Join(filepath.Dir(start), "repo")
 	_ = os.MkdirAll(repo, 0o755)
-	run := func(args ...string) (string, error) {
-		var out bytes.Buffer
-		err := folderCmd(args, &out)
-		return out.String(), err
-	}
-	if out, err := run("add", repo, "--name", "work"); err != nil || !strings.Contains(out, "added "+repo) {
+	if out, err := runFolder("add", repo, "--name", "work"); err != nil || !strings.Contains(out, "added "+repo) {
 		t.Fatalf("add: %q %v", out, err)
 	}
-	if out, err := run("add", "--name", "work", repo); err != nil || !strings.Contains(out, "nothing changed") {
+	if !slices.Equal(*asked, []string{"work " + repo}) || !slices.Contains(approvedOf(t), repo) {
+		t.Fatalf("asked %v, approved %v", *asked, approvedOf(t))
+	}
+	if out, err := runFolder("add", "--name", "work", repo); err != nil || !strings.Contains(out, "nothing changed") {
 		t.Fatalf("add again: %q %v", out, err)
 	}
 	here := filepath.Join(repo, "sub")
 	_ = os.MkdirAll(here, 0o755)
 	t.Chdir(here)
-	if out, err := run("add", "--name=work"); err != nil || !strings.Contains(out, here+" is in "+repo) {
+	if out, err := runFolder("add", "--name=work"); err != nil || !strings.Contains(out, here+" is in "+repo) {
 		t.Fatalf("add the current folder: %q %v", out, err)
 	}
-	if out, err := run("list", "--name", "work"); err != nil || out != start+"\n"+repo+"\n" {
+	if len(*asked) != 1 {
+		t.Fatalf("a covered folder asked again: %v", *asked)
+	}
+	if out, err := runFolder("list", "--name", "work"); err != nil || out != start+"\n"+repo+"\n" {
 		t.Fatalf("list: %q %v", out, err)
 	}
-	if _, err := run("remove", repo, "--name", "work"); err != nil {
+	if _, err := runFolder("remove", repo, "--name", "work"); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := run("list", "--name", "work"); out != start+"\n" {
-		t.Fatalf("after remove: %q", out)
+	if out, _ := runFolder("list", "--name", "work"); out != start+"\n" || slices.Contains(approvedOf(t), repo) {
+		t.Fatalf("after remove: %q, approved %v", out, approvedOf(t))
 	}
 	bad := [][]string{
 		{"remove", start, "--name", "work"},
 		{"add", filepath.Join(start, "missing"), "--name", "work"},
+		{"add", "/", "--name", "work"},
 		{"add", "--name", "other"},
 		{"list", "--bogus"},
 		{"move"},
 		{},
 	}
 	for _, args := range bad {
-		_, err := run(args...)
+		_, err := runFolder(args...)
 		if err == nil || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%v: %v, want an error on one line", args, err)
 		}
+	}
+}
+
+// folder add changes nothing when the person says no, or inside a session the station started.
+func TestFolderAddRefused(t *testing.T) {
+	start := folderHome(t)
+	repo := filepath.Join(filepath.Dir(start), "repo")
+	_ = os.MkdirAll(repo, 0o755)
+	for _, c := range []struct {
+		name        string
+		yes, inside bool
+		want        error
+	}{
+		{"no", false, false, nil},
+		{"inside a session", true, true, errInSession},
+	} {
+		asked := consent(t, c.yes, c.inside)
+		_, err := runFolder("add", repo, "--name", "work")
+		if err == nil || (c.want != nil && !errors.Is(err, c.want)) || (c.inside && len(*asked) != 0) {
+			t.Fatalf("%s: %v, asked %v", c.name, err, *asked)
+		}
+		if out, _ := runFolder("list", "--name", "work"); out != start+"\n" {
+			t.Fatalf("%s: added anyway: %q", c.name, out)
+		}
+	}
+}
+
+// Without a terminal, the confirmation refuses: nothing that runs the command can answer for the person.
+func TestConfirmOnTerminalWithoutOne(t *testing.T) {
+	if f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+		f.Close()
+		t.Skip("this test runs with a terminal")
+	}
+	if err := confirmOnTerminal("/srv"); err == nil || !strings.Contains(err.Error(), "no terminal") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// The session check: the variable the station sets, or station run or station sessions among the ancestors.
+func TestInsideSession(t *testing.T) {
+	t.Setenv(config.SessionEnv, "1")
+	if !insideSession() {
+		t.Fatal("the variable was not seen")
+	}
+	ps := "  1     0 /sbin/launchd\n 10     1 /usr/local/bin/station sessions --name work\n 20    10 node acp.js\n 30    20 /bin/zsh -c station folder add\n" +
+		" 40     1 /Applications/Zed.app/Contents/MacOS/zed\n 50    40 /bin/sh -c station folder add\n"
+	if !stationAncestor(ps, 30) || stationAncestor(ps, 50) || stationAncestor(ps, 99) {
+		t.Fatal("ancestors misread")
 	}
 }
 

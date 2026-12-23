@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -142,6 +143,10 @@ func TestInstall(t *testing.T) {
 	}
 	if cfg.Runner != "stream-json" || len(cfg.Roots) != 1 || cfg.Roots[0] != f.root || cfg.SlashCommands() || cfg.DataDir == "" {
 		t.Fatalf("saved configuration: %+v", cfg)
+	}
+	approved, ok, err := config.ReadApproved(cfg.DataDir)
+	if err != nil || !ok || !slices.Equal(approved, cfg.Roots) {
+		t.Fatalf("install approved %v %v %v, want its roots %v", approved, ok, err, cfg.Roots)
 	}
 	if f.snapshots.Load() != 1 {
 		t.Fatalf("Spanwire got %d snapshots, want 1", f.snapshots.Load())

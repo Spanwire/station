@@ -24,6 +24,9 @@ const (
 	// Folder: a start through Spanwire for a folder outside the station's folders, which a yes adds to them (ADR
 	// 0025); Text is the folder. Only Touch ID asks for it (Held.ApproveHere): the door's apps know send and search.
 	Folder Kind = "folder"
+	// Widen: a folder in the station's configuration that nobody approved yet (ADR 0025); Text is the folder,
+	// Station the station's name. Only Touch ID asks for it, as for Folder.
+	Widen Kind = "widen"
 )
 
 // Request is one thing to approve: everything of it that would leave.
@@ -38,6 +41,7 @@ type Request struct {
 	Person    string            // Send: the recipients' person, when given: agent names are unique per person only
 	Space     string            // Send: the workspace, when given
 	Filters   map[string]string // Search: with_agent, with_person, since, workspace
+	Station   string            // Widen: the station's name, "" for the default one
 }
 
 // Reason is the request as the person reads it, in full: the Touch ID dialog's text after "station is trying to".
@@ -68,6 +72,12 @@ func (r Request) Reason() string {
 				c.Write(r.Metadata)
 			}
 			fmt.Fprintf(&b, " with metadata %s", quote(c.String()))
+		}
+	case Widen:
+		if r.Station == "" {
+			fmt.Fprintf(&b, "add %s to this station's folders, where sessions started through Spanwire may work", quote(r.Text))
+		} else {
+			fmt.Fprintf(&b, "add %s to the folders of station %s, where sessions started through Spanwire may work", quote(r.Text), escape(r.Station))
 		}
 	case Folder:
 		fmt.Fprintf(&b, "start a session in %s and add it to this station's folders", quote(r.Text))

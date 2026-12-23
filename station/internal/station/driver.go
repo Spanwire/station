@@ -34,7 +34,7 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, ap approval.Approver, f Folders, log *slog.Logger) *driver.Driver {
 	roots := agent.NewRoots(cfg.Roots)
 	sp := spawner(ctx, cfg, log)
-	env := append([]string{}, cfg.ClaudeEnv()...)
+	env := append([]string{config.SessionEnv + "=1"}, cfg.ClaudeEnv()...) // every session's: station folder add refuses there
 	if cfg.Path != "" {
 		env = append(env, "PATH="+cfg.Path)
 	}
@@ -72,7 +72,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	var d *driver.Driver
 	var outside func(context.Context, string) (bool, error)
 	if held, ok := ap.(*approval.Held); ok && held != nil && f.Path != "" {
-		outside = outsideFolder(held, f, home(cfg), func(r []string) { d.SetRoots(r) })
+		outside = outsideFolder(held, f, func(r []string) { d.SetRoots(r) })
 	}
 	d = driver.New(driver.Options{
 		LiveRoots: roots, AddFolder: addCommand(f.Name), OutsideFolder: outside,
