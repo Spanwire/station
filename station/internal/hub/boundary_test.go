@@ -83,7 +83,9 @@ func TestPresenceOnlySendsOnlyItsPresence(t *testing.T) {
 	var commands []wire.Command
 	streamCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- c.Stream(streamCtx, nil, func(cmd wire.Command) { commands = append(commands, cmd) }) }()
+	go func() {
+		done <- c.Stream(streamCtx, nil, func(cmd wire.Command) { commands = append(commands, cmd) }, nil)
+	}()
 	<-h.sent
 	waitFor(t, "the refusal to be logged", func() bool { return strings.Contains(logs.String(), "refused") })
 	stop()
@@ -111,7 +113,7 @@ func TestLocalSendsNothing(t *testing.T) {
 	c.Boundary = wire.Local
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	errs := append(everythingElse(ctx, c), c.PostPresence(ctx, 1), c.Stream(ctx, nil, func(wire.Command) {}))
+	errs := append(everythingElse(ctx, c), c.PostPresence(ctx, 1), c.Stream(ctx, nil, func(wire.Command) {}, nil))
 	for i, err := range errs {
 		if !errors.Is(err, ErrKeptOnMachine) {
 			t.Errorf("request %d: %v, want ErrKeptOnMachine", i, err)
@@ -218,7 +220,7 @@ func TestPresenceTakesOnlyKeyWakes(t *testing.T) {
 			cmu.Lock()
 			got = append(got, cmd.ID)
 			cmu.Unlock()
-		})
+		}, nil)
 	}()
 	<-sent
 	waitFor(t, "the wake", func() bool {

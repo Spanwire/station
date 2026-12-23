@@ -32,7 +32,8 @@ func TestStartDrivenRegisters(t *testing.T) {
 	}
 	waitFor(t, "the echo", f.post.has("echo: hello"))
 	items := f.post.items()
-	if !strings.Contains(string(items[0].Message), `"user_message_chunk"`) || !strings.Contains(string(items[0].Message), "hello") {
+	if !strings.Contains(string(items[0].Message), `"user_message_chunk"`) || !strings.Contains(string(items[0].Message), "hello") ||
+		!strings.Contains(string(items[0].Message), `"`+wire.MetaPrompt+`"`) {
 		t.Fatalf("first item %s", items[0].Message)
 	}
 	for i, it := range items {

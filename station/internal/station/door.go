@@ -2,6 +2,7 @@ package station
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -128,10 +129,11 @@ func (t tee) PostACP(ctx context.Context, b wire.ACPBatch) error {
 // for the door.
 type offline struct{}
 
-func (offline) Run(ctx context.Context, onOpen func(), _ func(wire.Command)) {
+func (offline) Run(ctx context.Context, onOpen func(), _ func(wire.Command), _ func(json.RawMessage)) {
 	onOpen()
 	<-ctx.Done()
 }
 func (offline) PostSnapshot(context.Context, wire.Snapshot) error     { return nil }
 func (offline) PostPresence(context.Context, int) error               { return nil }
 func (offline) PostResult(context.Context, string, wire.Result) error { return nil }
+func (offline) PostMessages(context.Context, []json.RawMessage) error { return nil }

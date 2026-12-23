@@ -242,13 +242,14 @@ func (c *Client) PostSnapshot(ctx context.Context, s wire.Snapshot) error {
 	return c.post(ctx, wire.PathSnapshot, forHub(s))
 }
 
-// forHub drops what only the local door carries: the agent a session works as (door protocol 3, Spanwire #378).
+// forHub drops what only the local door carries: the agent a session works as (door protocol 3, Spanwire #378) and
+// the last seq the door sent (the hub numbers what it relays itself, protocol 12).
 func forHub(s wire.Snapshot) wire.Snapshot {
 	sessions := make([]wire.Session, len(s.Sessions))
 	for i, x := range s.Sessions {
-		if x.Driven != nil && x.ReachableAs != nil {
+		if x.Driven != nil {
 			d := *x.Driven
-			d.ReachableAs = nil
+			d.ReachableAs, d.LastSeq = nil, 0
 			x.Driven = &d
 		}
 		sessions[i] = x
@@ -262,9 +263,29 @@ func (c *Client) PostPresence(ctx context.Context, needsYou int) error {
 	return c.post(ctx, wire.PathPresence, wire.Presence{Online: true, NeedsYou: needsYou})
 }
 
-// PostACP posts a batch of driven sessions' messages.
+// PostACP posts a batch of driven sessions' messages, as plain ACP (protocol 12).
 func (c *Client) PostACP(ctx context.Context, b wire.ACPBatch) error {
-	return c.post(ctx, wire.PathACP, b)
+	return c.PostMessages(ctx, wire.HubMessages(b))
+}
+
+// PostMessages posts ACP messages to Spanwire in the order given, as many posts as MaxPostMessages and MaxPostBytes
+// ask for. A message larger than a post alone is posted alone; Spanwire refuses it.
+func (c *Client) PostMessages(ctx context.Context, messages []json.RawMessage) error {
+	if messages == nil {
+		messages = []json.RawMessage{}
+	}
+	for first := true; first || len(messages) > 0; first = false {
+		n, size := 0, 2
+		for n < len(messages) && n < wire.MaxPostMessages && (n == 0 || size+len(messages[n])+1 <= wire.MaxPostBytes) {
+			size += len(messages[n]) + 1
+			n++
+		}
+		if err := c.post(ctx, wire.PathACP, messages[:n]); err != nil {
+			return err
+		}
+		messages = messages[n:]
+	}
+	return nil
 }
 
 // SessionToken asks Spanwire for a fresh agent token for a driven session it is about to resume; Spanwire revokes

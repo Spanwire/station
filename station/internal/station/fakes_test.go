@@ -2,6 +2,7 @@ package station
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -68,14 +69,16 @@ type fakeHub struct {
 	results   map[string][]wire.Result
 	failNext  int // snapshot posts to fail
 	commands  chan wire.Command
-	postedCtx []error // ctx.Err() of result posts when they ran
+	acps      chan json.RawMessage
+	messages  []json.RawMessage // the ACP messages posted
+	postedCtx []error           // ctx.Err() of result posts when they ran
 }
 
 func newHub() *fakeHub {
-	return &fakeHub{results: map[string][]wire.Result{}, commands: make(chan wire.Command)}
+	return &fakeHub{results: map[string][]wire.Result{}, commands: make(chan wire.Command), acps: make(chan json.RawMessage)}
 }
 
-func (h *fakeHub) Run(ctx context.Context, onOpen func(), onCommand func(wire.Command)) {
+func (h *fakeHub) Run(ctx context.Context, onOpen func(), onCommand func(wire.Command), onACP func(json.RawMessage)) {
 	onOpen()
 	for {
 		select {
@@ -83,8 +86,23 @@ func (h *fakeHub) Run(ctx context.Context, onOpen func(), onCommand func(wire.Co
 			return
 		case c := <-h.commands:
 			onCommand(c)
+		case m := <-h.acps:
+			onACP(m)
 		}
 	}
+}
+
+func (h *fakeHub) PostMessages(_ context.Context, messages []json.RawMessage) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.messages = append(h.messages, messages...)
+	return nil
+}
+
+func (h *fakeHub) posts() []json.RawMessage {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]json.RawMessage(nil), h.messages...)
 }
 
 func (h *fakeHub) PostSnapshot(_ context.Context, s wire.Snapshot) error {
@@ -148,6 +166,15 @@ func (a *fakeActions) Do(ctx context.Context, c wire.Command) wire.Result {
 		a.ctxErr.Store(ctx.Err())
 	}
 	return wire.Ok(wire.StartResult{ShortID: "x"})
+}
+
+// ACP answers every request with an empty result.
+func (a *fakeActions) ACP(_ context.Context, m json.RawMessage) []json.RawMessage {
+	var r struct {
+		ID json.RawMessage `json:"id"`
+	}
+	_ = json.Unmarshal(m, &r)
+	return []json.RawMessage{json.RawMessage(`{"jsonrpc":"2.0","id":` + string(r.ID) + `,"result":{}}`)}
 }
 
 func eventually(t *testing.T, what string, cond func() bool) {

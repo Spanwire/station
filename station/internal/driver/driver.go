@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -158,14 +159,29 @@ type openRequest struct {
 	orig json.RawMessage // the id the agent gave it; msg and req carry it with the generation
 }
 
-// genID is the id the station relays an agent's request with: the process's generation, a colon and the agent's id
-// (a string's text, a number's digits), so ids stay unique across the session's processes.
-func genID(gen int64, id json.RawMessage) json.RawMessage {
+// genID is the id the station relays an agent's request with: the session's id, the process's generation and the
+// agent's id (a string's text, a number's digits), each after a colon, so ids stay unique across the session's
+// processes and across the station's sessions: on the hub's wire the station is one ACP agent (protocol 12), and an
+// answer finds its session by the id alone (SessionOfID).
+func genID(sessionID string, gen int64, id json.RawMessage) json.RawMessage {
 	var s string
 	if json.Unmarshal(id, &s) != nil {
 		s = acp.IDKey(id)
 	}
-	return json.RawMessage(strconv.Quote(strconv.FormatInt(gen, 10) + ":" + s))
+	return json.RawMessage(strconv.Quote(sessionID + ":" + strconv.FormatInt(gen, 10) + ":" + s))
+}
+
+// SessionOfID is the session an answer's id names, as genID made it; "" for an id genID didn't make.
+func SessionOfID(id json.RawMessage) string {
+	var s string
+	if json.Unmarshal(id, &s) != nil {
+		return ""
+	}
+	sessionID, _, ok := strings.Cut(s, ":")
+	if !ok {
+		return ""
+	}
+	return sessionID
 }
 
 // New is a driver; Run starts its work.

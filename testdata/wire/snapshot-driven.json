@@ -80,7 +80,6 @@
           "status": "running"
         }
       ],
-      "lastSeq": 14,
       "stoppedReason": ""
     },
     {
@@ -107,7 +106,6 @@
       "requests": [],
       "usage": null,
       "subagents": [],
-      "lastSeq": 0,
       "stoppedReason": "the agent exited (code 1)"
     },
     {

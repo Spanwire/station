@@ -15,9 +15,10 @@ import (
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// Stream opens the command stream and calls onOpen once it is open, then onCommand for each command, until the
-// stream ends, falls silent for PingTimeout, or ctx is done. It always returns an error saying why it ended.
-func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.Command)) error {
+// Stream opens the command stream and calls onOpen once it is open, then onCommand for each command and onACP for
+// each of Spanwire's ACP messages (protocol 12), until the stream ends, falls silent for PingTimeout, or ctx is done.
+// It always returns an error saying why it ended.
+func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.Command), onACP func(json.RawMessage)) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	// The watchdog runs from before the request, so a Spanwire that accepts the connection but never answers
@@ -66,6 +67,9 @@ func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.
 			if event == "command" && len(data) > 0 {
 				c.command(strings.Join(data, "\n"), onCommand)
 			}
+			if event == "acp" && len(data) > 0 {
+				c.acp(strings.Join(data, "\n"), onACP)
+			}
 			event, data = "", nil
 		case strings.HasPrefix(line, ":"): // a ping
 		default:
@@ -84,7 +88,7 @@ func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.
 // Run keeps the command stream open until ctx is done. onOpen runs on every (re)connect, so the station sends
 // a fresh snapshot each time. Between attempts it waits MinBackoff, doubling up to MaxBackoff; after a 426 it logs
 // Spanwire's message once and waits ProtocolRetry; after a 401 it keeps the normal backoff and logs once per streak.
-func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Command)) {
+func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Command), onACP func(json.RawMessage)) {
 	backoff := c.dur(c.MinBackoff, time.Second)
 	var lastErr string
 	for ctx.Err() == nil {
@@ -100,7 +104,7 @@ func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Com
 			if onOpen != nil {
 				onOpen()
 			}
-		}, onCommand)
+		}, onCommand, onACP)
 		if ctx.Err() != nil {
 			return
 		}
@@ -165,6 +169,23 @@ func (c *Client) command(data string, onCommand func(wire.Command)) {
 		return
 	}
 	onCommand(cmd)
+}
+
+// acp passes on one of Spanwire's ACP messages, unless it is no JSON object or the station's boundary keeps its
+// sessions on its machine: a presence-only station gets none, and one that comes anyway is refused unread.
+func (c *Client) acp(data string, onACP func(json.RawMessage)) {
+	if c.boundary() != wire.Connected {
+		c.log().Warn("refused an ACP message: this station's boundary keeps its sessions on its machine")
+		return
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(data), &probe); err != nil {
+		c.log().Warn("ignoring an ACP message that is not a JSON object", "error", err)
+		return
+	}
+	if onACP != nil {
+		onACP(json.RawMessage(data))
+	}
 }
 
 // keyWake reports whether cmd is wake by key and nothing else: no session id, no text.

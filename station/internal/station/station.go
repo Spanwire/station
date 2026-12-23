@@ -4,6 +4,7 @@ package station
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -161,17 +162,19 @@ type Builder interface {
 	Build(ctx context.Context, fresh bool) wire.Snapshot
 }
 
-// Doer carries out a command.
+// Doer carries out a command, and one of Spanwire's ACP messages (protocol 12), returning what answers it.
 type Doer interface {
 	Do(ctx context.Context, c wire.Command) wire.Result
+	ACP(ctx context.Context, m json.RawMessage) []json.RawMessage
 }
 
 // Hub is the connection to Spanwire.
 type Hub interface {
-	Run(ctx context.Context, onOpen func(), onCommand func(wire.Command))
+	Run(ctx context.Context, onOpen func(), onCommand func(wire.Command), onACP func(json.RawMessage))
 	PostSnapshot(ctx context.Context, s wire.Snapshot) error
 	PostPresence(ctx context.Context, needsYou int) error
 	PostResult(ctx context.Context, commandID string, r wire.Result) error
+	PostMessages(ctx context.Context, messages []json.RawMessage) error
 }
 
 // Loop sends snapshots and carries out commands. Durations are their defaults when zero.
@@ -326,7 +329,7 @@ func (l *Loop) listen(ctx context.Context, wg *sync.WaitGroup) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		l.Hub.Run(ctx, func() { l.send(true, false) }, func(c wire.Command) { l.handle(ctx, wg, c) })
+		l.Hub.Run(ctx, func() { l.send(true, false) }, func(c wire.Command) { l.handle(ctx, wg, c) }, func(m json.RawMessage) { l.handleACP(ctx, wg, m) })
 	}()
 }
 
@@ -375,6 +378,31 @@ func (l *Loop) handle(ctx context.Context, wg *sync.WaitGroup, c wire.Command) {
 		}
 		l.mu.Unlock()
 		l.post(ctx, c, r)
+	}()
+}
+
+// handleACP carries out one of Spanwire's ACP messages and posts what answers it. ACP has no resending: a message
+// that comes twice is carried out twice, as the agent would take it.
+func (l *Loop) handleACP(ctx context.Context, wg *sync.WaitGroup, m json.RawMessage) {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if ctx.Err() != nil {
+			return
+		}
+		out := l.Actions.ACP(context.WithoutCancel(ctx), m)
+		if len(out) == 0 {
+			return
+		}
+		timeout := l.ResultTimeout
+		if timeout <= 0 {
+			timeout = 20 * time.Second
+		}
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		if err := l.Hub.PostMessages(pctx, out); err != nil {
+			l.Log.Error("could not send the answer to an ACP message", "error", err)
+		}
 	}()
 }
 
