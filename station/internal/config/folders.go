@@ -68,53 +68,101 @@ func AddRoot(path, home, folder string) (dir, covered string, roots []string, er
 	if err := CheckAddable(dir); err != nil {
 		return "", "", nil, err
 	}
-	roots, err = editRoots(path, home, func(cur []string) ([]string, error) {
-		if covered = CoveredBy(dir, cur); covered != "" {
+	roots, err = editRoots(path, home, func(cfg Config) ([]string, error) {
+		if covered = CoveredBy(dir, cfg.Roots); covered != "" {
 			return nil, nil
 		}
-		return append(slices.Clone(cur), dir), nil
+		return append(slices.Clone(cfg.Roots), dir), nil
 	})
 	return dir, covered, roots, err
 }
 
-// RemoveRoot takes folder out of the roots of the configuration file at path; the roots that hold afterwards. The
-// last root can't go: a station starts its sessions in one of its folders.
-func RemoveRoot(path, home, folder string) ([]string, error) {
-	abs, err := filepath.Abs(folder)
+// RemoveFolder takes folder out of whichever holds it: the roots of the configuration file at path, the approved
+// folders in dataDir, or both (ADR 0025). Narrowing needs nobody's yes, and the approved folders go first, so a root
+// whose configuration can't be written is no longer used either. It refuses, changing nothing, a folder that neither
+// holds, one below them, the last root in use, and the configuration's only root (the start folder would take its
+// place). A folder deleted since can still be removed by its path.
+func RemoveFolder(path, home, dataDir, folder string) error {
+	abs, resolved, names, err := folderNames(folder)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	abs = filepath.Clean(abs)
-	resolved := abs
-	if r, err := filepath.EvalSymlinks(abs); err == nil {
-		resolved = r // a folder deleted since can still be removed by its path
+	approved, _, err := ReadApproved(dataDir)
+	if err != nil {
+		return err
 	}
-	return editRoots(path, home, func(cur []string) ([]string, error) {
-		i := slices.IndexFunc(cur, func(r string) bool {
-			r = filepath.Clean(r)
-			if r == abs || r == resolved {
-				return true
-			}
-			rr, err := filepath.EvalSymlinks(r)
-			return err == nil && rr == resolved
-		})
-		if i < 0 {
-			if c := CoveredBy(resolved, cur); c != "" {
-				return nil, fmt.Errorf("%s is not one of this station's folders but lies in %s; remove that one instead", abs, c)
-			}
-			return nil, fmt.Errorf("%s is not one of this station's folders (station folder list shows them)", abs)
+	_, err = editRoots(path, home, func(cfg Config) ([]string, error) {
+		roots := slices.DeleteFunc(slices.Clone(cfg.Roots), names)
+		left := slices.DeleteFunc(slices.Clone(approved), names)
+		if err := checkRemove(abs, resolved, cfg.Roots, approved, roots, left); err != nil {
+			return nil, err
 		}
-		if len(cur) == 1 {
-			return nil, fmt.Errorf("%s is this station's only folder; add another first", cur[i])
+		if len(left) < len(approved) {
+			if err := WriteApproved(dataDir, left); err != nil {
+				return nil, err
+			}
 		}
-		return slices.Delete(slices.Clone(cur), i, i+1), nil
+		if len(roots) == len(cfg.Roots) {
+			return nil, nil
+		}
+		return roots, nil
 	})
+	return err
 }
 
-// editRoots changes the roots of the configuration file at path with change, which gets the roots that hold now
-// (the start folder when the file names none) and returns the new ones, or nil to change nothing. Every other field
+// folderNames is folder absolute and cleaned, and with its links resolved where it still exists, and whether a root
+// or an approved folder names it, by its path or as it resolves.
+func folderNames(folder string) (abs, resolved string, names func(string) bool, err error) {
+	if abs, err = filepath.Abs(folder); err != nil {
+		return "", "", nil, err
+	}
+	abs = filepath.Clean(abs)
+	resolved = abs
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		resolved = r
+	}
+	names = func(r string) bool {
+		r = filepath.Clean(r)
+		if r == abs || r == resolved {
+			return true
+		}
+		rr, err := filepath.EvalSymlinks(r)
+		return err == nil && rr == resolved
+	}
+	return abs, resolved, names, nil
+}
+
+// checkRemove says why the folder abs (resolved) can't go from roots and approved, which would leave nextRoots and
+// nextApproved: neither holds it, or it would take away the configuration's only root or the last root in use.
+func checkRemove(abs, resolved string, roots, approved, nextRoots, nextApproved []string) error {
+	if len(nextRoots) == len(roots) && len(nextApproved) == len(approved) {
+		return notHeld(abs, resolved, roots, approved)
+	}
+	if len(nextRoots) == 0 {
+		return fmt.Errorf("%s is this station's only folder in the configuration; add another first", abs)
+	}
+	inUse, _ := SplitApproved(roots, approved)
+	after, _ := SplitApproved(nextRoots, nextApproved)
+	if len(inUse) > 0 && len(after) == 0 {
+		return fmt.Errorf("%s is this station's only folder in use; add another first", abs)
+	}
+	return nil
+}
+
+// notHeld is the error for a folder that neither the roots nor the approved folders hold: one lies below it, or none.
+func notHeld(abs, resolved string, roots, approved []string) error {
+	for _, held := range [][]string{roots, approved} {
+		if c := CoveredBy(resolved, held); c != "" {
+			return fmt.Errorf("%s is not one of this station's folders but lies in %s; remove that one instead", abs, c)
+		}
+	}
+	return fmt.Errorf("%s is not one of this station's folders (station folder list shows them)", abs)
+}
+
+// editRoots changes the roots of the configuration file at path with change, which gets the configuration as it holds
+// now (its roots the start folder when the file names none) and returns the new roots, or nil to change nothing. Every other field
 // of the file stays as it is, unknown ones too, and so does its mode; the file is replaced in one step.
-func editRoots(path, home string, change func(cur []string) ([]string, error)) ([]string, error) {
+func editRoots(path, home string, change func(cfg Config) ([]string, error)) ([]string, error) {
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target // a configuration file that is a link (dotfiles) is written through to its target
 	}
@@ -129,7 +177,7 @@ func editRoots(path, home string, change func(cur []string) ([]string, error)) (
 	if err != nil {
 		return nil, err
 	}
-	next, err := change(cfg.Roots)
+	next, err := change(cfg)
 	if err != nil || next == nil {
 		return cfg.Roots, err
 	}
