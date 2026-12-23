@@ -2,7 +2,7 @@
 // client) starts on stdio, carried to the hub's ACP endpoint over a WebSocket with the person's token. Every driven session the person
 // may drive, on every station, then shows in that client. It changes one thing on the way: a session the client would file under a folder
 // this machine doesn't have gets this user's home folder instead, since clients file sessions by folder; the real one stays in
-// _meta.spanwire.folder.
+// _meta["spanwire.app/folder"].
 package acpbridge
 
 import (
