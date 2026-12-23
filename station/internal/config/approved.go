@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 )
 
 // The approved folders (ADR 0025) are the roots the person approved: at install, with station folder add (Touch ID
@@ -58,19 +57,6 @@ func Approve(dataDir, dir string) error {
 		return nil
 	}
 	return WriteApproved(dataDir, append(cur, dir))
-}
-
-// Unapprove takes dir out of the approved folders, when it is one.
-func Unapprove(dataDir, dir string) error {
-	cur, ok, err := ReadApproved(dataDir)
-	if err != nil || !ok {
-		return err
-	}
-	next := slices.DeleteFunc(slices.Clone(cur), func(r string) bool { return filepath.Clean(r) == filepath.Clean(dir) })
-	if len(next) == len(cur) {
-		return nil
-	}
-	return WriteApproved(dataDir, next)
 }
 
 // SplitApproved splits a configuration's roots into those an approved folder covers, which hold, and those that wait
