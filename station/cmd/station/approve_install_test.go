@@ -14,14 +14,7 @@ import (
 // installRoots installs with the fixture's arguments, its --root replaced by roots, and returns the approved set.
 func installRoots(t *testing.T, f installFixture, roots ...string) ([]string, error) {
 	t.Helper()
-	var args []string
-	for i := 0; i < len(f.args); i++ {
-		if f.args[i] == "--root" {
-			i++
-			continue
-		}
-		args = append(args, f.args[i])
-	}
+	args := without(f.args, "--root")
 	for _, r := range roots {
 		args = append(args, "--root", r)
 	}
@@ -135,5 +128,63 @@ func TestInstallRefusedInsideASession(t *testing.T) {
 	}
 	if _, err := os.Stat(f.cfgPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("install inside a session saved the configuration: %v", err)
+	}
+}
+
+// without drops a flag and its value from args.
+func without(args []string, flag string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == flag {
+			i++
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
+}
+
+// A second station with the token of one installed already is refused, and nothing of it is written; the same
+// station installed again is not.
+func TestInstallRefusesAnotherStationsToken(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	consent(t, true, false)
+	args := without(f.args, "--config")
+	var out strings.Builder
+	if err := install(append(args, "--name", "first"), &out); err != nil {
+		t.Fatalf("install first: %v\n%s", err, out.String())
+	}
+	if err := install(append(args, "--name", "first"), &out); err != nil {
+		t.Fatalf("install first again: %v", err)
+	}
+	home := os.Getenv("HOME")
+	err := install(append(without(args, "--root"), "--name", "other", "--root", "/"), &out)
+	if err == nil || !strings.Contains(err.Error(), "already holds this token") || strings.Contains(err.Error(), "sta_0123456789abcdef") {
+		t.Fatalf("install other with first's token: %v", err)
+	}
+	if _, err := os.Stat(config.PathFor(false, home, "other")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the refused install saved its configuration: %v", err)
+	}
+	if _, ok, _ := config.ReadApproved(config.DataDirFor(false, home, "other")); ok {
+		t.Fatal("the refused install wrote an approved set")
+	}
+}
+
+// A first install keeps its roots as the approved set resolved: absolute, links resolved.
+func TestInstallResolvesARootThroughALink(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	consent(t, false, false)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(f.root, link); err != nil {
+		t.Fatal(err)
+	}
+	approved, err := installRoots(t, f, link)
+	if err != nil || !slices.Equal(approved, []string{resolved(t, f.root)}) {
+		t.Fatalf("approved %v, %v, want %s", approved, err, resolved(t, f.root))
+	}
+	if approved, err := installRoots(t, f, link); err != nil || len(approved) != 1 {
+		t.Fatalf("install again through the link: %v, %v", approved, err)
 	}
 }

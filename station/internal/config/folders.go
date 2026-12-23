@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -242,4 +244,46 @@ func keepOwner(tmp *os.File, path string) error {
 		return err
 	}
 	return nil
+}
+
+// TokenHolder is the configuration of another station on this machine, among those ListInstalled finds, that
+// holds token; "" when none does. The configuration at self, the station being installed again, doesn't count.
+// Tokens are compared by their hash and never returned.
+func TokenHolder(root bool, home, token, self string) (string, error) {
+	if token == "" {
+		return "", nil
+	}
+	stations, err := ListInstalled(root, home)
+	if err != nil {
+		return "", err
+	}
+	want := sha256.Sum256([]byte(token))
+	for _, s := range stations {
+		if samePath(s.Config, self) {
+			continue
+		}
+		c, err := Load(s.Config, home)
+		if err != nil {
+			continue
+		}
+		if got := sha256.Sum256([]byte(c.Token)); subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
+			return s.Config, nil
+		}
+	}
+	return "", nil
+}
+
+// samePath says whether a and b name the same file, links resolved where they exist.
+func samePath(a, b string) bool {
+	resolve := func(p string) string {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return p
+		}
+		if r, err := filepath.EvalSymlinks(abs); err == nil {
+			return r
+		}
+		return filepath.Clean(abs)
+	}
+	return resolve(a) == resolve(b)
 }

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/Spanwire/station/station/internal/config"
 )
@@ -16,23 +15,29 @@ var errInstallInSession = errors.New("install can't run inside a session the sta
 // installApproved is the approved set an install writes. A first install (neither the configuration at cfgPath
 // nor an approved set exists) takes its roots as the person's approval. Installing again keeps what was approved,
 // and every root beyond it is asked for as station folder add asks; a refusal stops the install before anything
-// changed.
+// changed. A token another station on this machine already holds is refused: installing it under a new name
+// would otherwise be a first install that widens the hub's station of that token without asking.
 func installApproved(name, cfgPath string, cfg config.Config) ([]string, error) {
 	if inSession() {
 		return nil, errInstallInSession
+	}
+	if holder, err := config.TokenHolder(root(), home(), cfg.Token, cfgPath); err != nil {
+		return nil, err
+	} else if holder != "" {
+		return nil, fmt.Errorf("the station in %s already holds this token: install that station again, or create a token of its own in Spanwire for this one", holder)
+	}
+	roots, err := resolveRoots(cfg.Roots)
+	if err != nil {
+		return nil, err
 	}
 	approved, ok, err := config.ReadApproved(cfg.DataDir)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := os.Lstat(cfgPath); !ok && errors.Is(err, os.ErrNotExist) {
-		return cfg.Roots, nil
+		return roots, nil
 	}
-	for _, r := range cfg.Roots {
-		dir, err := filepath.EvalSymlinks(r)
-		if err != nil {
-			return nil, err
-		}
+	for _, dir := range roots {
 		if config.CoveredBy(dir, approved) != "" {
 			continue
 		}
@@ -42,4 +47,17 @@ func installApproved(name, cfgPath string, cfg config.Config) ([]string, error) 
 		approved = append(approved, dir)
 	}
 	return approved, nil
+}
+
+// resolveRoots gives each root as the approved set keeps it: absolute, cleaned, links resolved, and a folder.
+func resolveRoots(roots []string) ([]string, error) {
+	out := make([]string, 0, len(roots))
+	for _, r := range roots {
+		dir, err := config.ResolveFolder(r)
+		if err != nil {
+			return nil, fmt.Errorf("--root %s: %w", r, err)
+		}
+		out = append(out, dir)
+	}
+	return out, nil
 }

@@ -126,7 +126,8 @@ func newInstallFixture(t *testing.T) installFixture {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(hub.Close)
-	f := installFixture{cfgPath: filepath.Join(t.TempDir(), "station.json"), root: t.TempDir(), snapshots: &snapshots, presences: &presences, others: &others}
+	rootDir, _ := filepath.EvalSymlinks(t.TempDir()) // as the approved set keeps it
+	f := installFixture{cfgPath: filepath.Join(t.TempDir(), "station.json"), root: rootDir, snapshots: &snapshots, presences: &presences, others: &others}
 	f.args = []string{"--url", hub.URL, "--start-dir", t.TempDir(), "--claude", claudeScript, "--config", f.cfgPath,
 		"--root", f.root, "--runner", "stream-json", "--node", "no-such-node", "--no-slash-commands"}
 	return f
