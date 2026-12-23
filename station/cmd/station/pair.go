@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -234,6 +235,41 @@ func minutes(s int) string {
 		return fmt.Sprintf("%d minutes", s/60)
 	}
 	return (time.Duration(s) * time.Second).String()
+}
+
+// expectFlags adds --expect-org and --expect-handle to install's flags.
+func expectFlags(fs *flag.FlagSet) *expectation {
+	var e expectation
+	fs.StringVar(&e.org, "expect-org", "", "pairing: add the station only if it is approved for this organization (its id or name); needed without a terminal to ask on")
+	fs.StringVar(&e.handle, "expect-handle", "", "pairing: add the station only if this person (their handle) approves it; needed without a terminal to ask on")
+	return &e
+}
+
+// installToken reads the token for a station that connects, "" when it pairs; a local one takes none (ADR 0017).
+func installToken(b wire.Boundary, flagValue string, out io.Writer) (string, error) {
+	if b != wire.Local {
+		return readToken(flagValue, os.Getenv("STATION_TOKEN"), os.Stdin, out)
+	}
+	if flagValue != "" {
+		return "", errors.New("--boundary local: the station never connects, so it takes no --token")
+	}
+	return "", nil
+}
+
+// tokenOrPair gives cfg, checked but for its token, the token install saves: the one it was given, none for a local
+// station, or one from a pairing; then checks it whole.
+func tokenOrPair(cfg *config.Config, name string, want expectation, out io.Writer) error {
+	switch {
+	case cfg.Token != "" && want.set():
+		return errors.New("--expect-org and --expect-handle check who approves a pairing; with a token there is none")
+	case cfg.Token == "" && cfg.Bound() != wire.Local:
+		tok, err := pairForInstall(*cfg, name, want, out)
+		if err != nil {
+			return err
+		}
+		cfg.Token = tok
+	}
+	return cfg.Validate()
 }
 
 // pairForInstall pairs the station install is about to save, through the client its configuration calls for, until

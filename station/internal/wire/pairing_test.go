@@ -31,12 +31,13 @@ func TestPairingFixtures(t *testing.T) {
 	if poll.DeviceCode != started.DeviceCode {
 		t.Fatalf("poll %+v", poll)
 	}
-	for name, want := range map[string]PairingPollResult{
+	polls := map[string]PairingPollResult{
 		"pairing-poll-pending.json":   {Status: PairingPending, Interval: 5},
 		"pairing-poll-slow-down.json": {Status: PairingSlowDown, Interval: 10},
 		"pairing-poll-refused.json":   {Status: PairingRefused},
 		"pairing-poll-expired.json":   {Status: PairingExpired},
-	} {
+	}
+	for name, want := range polls {
 		var got PairingPollResult
 		roundTrip(t, name, &got)
 		if !reflect.DeepEqual(got, want) {

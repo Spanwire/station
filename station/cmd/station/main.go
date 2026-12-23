@@ -51,13 +51,12 @@ var (
 
 const usage = `station connects this machine's Claude Code sessions to Spanwire.
 
-  station install --url <spanwire url> --start-dir <dir> [--name <name>]
-        [--expect-org <id or name>] [--expect-handle <handle>] [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
+  station install --url <spanwire url> --start-dir <dir> [--name <name>] [--expect-org <id or name>] [--expect-handle <handle>]
+        [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
         [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
         [--boundary connected|presence|local] [--approve]
         save the configuration and run the station as a service, with a second service that holds
-        its driven sessions. Without a token it pairs: it prints a code and a link, you approve it
-        in Spanwire, and it gets its token; with STATION_TOKEN=sta_… (or --token - on stdin) it doesn't
+        its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
   station uninstall [--name <name>] [--keep-config]
         stop and remove the service (and its configuration)
   station status [--name <name>]     the configuration (token cut short) and the service
@@ -217,10 +216,9 @@ func install(args []string, out io.Writer) error {
 	runnerFlag := fs.String("runner", "", "how driven sessions run Claude Code: acp or stream-json (default: acp when Node.js 22 or newer is installed, else stream-json)")
 	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
 	boundary := fs.String("boundary", "connected", "what reaches Spanwire: connected (everything), presence (only online and how many sessions need you; no commands) or local (nothing: no token, no --url); changed only by installing again")
-	expectOrg := fs.String("expect-org", "", "pairing: add the station only if it is approved into this organization (its id or name); needed without a terminal to ask on")
-	expectHandle := fs.String("expect-handle", "", "pairing: add the station only if this person (their handle) approves it; needed without a terminal to ask on")
 	approve := fs.Bool("approve", false, "macOS: keep the tokens of named sessions' agents in the station and ask you (Touch ID, or Spanwire's app) before a message or a search leaves; nothing leaves when nobody can answer")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
+	want := expectFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -297,16 +295,7 @@ func install(args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "warning: %s is plain http: the station token travels unencrypted on your network. Switch to https as soon as you can.\n", cfg.URL)
 	}
-	want := expectation{org: *expectOrg, handle: *expectHandle}
-	if cfg.Token != "" && want.set() {
-		return errors.New("--expect-org and --expect-handle check who approves a pairing; with a token there is none")
-	}
-	if cfg.Token == "" && b != wire.Local {
-		if cfg.Token, err = pairForInstall(cfg, *name, want, out); err != nil {
-			return err
-		}
-	}
-	if err := cfg.Validate(); err != nil {
+	if err := tokenOrPair(&cfg, *name, *want, out); err != nil {
 		return err
 	}
 	if old, err := config.Load(*cfgPath, home()); err == nil && old.Approve && !cfg.Approve {
@@ -477,17 +466,6 @@ func snapshotCmd(args []string, out io.Writer) error {
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
 	return enc.Encode(s)
-}
-
-// installToken reads the token for a station that connects, "" when it pairs; a local one takes none (ADR 0017).
-func installToken(b wire.Boundary, flagValue string, out io.Writer) (string, error) {
-	if b != wire.Local {
-		return readToken(flagValue, os.Getenv("STATION_TOKEN"), os.Stdin, out)
-	}
-	if flagValue != "" {
-		return "", errors.New("--boundary local: the station never connects, so it takes no --token")
-	}
-	return "", nil
 }
 
 // firstContact sends Spanwire what the boundary lets out, so the station shows there before its service runs: the

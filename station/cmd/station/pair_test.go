@@ -171,7 +171,7 @@ func TestPair_Requests(t *testing.T) {
 // Who approved decides: a terminal's no, no terminal and no expectation, and an expectation that doesn't match all
 // keep the token out; a matching one (id, name or handle) lets it in without asking.
 func TestPair_Confirm(t *testing.T) {
-	for _, c := range []struct {
+	cases := []struct {
 		name  string
 		own   bool // approved into @ana's own account, not for Bruckner Labs
 		want  expectation
@@ -192,7 +192,8 @@ func TestPair_Confirm(t *testing.T) {
 		{name: "org name", want: expectation{org: "bruckner labs"}, ok: true},
 		{name: "handle", want: expectation{handle: "@Ana"}, ok: true},
 		{name: "own handle", own: true, want: expectation{handle: "ana"}, ok: true},
-	} {
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			fakeWait(t)
 			answer, token := approvedBy(t), approvedToken
@@ -233,7 +234,8 @@ func TestPair_ApprovedByNobody(t *testing.T) {
 
 // Refused and expired end the pairing with what to do.
 func TestPair_RefusedExpired(t *testing.T) {
-	for fx, want := range map[string]string{"pairing-poll-refused.json": "refused", "pairing-poll-expired.json": "ran out"} {
+	ends := map[string]string{"pairing-poll-refused.json": "refused", "pairing-poll-expired.json": "ran out"}
+	for fx, want := range ends {
 		fakeWait(t)
 		h := newPairingHub(t, wireFixture(t, fx))
 		if _, err := pair(context.Background(), &hub.Client{URL: h.URL}, request(t), expectation{}, nil, true, io.Discard); err == nil ||
@@ -278,7 +280,10 @@ func TestPair_Interrupted(t *testing.T) {
 	ctx, cancel = context.WithCancel(context.Background())
 	in, w := io.Pipe() // the person never answers
 	defer w.Close()
-	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
 	if _, err := pair(ctx, &hub.Client{URL: h.URL}, request(t), expectation{}, in, true, io.Discard); err == nil || !strings.Contains(err.Error(), "pairing stopped") {
 		t.Fatal(err)
 	}
@@ -303,7 +308,8 @@ func TestPairingRequest(t *testing.T) {
 	if r, _ := pairingRequest(cfg, "devbox"); r.Name != "devbox" {
 		t.Fatalf("%+v", r)
 	}
-	for _, bad := range []config.Config{{StartDir: "/srv/\u2066x"}, {StartDir: "/srv", Roots: []string{"/srv/a\nb"}}} {
+	bads := []config.Config{{StartDir: "/srv/\u2066x"}, {StartDir: "/srv", Roots: []string{"/srv/a\nb"}}}
+	for _, bad := range bads {
 		if _, err := pairingRequest(bad, ""); err == nil || !strings.Contains(err.Error(), "STATION_TOKEN") {
 			t.Errorf("%q: %v", bad.StartDir, err)
 		}

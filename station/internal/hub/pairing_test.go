@@ -42,7 +42,7 @@ func TestPairingErrors(t *testing.T) {
 	if _, err := answering(t, 400, nil, `{"error":"no"}`).StartPairing(ctx, wire.PairingRequest{}); !errors.As(err, &rej) {
 		t.Fatalf("400: %v", err)
 	}
-	for _, c := range []struct {
+	answers := []struct {
 		client *Client
 		start  bool
 	}{
@@ -50,7 +50,8 @@ func TestPairingErrors(t *testing.T) {
 		{answering(t, 200, nil, `{"status":"approved","token":"nope_sta_secret"}`), false},
 		{answering(t, 200, nil, `{"status":"maybe"}`), false},
 		{answering(t, 200, nil, `sta_secret`), false},
-	} {
+	}
+	for _, c := range answers {
 		var err error
 		if c.start {
 			_, err = c.client.StartPairing(ctx, wire.PairingRequest{})
