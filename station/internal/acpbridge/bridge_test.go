@@ -17,10 +17,17 @@ import (
 
 const token = "swp_ExampleApiTokenNotReal"
 
+// readOnly is a token the fake hub refuses as read-only, as the hub does a read-scope token (403).
+const readOnly = "swp_ReadOnlyTokenNotReal"
+
 // hub is a stand-in for the hub's ACP endpoint: it takes only the token above, and answers each message with what answer gives.
 func hub(t *testing.T, answer func(msg map[string]any) any) *httptest.Server {
 	t.Helper()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer "+readOnly {
+			http.Error(w, "read-only", http.StatusForbidden)
+			return
+		}
 		if r.URL.Path != Path || r.Header.Get("Authorization") != "Bearer "+token {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -140,6 +147,7 @@ func TestRunRefusesWithoutAPersonsToken(t *testing.T) {
 	refused("", "no token")
 	refused("sw_AgentTokenNotReal", "an agent's token")
 	refused("swp_Revoked", "refused the token")
+	refused(readOnly, "read+write")
 }
 
 // The hub's address becomes its ACP endpoint's WebSocket address; anything but http(s) is refused.
@@ -154,6 +162,7 @@ func TestEndpoint(t *testing.T) {
 	maps("https://app.spanwire.app/", "wss://app.spanwire.app/api/live/acp")
 	maps("https://example.org/hub", "wss://example.org/hub/api/live/acp")
 	maps("http://localhost:3001", "ws://localhost:3001/api/live/acp")
+	maps("http://LocalHost:3001", "ws://LocalHost:3001/api/live/acp")
 	maps("http://127.0.0.1:3001", "ws://127.0.0.1:3001/api/live/acp")
 	maps("http://[::1]:3001", "ws://[::1]:3001/api/live/acp")
 	refused := func(in string) {
