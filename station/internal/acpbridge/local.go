@@ -261,6 +261,10 @@ func (ls *locals) live(f *followed, after int64) {
 	ls.mu.Lock()
 	held := f.held
 	f.held, f.after = nil, after
+	if ls.followed[f.id] != f {
+		// Closed while the history was read: what it pushed meanwhile has nobody to go to.
+		held = nil
+	}
 	var out [][]byte
 	for _, it := range held {
 		out = append(out, ls.deliver(f, it)...)
