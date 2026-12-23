@@ -61,7 +61,6 @@ type Driven interface {
 	Replay(ctx context.Context, sessionID string, afterSeq int64) (wire.ReplayResult, error)
 	Stop(ctx context.Context, sessionID string) error
 	Reload(ctx context.Context, sessionID string) error
-	SetRemoteControl(ctx context.Context, a wire.RemoteControlArgs) (wire.RemoteControlResult, error)
 	Remove(ctx context.Context, sessionID string) error
 	Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error)
 	TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder string, end func(context.Context) error) (wire.StartResult, error)
@@ -70,6 +69,11 @@ type Driven interface {
 // keyWaker wakes a presence-only station's named session by its key (protocol 10, ADR 0077).
 type keyWaker interface {
 	WakeKey(ctx context.Context, key string) (wire.WakeKeyResult, error)
+}
+
+// remoteSwitcher switches a driven session's Remote Control while it runs (protocol 11, ADR 0026).
+type remoteSwitcher interface {
+	SetRemoteControl(ctx context.Context, a wire.RemoteControlArgs) (wire.RemoteControlResult, error)
 }
 
 // errNotDriving answers a driven session's command on a station without a driver.
@@ -189,7 +193,11 @@ func (a *Actions) remoteControl(ctx context.Context, c wire.Command) (any, error
 	if !a.isDriven(args.SessionID) {
 		return nil, fmt.Errorf("no driven session %s on this station", args.SessionID)
 	}
-	return a.Driven.SetRemoteControl(ctx, args)
+	s, ok := a.Driven.(remoteSwitcher)
+	if !ok {
+		return nil, errNotDriving
+	}
+	return s.SetRemoteControl(ctx, args)
 }
 
 // settingsCommand carries out settings, which only a station that drives sessions has.

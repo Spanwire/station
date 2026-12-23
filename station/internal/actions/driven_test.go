@@ -293,14 +293,23 @@ func (f *switchDriven) SetRemoteControl(_ context.Context, a wire.RemoteControlA
 	return wire.RemoteControlResult{RemoteControl: a.RemoteControl}, nil
 }
 
+// unswitchableDriven has the session but no way to switch its Remote Control.
+type unswitchableDriven struct{ Driven }
+
+func (unswitchableDriven) Has(string) bool { return true }
+
 // remote_control goes to the driver for a driven session, and its answer is the result (Spanwire #293).
 func TestRemoteControlAction(t *testing.T) {
 	cmd := wire.Command{ID: "1", Action: wire.ActionRemoteControl, Args: json.RawMessage(`{"sessionId":"` + drivenID + `","remoteControl":true}`)}
 	if r := newActions(&runtest.Fake{}).Do(context.Background(), cmd); r.OK {
 		t.Fatalf("without a driver: %+v", r)
 	}
-	fd := &switchDriven{}
 	a := newActions(&runtest.Fake{})
+	a.Driven = unswitchableDriven{}
+	if r := a.Do(context.Background(), cmd); r.OK {
+		t.Fatalf("a driver that can't switch: %+v", r)
+	}
+	fd := &switchDriven{}
 	a.Driven = fd
 	r := a.Do(context.Background(), cmd)
 	if !r.OK || len(fd.got) != 1 || !fd.got[0].RemoteControl || !sameJSON(string(resultOf(t, r)), `{"remoteControl":true}`) {
