@@ -207,3 +207,17 @@ func TestConfirmWith(t *testing.T) {
 		t.Fatalf("none: %v, terminal %d", err, terminal)
 	}
 }
+
+// Where neither Touch ID nor a terminal can ask (a CI runner), confirm refuses.
+func TestConfirmWithNobodyToAsk(t *testing.T) {
+	if f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+		f.Close()
+		t.Skip("this test runs with a terminal")
+	}
+	if approval.TouchIDAvailable() {
+		t.Skip("this Mac would ask Touch ID")
+	}
+	if err := confirm("work", "/srv"); err == nil {
+		t.Fatal("confirmed with nobody to ask")
+	}
+}
