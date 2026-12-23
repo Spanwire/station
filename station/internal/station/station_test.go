@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -201,12 +202,12 @@ func TestBuild_UsesTheClaudeConfigFolder(t *testing.T) {
 	cfg := config.Config{Home: "/Users/you", ClaudeConfigDir: "/Users/you/.claude-work", Claude: "/Users/you/.local/bin/work-claude"}.WithDefaults("/Users/you")
 	p := build(cfg, "test", &runtest.Fake{})
 	for _, cli := range []claude.CLI{p.Builder.Claude, p.Actions.Claude} {
-		if cli.ConfigDir != "/Users/you/.claude-work" || cli.Command != "/Users/you/.local/bin/work-claude" || len(cli.Env) != 1 || cli.Env[0] != "CLAUDE_CONFIG_DIR=/Users/you/.claude-work" {
+		if cli.ConfigDir != "/Users/you/.claude-work" || cli.Command != "/Users/you/.local/bin/work-claude" || !slices.Equal(cli.Env, []string{config.SessionEnv + "=1", "CLAUDE_CONFIG_DIR=/Users/you/.claude-work"}) {
 			t.Fatalf("%+v", cli)
 		}
 	}
 	def := build(config.Config{Home: "/Users/you"}.WithDefaults("/Users/you"), "test", &runtest.Fake{})
-	if def.Builder.Claude.ConfigDir != "/Users/you/.claude" || def.Builder.Claude.Env != nil {
+	if def.Builder.Claude.ConfigDir != "/Users/you/.claude" || !slices.Equal(def.Builder.Claude.Env, []string{config.SessionEnv + "=1"}) {
 		t.Fatalf("default %+v", def.Builder.Claude)
 	}
 }

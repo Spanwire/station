@@ -58,7 +58,7 @@ func TestRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, cfg, "", "v-test", slog.New(slog.NewTextHandler(&log, nil))) }()
+	go func() { done <- Run(ctx, cfg, "", "", "v-test", slog.New(slog.NewTextHandler(&log, nil))) }()
 
 	select {
 	case s := <-snapshots:
