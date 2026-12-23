@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -48,7 +47,8 @@ const (
 	maxPollInterval = 60 * time.Second // the longest Spanwire asks for
 )
 
-// expectation is whom the person running install expects to approve: an organization (its id or name) and a handle.
+// expectation is whom the person running install expects to approve: an organization, by its id (names aren't unique
+// in Spanwire, so anyone could name an organization of their own the same), and a handle.
 // Without a terminal to ask on, install adds the station only when it is given and matches.
 type expectation struct{ org, handle string }
 
@@ -169,21 +169,33 @@ func startPairing(ctx context.Context, c *hub.Client, req wire.PairingRequest, o
 // (RFC 8628, section 5.4); this is where the station finds out and keeps out of it.
 func confirm(ctx context.Context, r *wire.PairingPollResult, want expectation, in io.Reader, tty bool, out io.Writer) error {
 	a := r.ApprovedBy
-	if a == nil || a.Handle == "" || (a.Org != nil && a.Org.ID == "" && a.Org.Name == "") {
-		return errors.New("Spanwire did not say who approved this pairing, so the station was not installed")
+	if a == nil || a.Handle == "" || (a.Org != nil && (a.Org.ID == "" || a.Org.Name == "")) {
+		return errors.New("Spanwire did not say who approved this pairing, so the station was not installed and the token was dropped")
+	}
+	// Who approved is shown and asked about: text that would show as something else is refused, as Spanwire refuses
+	// it in what the station reports.
+	texts := []string{a.Handle, r.Name}
+	if a.Org != nil {
+		texts = append(texts, a.Org.Name, a.Org.ID)
+	}
+	for _, t := range texts {
+		if strings.IndexFunc(t, unshowable) >= 0 {
+			return errors.New("who approved this pairing has a control, format or bidi character in their name, so it can't be shown truthfully: " +
+				"nothing was installed and the token was dropped")
+		}
 	}
 	// where is the account the station was added to: the organization's, or the approver's own.
 	where := "@" + a.Handle + "'s own account"
 	fmt.Fprintf(out, "Approved by @%s", a.Handle)
 	if a.Org != nil {
-		where = cmp.Or(a.Org.Name, a.Org.ID)
-		fmt.Fprintf(out, " for %s", where)
+		where = a.Org.Name
+		fmt.Fprintf(out, " for %s (organization %s)", a.Org.Name, a.Org.ID)
 	}
 	fmt.Fprintf(out, ", as the station %s.\n", r.Name)
 	left := fmt.Sprintf("; nothing was installed and the token was dropped. The station %s in %s stays offline: revoke it there", r.Name, where)
 	if want.set() {
-		if want.org != "" && (a.Org == nil || (want.org != a.Org.ID && !strings.EqualFold(want.org, a.Org.Name))) {
-			return fmt.Errorf("approved into %s, but --expect-org is %s%s", where, want.org, left)
+		if want.org != "" && (a.Org == nil || want.org != a.Org.ID) {
+			return fmt.Errorf("approved into %s, but --expect-org is %s (an organization's id)%s", where, want.org, left)
 		}
 		if h := strings.TrimPrefix(want.handle, "@"); h != "" && !strings.EqualFold(h, a.Handle) {
 			return fmt.Errorf("approved by @%s, but --expect-handle is @%s%s", a.Handle, h, left)
@@ -236,7 +248,7 @@ func minutes(s int) string {
 // expectFlags adds --expect-org and --expect-handle to install's flags.
 func expectFlags(fs *flag.FlagSet) *expectation {
 	var e expectation
-	fs.StringVar(&e.org, "expect-org", "", "pairing: add the station only if it is approved for this organization (its id or name); needed without a terminal to ask on")
+	fs.StringVar(&e.org, "expect-org", "", "pairing: add the station only if it is approved for the organization with this id (install prints it); needed without a terminal to ask on")
 	fs.StringVar(&e.handle, "expect-handle", "", "pairing: add the station only if this person (their handle) approves it; needed without a terminal to ask on")
 	return &e
 }

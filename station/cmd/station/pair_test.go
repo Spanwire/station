@@ -127,7 +127,7 @@ func TestPair_ApprovedYes(t *testing.T) {
 	for _, want := range []string{
 		"Open https://spanwire.example/pair and enter WXZB-HJKT to add this station to Spanwire",
 		"https://spanwire.example/pair?code=WXZB-HJKT", "10 minutes", "Ctrl-C",
-		"Approved by @ana for Bruckner Labs, as the station build-box.", "Add this station to Bruckner Labs? [y/N]",
+		"Approved by @ana for Bruckner Labs (organization " + orgID + "), as the station build-box.", "Add this station to Bruckner Labs? [y/N]",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
@@ -189,7 +189,7 @@ func TestPair_Confirm(t *testing.T) {
 		{name: "org expected, own account", own: true, want: expectation{org: "Bruckner Labs"}, error: "approved into @ana's own account"},
 		{name: "other handle", want: expectation{org: orgID, handle: "@eve"}, error: "--expect-handle is @eve"},
 		{name: "org id", want: expectation{org: orgID}, ok: true},
-		{name: "org name", want: expectation{org: "bruckner labs"}, ok: true},
+		{name: "org name", want: expectation{org: "Bruckner Labs"}, error: "--expect-org is Bruckner Labs (an organization's id)"},
 		{name: "handle", want: expectation{handle: "@Ana"}, ok: true},
 		{name: "own handle", own: true, want: expectation{handle: "ana"}, ok: true},
 	}
@@ -433,5 +433,33 @@ func TestInstall_ChecksBeforePairing(t *testing.T) {
 	}
 	if len(h.bodies) != 0 {
 		t.Fatalf("sent %d requests", len(h.bodies))
+	}
+}
+
+// Organization names aren't unique: a leaked code approved into someone else's organization of the same name has
+// another id, and --expect-org, an id, refuses it.
+func TestPair_SameOrgNameOtherID(t *testing.T) {
+	fakeWait(t)
+	other := strings.Replace(string(approvedBy(t)), orgID, "0a1b2c3d-0000-4000-8000-000000000000", 1)
+	h := newPairingHub(t, []byte(other))
+	tok, err := pair(context.Background(), &hub.Client{URL: h.URL}, request(t), expectation{org: orgID}, nil, false, io.Discard)
+	if err == nil || tok != "" || !strings.Contains(err.Error(), "--expect-org is "+orgID) {
+		t.Fatalf("%q %v", tok, err)
+	}
+}
+
+// Who approved is checked for hidden text before it is shown or asked about: the handle, the organization's name
+// and the station's name.
+func TestPair_ApproverHiddenText(t *testing.T) {
+	swaps := [][2]string{{`"ana"`, `"ana\u202e"`}, {`"Bruckner Labs"`, `"Bruckner\u200bLabs"`}, {`"build-box"`, `"build\u2028box"`}}
+	for _, swap := range swaps {
+		fakeWait(t)
+		answer := strings.Replace(string(approvedBy(t)), swap[0], swap[1], 1)
+		h := newPairingHub(t, []byte(answer))
+		var out strings.Builder
+		tok, err := pair(context.Background(), &hub.Client{URL: h.URL}, request(t), expectation{}, strings.NewReader("y\n"), true, &out)
+		if err == nil || tok != "" || !strings.Contains(err.Error(), "token was dropped") || strings.Contains(out.String(), "Approved by") {
+			t.Errorf("%s: %q %v\n%s", swap[1], tok, err, out.String())
+		}
 	}
 }
