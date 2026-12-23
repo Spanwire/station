@@ -69,6 +69,8 @@ type Options struct {
 	PingEvery time.Duration
 	// RetryAfter is the first wait before reconnecting; a second by default.
 	RetryAfter time.Duration
+	// after waits as time.After does; tests see the waits through it.
+	after func(time.Duration) <-chan time.Time
 }
 
 // Endpoint is the WebSocket address of the hub's ACP endpoint.
@@ -111,6 +113,9 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	}
 	if o.RetryAfter <= 0 {
 		o.RetryAfter = time.Second
+	}
+	if o.after == nil {
+		o.after = time.After
 	}
 	b := &bridge{o: o, endpoint: endpoint, out: out, open: map[string]request{}, sessions: map[string]*known{}}
 	ctx, cancel := context.WithCancel(ctx)
@@ -172,15 +177,20 @@ func (b *bridge) next(l *link, backoff time.Duration) (time.Duration, time.Durat
 	return jitter(backoff), min(2*backoff, RetryMax)
 }
 
-// jitter spreads a wait over half to one and a half of it, so the clients a hub deploy drops don't all come back at once.
+// jitter spreads a wait over half to one and a half of it, never past RetryMax, so the clients a hub deploy drops don't all come back at
+// once.
 func jitter(d time.Duration) time.Duration {
-	return d/2 + rand.N(d)
+	return min(d/2+rand.N(d), RetryMax)
 }
 
-// fromClient carries one of the client's lines to the hub, or refuses it while no link is ready.
+// fromClient carries one of the client's lines to the hub. A request waits for nothing: while no link is up, or one is up but still
+// replaying, it is refused. An answer or a notification (a permission chosen, a cancel) goes on to a link that is up, ready or not.
 func (b *bridge) fromClient(ctx context.Context, l *link, line []byte) {
-	if l == nil || !l.ready {
+	if l == nil {
 		b.refuse(line)
+		return
+	}
+	if !l.ready && b.refuse(line) {
 		return
 	}
 	if b.send(ctx, l, line) != nil {
@@ -277,7 +287,7 @@ func (b *bridge) redial(ctx context.Context, wait, backoff time.Duration) dialed
 		select {
 		case <-ctx.Done():
 			return dialed{err: ctx.Err()}
-		case <-time.After(wait):
+		case <-b.o.after(wait):
 		}
 		l, err := b.dial(ctx)
 		var r refusedError
@@ -374,25 +384,25 @@ func (b *bridge) send(ctx context.Context, l *link, line []byte) error {
 	return l.c.Write(ctx, websocket.MessageText, line)
 }
 
-// keep notes a client's message: a request until its answer, initialize for good, a closed session no longer.
+// keep notes a client's message: a request until its answer, initialize for good.
 func (b *bridge) keep(e envelope, line []byte) {
 	if len(e.ID) > 0 {
 		b.open[string(e.ID)] = request{method: e.Method, params: e.Params}
 	}
-	switch e.Method {
-	case "initialize":
+	if e.Method == "initialize" {
 		b.initialize = line
-	case "session/close", "session/delete":
-		delete(b.sessions, e.Params.SessionID)
 	}
 }
 
-// refuse answers a request sent while the bridge reconnects; a notification (a cancel) has nothing left to stop.
-func (b *bridge) refuse(line []byte) {
+// refuse answers line with the dropped error if it is a request, and says whether it did; anything else is left to the caller (with no
+// link up, a notification or an answer has nothing left to reach).
+func (b *bridge) refuse(line []byte) bool {
 	var e envelope
-	if json.Unmarshal(line, &e) == nil && e.Method != "" && len(e.ID) > 0 {
-		b.write(errorAnswer(e.ID, droppedError))
+	if json.Unmarshal(line, &e) != nil || e.Method == "" || len(e.ID) == 0 {
+		return false
 	}
+	b.write(errorAnswer(e.ID, droppedError))
+	return true
 }
 
 // fromHub hands a message of the hub's to the client, after the bridge took what is its own.
@@ -431,6 +441,9 @@ func (b *bridge) answered(e envelope, data []byte) []byte {
 		b.sessions[e.Result.SessionID] = &known{cwd: r.params.Cwd}
 	case "session/load", "session/resume":
 		b.sessions[r.params.SessionID] = &known{cwd: r.params.Cwd}
+	case "session/close", "session/delete":
+		// On the answer, not on the request: a load answered after the close was sent would bring the session back.
+		delete(b.sessions, r.params.SessionID)
 	case "session/list":
 		return b.local(data)
 	}

@@ -87,6 +87,8 @@ func exchange(t *testing.T, o Options, lines ...string) ([]map[string]any, error
 		}
 	}
 	all := <-got
+	// What comes beyond the lines counted mustn't block the bridge on its way out.
+	go func() { _, _ = io.Copy(io.Discard, outR) }()
 	_ = inW.Close()
 	return all, <-done
 }
@@ -251,14 +253,22 @@ func TestReconnectResumesTheSessions(t *testing.T) {
 		t.Errorf("missed %v, want %v", missed, want)
 	}
 	resumed := map[string]any{}
+	prompts := 0
 	for len(third) > 0 {
-		if msg := <-third; msg["method"] == "session/resume" {
+		msg := <-third
+		if msg["method"] == "session/prompt" {
+			prompts++
+		}
+		if msg["method"] == "session/resume" {
 			p := msg["params"].(map[string]any)
 			resumed[p["sessionId"].(string)] = p["_meta"]
 		}
 	}
 	if _, ok := resumed["st~a"]; !ok || resumed["st~real"].(map[string]any)[MetaAs] != "new~t1" || len(resumed) != 2 {
 		t.Errorf("resumed on the third connection %v", resumed)
+	}
+	if prompts != 0 {
+		t.Errorf("the prompt went again %d times after a reconnect", prompts)
 	}
 }
 
@@ -274,7 +284,7 @@ func reconnectHub(ctx context.Context, c *websocket.Conn, n int32, third chan<- 
 		}
 		var msg map[string]any
 		_ = json.Unmarshal(data, &msg)
-		if n == 3 {
+		if n == 3 || (n == 2 && msg["method"] == "session/prompt") {
 			third <- msg
 		}
 		answer := answerTo(msg)
@@ -312,25 +322,164 @@ func send(ctx context.Context, c *websocket.Conn, msg any) {
 	_ = c.Write(ctx, websocket.MessageText, data)
 }
 
-// A token the hub refuses on a reconnect ends the bridge: trying again won't help.
+// A token the hub refuses on a reconnect ends the bridge, revoked (401) or read-only (403): trying again won't help. Dials that fail
+// otherwise are tried again, waiting twice as long each time.
 func TestReconnectEndsOnARefusedToken(t *testing.T) {
+	for status, want := range map[int]string{http.StatusUnauthorized: "revoked or expired", http.StatusForbidden: "read-only"} {
+		var conns atomic.Int32
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch n := conns.Add(1); {
+			case n == 1:
+				if c, err := websocket.Accept(w, r, nil); err == nil {
+					_ = c.Close(websocket.StatusGoingAway, "deploying")
+				}
+			case n < 5:
+				http.Error(w, "starting", http.StatusServiceUnavailable)
+			default:
+				http.Error(w, "refused", status)
+			}
+		}))
+		var waits []time.Duration
+		after := func(d time.Duration) <-chan time.Time { waits = append(waits, d); return time.After(time.Millisecond) }
+		inR, inW := io.Pipe()
+		err := Run(context.Background(), inR, io.Discard, Options{Hub: s.URL, Token: token, RetryAfter: time.Second, after: after})
+		_ = inW.Close()
+		s.Close()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%d: Run: %v", status, err)
+		}
+		// One wait before each of the four dials after the drop: about 1, 2, 4 and 8 s, each within half of it either way.
+		for i, w := range waits {
+			if base := time.Second << i; w < base/2 || w >= base*3/2 {
+				t.Errorf("%d: wait %d is %v, not about %v", status, i, w, base)
+			}
+		}
+		if len(waits) != 4 {
+			t.Errorf("%d: waits %v", status, waits)
+		}
+	}
+}
+
+// While a new link replays the client's sessions, a request gets the dropped error, but the client's answer to a permission prompt and a
+// cancel go on: a session already resumed may be waiting on them.
+func TestALinkStillReplayingPassesAnswersOn(t *testing.T) {
 	var conns atomic.Int32
+	second := make(chan map[string]any, 10)
+	release := make(chan struct{})
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if conns.Add(1) > 1 {
-			http.Error(w, "revoked", http.StatusUnauthorized)
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
 			return
 		}
-		c, err := websocket.Accept(w, r, nil)
-		if err == nil {
-			_ = c.Close(websocket.StatusGoingAway, "deploying")
+		defer c.CloseNow()
+		n := conns.Add(1)
+		for {
+			_, data, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var msg map[string]any
+			_ = json.Unmarshal(data, &msg)
+			if n == 1 {
+				send(r.Context(), c, answerTo(msg))
+				_ = c.Close(websocket.StatusGoingAway, "deploying")
+				return
+			}
+			second <- msg
+			if msg["method"] == "initialize" {
+				// The replay isn't done until the test has sent what comes meanwhile.
+				go func() { <-release; send(r.Context(), c, answerTo(msg)) }()
+				continue
+			}
+			send(r.Context(), c, answerTo(msg))
 		}
 	}))
 	t.Cleanup(s.Close)
 	inR, inW := io.Pipe()
-	t.Cleanup(func() { _ = inW.Close() })
-	err := Run(context.Background(), inR, io.Discard, Options{Hub: s.URL, Token: token, RetryAfter: time.Millisecond})
-	if err == nil || !strings.Contains(err.Error(), "revoked or expired") {
-		t.Errorf("Run: %v", err)
+	outR, outW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close(); _ = outR.Close() })
+	go func() {
+		_ = Run(context.Background(), inR, outW, Options{Hub: s.URL, Token: token, RetryAfter: time.Millisecond})
+	}()
+	dec := json.NewDecoder(outR)
+	next := func() map[string]any {
+		var m map[string]any
+		if err := dec.Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	write := func(line string) {
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	next()
+	if m := <-second; m["method"] != "initialize" {
+		t.Fatalf("first on the new link: %v", m)
+	}
+	write(`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"st~a"}}`)
+	if m := next(); m["id"] != float64(2) || m["error"] == nil {
+		t.Errorf("a request while replaying: %v", m)
+	}
+	write(`{"jsonrpc":"2.0","id":"2:7","result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`)
+	write(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"st~a"}}`)
+	got := []any{(<-second)["id"], (<-second)["method"]}
+	close(release)
+	if fmt.Sprint(got) != "[2:7 session/cancel]" {
+		t.Errorf("passed on while replaying: %v", got)
+	}
+}
+
+// A session the client closed or deleted is not resumed after a reconnect.
+func TestReconnectLeavesClosedSessions(t *testing.T) {
+	var conns atomic.Int32
+	second := make(chan map[string]any, 10)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		n := conns.Add(1)
+		for {
+			_, data, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var msg map[string]any
+			_ = json.Unmarshal(data, &msg)
+			if n > 1 {
+				second <- msg
+			}
+			send(r.Context(), c, answerTo(msg))
+			if n == 1 && msg["method"] == "session/delete" {
+				_ = c.Close(websocket.StatusGoingAway, "deploying")
+				return
+			}
+		}
+	}))
+	t.Cleanup(s.Close)
+	got, err := exchange(t, Options{Hub: s.URL, Token: token, RetryAfter: time.Millisecond},
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"st~a","cwd":"/a"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"session/load","params":{"sessionId":"st~b","cwd":"/b"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"session/load","params":{"sessionId":"st~c","cwd":"/c"}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"session/close","params":{"sessionId":"st~b"}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"session/delete","params":{"sessionId":"st~c"}}`,
+		"")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resumed []any
+	for len(second) > 0 {
+		if m := <-second; m["method"] == "session/resume" {
+			resumed = append(resumed, m["params"].(map[string]any)["sessionId"])
+		}
+	}
+	if fmt.Sprint(resumed) != "[st~a]" {
+		t.Errorf("resumed %v; the client got %v", resumed, got)
 	}
 }
 
