@@ -145,7 +145,7 @@ func keepAlive(ctx context.Context, c *websocket.Conn, every time.Duration) {
 
 // loopback says whether host is this machine: localhost, 127.0.0.0/8 or ::1.
 func loopback(host string) bool {
-	if host == "localhost" {
+	if strings.EqualFold(host, "localhost") {
 		return true
 	}
 	ip := net.ParseIP(host)
