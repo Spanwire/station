@@ -43,10 +43,20 @@ func TestPairingFixtures(t *testing.T) {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
-	var approved PairingPollResult
-	roundTrip(t, "pairing-poll-approved.json", &approved)
-	if approved.Status != PairingApproved || !strings.HasPrefix(approved.Token, "sta_") || approved.Name != "devbox" {
-		t.Fatalf("approved %v", approved)
+	var own, org PairingPollResult
+	roundTrip(t, "pairing-poll-approved.json", &own)
+	if own.Status != PairingApproved || !strings.HasPrefix(own.Token, "sta_") || own.Name != "devbox" ||
+		own.ApprovedBy == nil || own.ApprovedBy.Handle != "ana" || own.ApprovedBy.Org != nil {
+		t.Fatalf("approved %v", own)
+	}
+	roundTrip(t, "pairing-poll-approved-org.json", &org)
+	if org.Status != PairingApproved || org.ApprovedBy == nil || org.ApprovedBy.Org == nil || org.ApprovedBy.Org.Name != "Bruckner Labs" || org.ApprovedBy.Org.ID == "" {
+		t.Fatalf("approved %v", org)
+	}
+	var hidden PairingRequest
+	roundTrip(t, "pairing-request-hidden-text.json", &hidden)
+	if !strings.Contains(hidden.Hostname, "\u202e") {
+		t.Fatalf("hidden %+v", hidden)
 	}
 }
 
@@ -69,7 +79,7 @@ func TestPairingRequestSendsOnlyItsFields(t *testing.T) {
 // The approved answer's token never shows when the result is printed or logged; who approved does.
 func TestPairingPollResultHidesToken(t *testing.T) {
 	r := PairingPollResult{Status: PairingApproved, Token: "sta_secret", Name: "devbox",
-		ApprovedBy: &PairingApprover{Handle: "marcel", Org: PairingOrg{ID: "org_1", Name: "Acme"}}}
+		ApprovedBy: &PairingApprover{Handle: "marcel", Org: &PairingOrg{ID: "org_1", Name: "Acme"}}}
 	for _, s := range []string{fmt.Sprint(r), fmt.Sprintf("%v %+v %#v %s", r, r, r, r), fmt.Sprint(&r)} {
 		if strings.Contains(s, "sta_secret") || !strings.Contains(s, "devbox") || !strings.Contains(s, "@marcel") {
 			t.Fatalf("printed %q", s)

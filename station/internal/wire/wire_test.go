@@ -235,7 +235,7 @@ func TestFixtures_AllKnown(t *testing.T) {
 		// pairing (Spanwire #398), no new protocol
 		"pairing-request.json": true, "pairing-request-refused.json": true, "pairing-started.json": true, "pairing-limited.json": true,
 		"pairing-poll.json": true, "pairing-poll-pending.json": true, "pairing-poll-slow-down.json": true, "pairing-poll-approved.json": true,
-		"pairing-poll-refused.json": true, "pairing-poll-expired.json": true,
+		"pairing-poll-refused.json": true, "pairing-poll-expired.json": true, "pairing-poll-approved-org.json": true, "pairing-request-hidden-text.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {

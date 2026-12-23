@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -76,7 +77,11 @@ func pairingRequest(cfg config.Config, name string) (wire.PairingRequest, error)
 	}, nil
 }
 
-func unshowable(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
+// unshowable is what Spanwire refuses in what its approval page shows: control characters (C0, DEL, C1), format
+// characters (Cf: bidi overrides, zero-width characters) and the line and paragraph separators.
+func unshowable(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+}
 
 // shown is s without the characters Spanwire refuses to show.
 func shown(s string) string {
@@ -167,18 +172,21 @@ func startPairing(ctx context.Context, c *hub.Client, req wire.PairingRequest, o
 // (RFC 8628, section 5.4); this is where the station finds out and keeps out of it.
 func confirm(ctx context.Context, r *wire.PairingPollResult, want expectation, in io.Reader, tty bool, out io.Writer) error {
 	a := r.ApprovedBy
-	if a == nil || a.Handle == "" || (a.Org.ID == "" && a.Org.Name == "") {
+	if a == nil || a.Handle == "" || (a.Org != nil && a.Org.ID == "" && a.Org.Name == "") {
 		return errors.New("Spanwire did not say who approved this pairing, so the station was not installed")
 	}
-	org := a.Org.Name
-	if org == "" {
-		org = a.Org.ID
+	// where is the account the station was added to: the organization's, or the approver's own.
+	where := "@" + a.Handle + "'s own account"
+	fmt.Fprintf(out, "Approved by @%s", a.Handle)
+	if a.Org != nil {
+		where = cmp.Or(a.Org.Name, a.Org.ID)
+		fmt.Fprintf(out, " for %s", where)
 	}
-	fmt.Fprintf(out, "Approved by @%s in %s, as the station %s.\n", a.Handle, org, r.Name)
-	left := fmt.Sprintf("; nothing was installed and the token was dropped. The station %s in %s has no usable token now: remove it there", r.Name, org)
+	fmt.Fprintf(out, ", as the station %s.\n", r.Name)
+	left := fmt.Sprintf("; nothing was installed and the token was dropped. The station %s in %s stays offline: revoke it there", r.Name, where)
 	if want.set() {
-		if want.org != "" && want.org != a.Org.ID && !strings.EqualFold(want.org, a.Org.Name) {
-			return fmt.Errorf("approved in %s, but --expect-org is %s%s", org, want.org, left)
+		if want.org != "" && (a.Org == nil || (want.org != a.Org.ID && !strings.EqualFold(want.org, a.Org.Name))) {
+			return fmt.Errorf("approved into %s, but --expect-org is %s%s", where, want.org, left)
 		}
 		if h := strings.TrimPrefix(want.handle, "@"); h != "" && !strings.EqualFold(h, a.Handle) {
 			return fmt.Errorf("approved by @%s, but --expect-handle is @%s%s", a.Handle, h, left)
@@ -186,9 +194,9 @@ func confirm(ctx context.Context, r *wire.PairingPollResult, want expectation, i
 		return nil
 	}
 	if !tty {
-		return fmt.Errorf("no terminal to ask whether to add this station to %s: install with --expect-org or --expect-handle naming who approves%s", org, left)
+		return fmt.Errorf("no terminal to ask whether to add this station to %s: install with --expect-org or --expect-handle naming who approves%s", where, left)
 	}
-	fmt.Fprintf(out, "Add this station to %s? [y/N] ", org)
+	fmt.Fprintf(out, "Add this station to %s? [y/N] ", where)
 	answer := make(chan string, 1)
 	go func() {
 		line, _ := bufio.NewReader(in).ReadString('\n')
@@ -202,7 +210,7 @@ func confirm(ctx context.Context, r *wire.PairingPollResult, want expectation, i
 		if s == "y" || s == "yes" {
 			return nil
 		}
-		return fmt.Errorf("not added to %s%s", org, left)
+		return fmt.Errorf("not added to %s%s", where, left)
 	}
 }
 

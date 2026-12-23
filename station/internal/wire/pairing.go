@@ -64,10 +64,11 @@ type PairingPollResult struct {
 	ApprovedBy *PairingApprover `json:"approvedBy,omitempty"`
 }
 
-// PairingApprover is the person who approved a pairing, and the organization the station was added to.
+// PairingApprover is the person who approved a pairing, and the organization that owns the station: nil when the
+// station is the person's own.
 type PairingApprover struct {
-	Handle string     `json:"handle"`
-	Org    PairingOrg `json:"org"`
+	Handle string      `json:"handle"`
+	Org    *PairingOrg `json:"org"`
 }
 
 // PairingOrg is the organization an approved station belongs to.
@@ -79,7 +80,10 @@ type PairingOrg struct {
 func (r PairingPollResult) String() string {
 	s := fmt.Sprintf("{status:%s interval:%d name:%s", r.Status, r.Interval, r.Name)
 	if a := r.ApprovedBy; a != nil {
-		s += fmt.Sprintf(" approvedBy:@%s org:%s (%s)", a.Handle, a.Org.Name, a.Org.ID)
+		s += " approvedBy:@" + a.Handle
+		if a.Org != nil {
+			s += fmt.Sprintf(" org:%s (%s)", a.Org.Name, a.Org.ID)
+		}
 	}
 	return s + "}"
 }
