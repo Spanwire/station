@@ -21,7 +21,7 @@ const DefaultHub = "https://app.spanwire.app"
 // person may drive, on every station, carried to the hub's ACP endpoint. The token comes from SPANWIRE_TOKEN or --token-file.
 func acpCmd(args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("acp", flag.ContinueOnError)
-	hub := fs.String("url", envOr("SPANWIRE_HUB", DefaultHub), "the hub's address (default SPANWIRE_HUB, else "+DefaultHub+")")
+	hub := fs.String("url", envOr("SPANWIRE_HUB", DefaultHub), "the hub's address (SPANWIRE_HUB when set)")
 	tokenFile := fs.String("token-file", "", "a file holding your API token (swp_…), readable only by you; default SPANWIRE_TOKEN")
 	if err := fs.Parse(args); err != nil {
 		return err

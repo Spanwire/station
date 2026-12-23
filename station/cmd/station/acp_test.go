@@ -1,10 +1,14 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/coder/websocket"
 )
 
 // spanwire acp reads the token from --token-file or SPANWIRE_TOKEN and refuses what isn't a person's before connecting.
@@ -37,4 +41,28 @@ func TestEnvOr(t *testing.T) {
 	if got := envOr("SPANWIRE_TEST_UNSET", "fallback"); got != "fallback" {
 		t.Errorf("unset: %q", got)
 	}
+}
+
+// spanwire station acp reaches the acp command, which carries stdin to the hub until stdin ends.
+func TestMain_ACP(t *testing.T) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		_, _, _ = c.Read(r.Context())
+	}))
+	defer hub.Close()
+	t.Setenv("SPANWIRE_HUB", hub.URL)
+	t.Setenv("SPANWIRE_TOKEN", "swp_TestTokenNotReal")
+	empty, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer empty.Close()
+	args, stdin := os.Args, os.Stdin
+	defer func() { os.Args, os.Stdin = args, stdin }()
+	os.Args, os.Stdin = []string{"spanwire", "station", "acp"}, empty
+	main()
 }
