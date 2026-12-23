@@ -65,18 +65,25 @@ type Server struct {
 	Approvals Approvals
 	Reachable bool
 	Log       *slog.Logger
+	// ACPWait is how long a connection's first line is waited for before it is greeted as an app of local protocol
+	// 3; ACPWait (the constant) when zero.
+	ACPWait time.Duration
 
 	mu        sync.Mutex
 	conns     map[*conn]bool
 	approvers int
 	gen       int            // counts the session lists pushed
 	last      *wire.Snapshot // the last one
+	waits     map[string]*waiter
+	nextWait  int64
 }
 
 type conn struct {
 	c        *net.UnixConn
 	mu       sync.Mutex
 	approves bool // its peer's code signature was checked: it may approve
+	// acp is set for a client that speaks ACP (local protocol 4); nil for an app of local protocol 3.
+	acp *acpConn
 }
 
 // Listen opens the socket: its folder only the station's user can open (0700), the socket 0600. A socket left
@@ -158,17 +165,33 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 		c.approves = true
 	}
 	defer s.leave(c)
+	sc, first := s.firstLine(uc)
+	next := func() ([]byte, bool) {
+		for sc.Scan() {
+			if line := bytes.TrimSpace(sc.Bytes()); len(line) > 0 {
+				return line, true
+			}
+		}
+		return nil, false
+	}
+	if first != nil && isJSONRPC(first) {
+		c.acp = &acpConn{sessions: map[string]*following{}}
+		s.serveACP(ctx, c, first, next)
+		return
+	}
 	if !s.greet(ctx, c) {
 		return
 	}
-	sc := bufio.NewScanner(uc)
-	sc.Buffer(make([]byte, 64<<10), MaxFrame)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
+	for {
+		line := first
+		first = nil
+		if line == nil {
+			var ok bool
+			if line, ok = next(); !ok {
+				return
+			}
 		}
 		var r wire.LocalRequest
 		if err := json.Unmarshal(line, &r); err != nil || r.Type != wire.FrameRequest || r.ID == "" {
@@ -181,6 +204,30 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 			_ = c.write(s.answer(ctx, c, r))
 		}()
 	}
+}
+
+// firstLine waits up to ACPWait for the connection's first line, which says whether it speaks ACP; nil when none
+// came in that time (an app of local protocol 3 waits for the hello). The scanner goes on after it.
+func (s *Server) firstLine(uc *net.UnixConn) (*bufio.Scanner, []byte) {
+	wait := s.ACPWait
+	if wait == 0 {
+		wait = ACPWait
+	}
+	r := bufio.NewReaderSize(uc, 64<<10)
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), MaxFrame)
+	_ = uc.SetReadDeadline(time.Now().Add(wait))
+	_, err := r.Peek(1)
+	_ = uc.SetReadDeadline(time.Time{})
+	if err != nil {
+		return sc, nil
+	}
+	for sc.Scan() {
+		if line := bytes.TrimSpace(sc.Bytes()); len(line) > 0 {
+			return sc, append([]byte(nil), line...)
+		}
+	}
+	return sc, nil
 }
 
 // greet joins c and writes hello, the sessions and what is held, before any frame pushed to every app reaches it: c
@@ -378,15 +425,31 @@ func (s *Server) Broadcast(frame any) {
 	}
 	s.mu.Unlock()
 	for _, c := range conns {
-		if err := c.write(frame); err != nil {
+		out := frame
+		if c.acp != nil {
+			if out = control(frame); out == nil {
+				continue
+			}
+		}
+		if err := c.write(out); err != nil {
 			_ = c.c.Close()
 		}
 	}
 }
 
-// PostACP pushes driven sessions' messages to every app connected, as the hub gets them.
+// PostACP pushes driven sessions' messages to every app connected, as the hub gets them: an app of local protocol 3
+// gets them as an acp frame, an ACP client those of the sessions it follows as they are.
 func (s *Server) PostACP(_ context.Context, b wire.ACPBatch) error {
+	s.mu.Lock()
+	var acps []*conn
+	for c := range s.conns {
+		if c.acp != nil {
+			acps = append(acps, c)
+		}
+	}
+	s.mu.Unlock()
 	s.Broadcast(wire.ACPFrame{Type: wire.FrameACP, Messages: b.Messages})
+	s.relayACP(acps, b.Messages)
 	return nil
 }
 
