@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // ErrNotFolder and ErrOutside say why CheckFolder refused a folder that exists: it is a file, or it lies outside
@@ -40,6 +42,42 @@ func CheckFolder(folder string, roots []string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%w: %s is %w (%s)", ErrRefused, folder, ErrOutside, strings.Join(roots, ", "))
+}
+
+// Roots are the station's folders as they hold now: the person adds and removes them on the machine (station folder
+// add, ADR 0025) while the station runs. Safe for concurrent use.
+type Roots struct {
+	mu   sync.RWMutex
+	list []string
+}
+
+// NewRoots holds list.
+func NewRoots(list []string) *Roots { return &Roots{list: append([]string{}, list...)} }
+
+// Get is a copy of the folders.
+func (r *Roots) Get() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]string{}, r.list...)
+}
+
+// Set replaces the folders; false when they were the same already.
+func (r *Roots) Set(list []string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.Equal(r.list, list) {
+		return false
+	}
+	r.list = append([]string{}, list...)
+	return true
+}
+
+// RootsNow is live's folders when there is a live set, else fixed.
+func RootsNow(live *Roots, fixed []string) []string {
+	if live != nil {
+		return live.Get()
+	}
+	return fixed
 }
 
 // tokenRe is what a session token looks like: it goes into JSON and a header, so nothing else is let through.

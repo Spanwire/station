@@ -67,6 +67,10 @@ func (c Config) Redacted() Config {
 	return c
 }
 
+// SessionEnv is set in the environment of every session a station starts: station folder add refuses to run there
+// (ADR 0025). Defence in depth only, since a session can unset it.
+const SessionEnv = "SPANWIRE_STATION_SESSION"
+
 // DefaultDoneAfterMinutes is how long a session must be idle, with nothing open, to be done.
 const DefaultDoneAfterMinutes = 120
 

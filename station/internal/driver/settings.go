@@ -24,7 +24,7 @@ import (
 // limits are the machine owner's ceiling, from the station's configuration.
 func (d *Driver) limits() wire.StationSettings {
 	return wire.StationSettings{AllowSlashCommands: !d.o.NoSlashCommands, AllowBypass: d.o.AllowBypass, DefaultMode: agent.DefaultMode,
-		Roots: append([]string{}, d.o.Roots...), StopIdleAfterMinutes: d.o.StopIdleAfterMinutes}
+		Roots: d.roots.Get(), StopIdleAfterMinutes: d.o.StopIdleAfterMinutes}
 }
 
 // current is what holds now.
@@ -42,20 +42,39 @@ func (d *Driver) filterNow() agent.Filter {
 	return agent.Filter{AllowBypass: s.AllowBypass, NoSlashCommands: !s.AllowSlashCommands}
 }
 
-// loadSettings reads the stored settings and keeps them within the limits, which the owner may have narrowed since.
+// loadSettings reads the stored settings and keeps them within the limits, which the owner may have narrowed since,
+// with the roots the owner added since they were kept (SetRoots).
 func (d *Driver) loadSettings() wire.StationSettings {
 	lim := d.limits()
 	s, ok := d.readSettings()
 	if !ok {
 		return lim
 	}
-	return within(s, lim)
+	return within(withNewRoots(s.StationSettings, s.LimitRoots, lim.Roots), lim)
+}
+
+// storedSettings are the settings as the station keeps them: with the owner's roots they were kept with, so a folder
+// added while the station was stopped is told apart from one Spanwire's settings left out.
+type storedSettings struct {
+	wire.StationSettings
+	LimitRoots []string `json:"limitRoots,omitempty"`
+}
+
+// withNewRoots is s with the roots of now that were not among before added to its roots.
+func withNewRoots(s wire.StationSettings, before, now []string) wire.StationSettings {
+	s.Roots = append([]string{}, s.Roots...)
+	for _, r := range now {
+		if !slices.Contains(before, r) && !slices.Contains(s.Roots, r) {
+			s.Roots = append(s.Roots, r)
+		}
+	}
+	return s
 }
 
 // readSettings reads the stored settings; false when there are none, or they can't be read.
-func (d *Driver) readSettings() (wire.StationSettings, bool) {
+func (d *Driver) readSettings() (storedSettings, bool) {
 	// settings kept before the idle stop have none: the configuration's holds
-	s := wire.StationSettings{StopIdleAfterMinutes: d.o.StopIdleAfterMinutes}
+	s := storedSettings{StationSettings: wire.StationSettings{StopIdleAfterMinutes: d.o.StopIdleAfterMinutes}}
 	if d.o.SettingsPath == "" {
 		return s, false
 	}
@@ -237,7 +256,7 @@ func (d *Driver) saveSettings(s wire.StationSettings) error {
 	if d.o.SettingsPath == "" {
 		return nil
 	}
-	data, err := json.MarshalIndent(s, "", "  ")
+	data, err := json.MarshalIndent(storedSettings{StationSettings: s, LimitRoots: d.roots.Get()}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -249,4 +268,25 @@ func (d *Driver) saveSettings(s wire.StationSettings) error {
 		return err
 	}
 	return os.Rename(tmp, d.o.SettingsPath)
+}
+
+// SetRoots changes the machine owner's roots while the station runs: the person added or removed a folder on the
+// machine (station folder add, ADR 0025). A folder new to the roots is added to Spanwire's settings too, which may
+// have narrowed them: adding it on the machine is the person's say that sessions may start there. A folder gone
+// from them leaves the settings as well (within). New starts hold to them at once; running sessions go on.
+func (d *Driver) SetRoots(roots []string) {
+	d.setMu.Lock()
+	old := d.roots.Get()
+	if !d.roots.Set(roots) {
+		d.setMu.Unlock()
+		return
+	}
+	next := within(withNewRoots(d.set, old, roots), d.limits())
+	if err := d.saveSettings(next); err != nil {
+		d.o.Log.Error("driven sessions: keeping the settings with the new folders", "error", err)
+	}
+	d.set = next
+	d.setMu.Unlock()
+	d.o.Log.Info("driven sessions: the station's folders changed", "roots", roots)
+	d.o.Changed()
 }

@@ -97,3 +97,17 @@ func TestResolveConfigDir(t *testing.T) {
 		t.Fatalf("tilde %s", got)
 	}
 }
+
+// The binary answers as spanwire too (Spanwire ADR 0078): `spanwire station <command>` is `station <command>`, and the rest is unchanged.
+func TestAsStation(t *testing.T) {
+	answers := func(in, want string) {
+		t.Helper()
+		if got := strings.Join(asStation(strings.Fields(in)), " "); got != want {
+			t.Errorf("%v: %v", in, got)
+		}
+	}
+	answers("/usr/bin/spanwire station status", "/usr/bin/spanwire status")
+	answers("/usr/bin/spanwire acp", "/usr/bin/spanwire acp")
+	answers("/usr/bin/station station status", "/usr/bin/station station status")
+	answers("spanwire station", "spanwire station")
+}

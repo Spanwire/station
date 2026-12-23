@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -98,6 +99,10 @@ type installFixture struct {
 
 func newInstallFixture(t *testing.T) installFixture {
 	t.Helper()
+	asRoot, inside := root, inSession
+	root = func() bool { return false }      // the data dir under HOME, never a shared /var/lib
+	inSession = func() bool { return false } // the tests may run in a session a station started
+	t.Cleanup(func() { root, inSession = asRoot, inside })
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("STATION_TOKEN", "sta_0123456789abcdef")
@@ -121,7 +126,8 @@ func newInstallFixture(t *testing.T) installFixture {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(hub.Close)
-	f := installFixture{cfgPath: filepath.Join(t.TempDir(), "station.json"), root: t.TempDir(), snapshots: &snapshots, presences: &presences, others: &others}
+	rootDir, _ := filepath.EvalSymlinks(t.TempDir()) // as the approved set keeps it
+	f := installFixture{cfgPath: filepath.Join(t.TempDir(), "station.json"), root: rootDir, snapshots: &snapshots, presences: &presences, others: &others}
 	f.args = []string{"--url", hub.URL, "--start-dir", t.TempDir(), "--claude", claudeScript, "--config", f.cfgPath,
 		"--root", f.root, "--runner", "stream-json", "--node", "no-such-node", "--no-slash-commands"}
 	return f
@@ -142,6 +148,10 @@ func TestInstall(t *testing.T) {
 	}
 	if cfg.Runner != "stream-json" || len(cfg.Roots) != 1 || cfg.Roots[0] != f.root || cfg.SlashCommands() || cfg.DataDir == "" {
 		t.Fatalf("saved configuration: %+v", cfg)
+	}
+	approved, ok, err := config.ReadApproved(cfg.DataDir)
+	if err != nil || !ok || !slices.Equal(approved, cfg.Roots) {
+		t.Fatalf("install approved %v %v %v, want its roots %v", approved, ok, err, cfg.Roots)
 	}
 	if f.snapshots.Load() != 1 {
 		t.Fatalf("Spanwire got %d snapshots, want 1", f.snapshots.Load())
