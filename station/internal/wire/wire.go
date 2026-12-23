@@ -511,6 +511,19 @@ const (
 // RefusedCode is the JSON-RPC error code of a message the station refuses; the error's message starts "refused: ".
 const RefusedCode = -32000
 
+// The codes a refusal carries in its error's data (RefusalData) where Spanwire acts on why (Spanwire #423): a driven
+// start's folder lies outside the station's roots, is a file, or does not exist. Spanwire never reads the message for it.
+const (
+	RefusalOutside   = "outside"
+	RefusalNotFolder = "not_folder"
+	RefusalMissing   = "missing"
+)
+
+// RefusalData is the data of a refusal that carries a code.
+type RefusalData struct {
+	Code string `json:"code"`
+}
+
 // MaxPostMessages and MaxPostBytes bound one POST to PathACP.
 const (
 	MaxPostMessages = 500

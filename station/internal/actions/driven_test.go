@@ -152,6 +152,41 @@ func TestSessionNewRefusesOtherServers(t *testing.T) {
 	}
 }
 
+// A refused start says why in data.code, so Spanwire tells a folder outside the roots from the rest without reading
+// the message (Spanwire #423); a refusal of anything else carries no code.
+func TestSessionNewRefusalCodes(t *testing.T) {
+	f := withDriver(t)
+	elsewhere, _ := filepath.EvalSymlinks(t.TempDir())
+	file := filepath.Join(f.root, "notes.txt")
+	_ = os.WriteFile(file, []byte("x"), 0o600)
+	for cwd, want := range map[string]string{
+		elsewhere:                     wire.RefusalOutside,
+		file:                          wire.RefusalNotFolder,
+		filepath.Join(f.root, "gone"): wire.RefusalMissing,
+	} {
+		m := f.fixtureMessage(t, "acp-session-new.json")
+		m = json.RawMessage(strings.Replace(string(m), `"cwd":"`+f.root+`"`, `"cwd":"`+cwd+`"`, 1))
+		if got := refusalCodeIn(f.acp(t, m)); got != want {
+			t.Fatalf("%s: code %q, want %q", cwd, got, want)
+		}
+	}
+	unknown := json.RawMessage(`{"jsonrpc":"2.0","id":"sw-9","method":"session/list","params":{"sessionId":"` + drivenID + `"}}`)
+	if got := refusalCodeIn(f.acp(t, unknown)); got != "" {
+		t.Fatalf("session/list: code %q", got)
+	}
+}
+
+// refusalCodeIn is the data.code of the one refusal in out, "" when it has none.
+func refusalCodeIn(out []map[string]any) string {
+	if len(out) != 1 {
+		return "?"
+	}
+	e, _ := out[0]["error"].(map[string]any)
+	data, _ := e["data"].(map[string]any)
+	code, _ := data["code"].(string)
+	return code
+}
+
 func TestACPMessagesFiltered(t *testing.T) {
 	f := withDriver(t)
 	f.startFixture(t)
