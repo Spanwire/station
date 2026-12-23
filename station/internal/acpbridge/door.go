@@ -55,6 +55,12 @@ func (d SocketDoors) Dial(ctx context.Context, name string) (io.ReadWriteCloser,
 // out of that list.
 const DoorWait = 2 * time.Second
 
+// DoorTimeout is how long a request to a door, or a dial, may take by default before the client hears it failed.
+const DoorTimeout = 30 * time.Second
+
+// prefixProtocol is the first door protocol whose hello names the station's token prefix (Spanwire ADR 0076).
+const prefixProtocol = 2
+
 // errDoorClosed is what a request to a door gets when the door went away before it answered.
 var errDoorClosed = errors.New("the station's local door closed")
 
@@ -64,6 +70,8 @@ type door struct {
 	rw   io.ReadWriteCloser
 	// onACP gets the driven sessions' messages the door pushes, in the order it pushes them.
 	onACP func(d *door, items []wire.ACPItem)
+	// timeout bounds each request.
+	timeout time.Duration
 
 	wmu sync.Mutex
 
@@ -77,8 +85,8 @@ type door struct {
 	closed chan struct{} // closed once the connection ended
 }
 
-func newDoor(name string, rw io.ReadWriteCloser, onACP func(*door, []wire.ACPItem)) *door {
-	d := &door{name: name, rw: rw, onACP: onACP, pending: map[string]chan wire.LocalResponse{}, ready: make(chan struct{}), closed: make(chan struct{})}
+func newDoor(name string, rw io.ReadWriteCloser, onACP func(*door, []wire.ACPItem), timeout time.Duration) *door {
+	d := &door{name: name, rw: rw, onACP: onACP, timeout: timeout, pending: map[string]chan wire.LocalResponse{}, ready: make(chan struct{}), closed: make(chan struct{})}
 	go d.read()
 	return d
 }
@@ -88,51 +96,63 @@ func (d *door) read() {
 	defer d.end()
 	s := bufio.NewScanner(d.rw)
 	s.Buffer(make([]byte, 64<<10), MaxMessage)
-	readySaid := false
 	for s.Scan() {
 		var head struct {
 			Type string `json:"type"`
 		}
-		line := s.Bytes()
-		if json.Unmarshal(line, &head) != nil {
-			continue
+		if json.Unmarshal(s.Bytes(), &head) == nil {
+			d.frame(head.Type, s.Bytes())
 		}
-		switch head.Type {
-		case wire.FrameHello:
-			var h wire.Hello
-			if json.Unmarshal(line, &h) == nil {
-				d.mu.Lock()
-				d.hello = &h
-				d.mu.Unlock()
-			}
-		case wire.FrameSessions:
-			var f wire.SessionsFrame
-			if json.Unmarshal(line, &f) == nil {
-				d.mu.Lock()
-				d.snap = &f.Snapshot
-				d.mu.Unlock()
-				if !readySaid {
-					readySaid = true
-					close(d.ready)
-				}
-			}
-		case wire.FrameACP:
-			var f wire.ACPFrame
-			if json.Unmarshal(line, &f) == nil && d.onACP != nil {
-				d.onACP(d, f.Messages)
-			}
-		case wire.FrameResponse:
-			var r wire.LocalResponse
-			if json.Unmarshal(line, &r) == nil {
-				d.mu.Lock()
-				ch := d.pending[r.ID]
-				delete(d.pending, r.ID)
-				d.mu.Unlock()
-				if ch != nil {
-					ch <- r
-				}
-			}
+	}
+}
+
+// frame takes one frame of the door's.
+func (d *door) frame(kind string, line []byte) {
+	switch kind {
+	case wire.FrameHello:
+		var h wire.Hello
+		if json.Unmarshal(line, &h) == nil {
+			d.mu.Lock()
+			d.hello = &h
+			d.mu.Unlock()
 		}
+	case wire.FrameSessions:
+		var f wire.SessionsFrame
+		if json.Unmarshal(line, &f) == nil {
+			d.sessions(f.Snapshot)
+		}
+	case wire.FrameACP:
+		var f wire.ACPFrame
+		if json.Unmarshal(line, &f) == nil && d.onACP != nil {
+			d.onACP(d, f.Messages)
+		}
+	case wire.FrameResponse:
+		var r wire.LocalResponse
+		if json.Unmarshal(line, &r) == nil {
+			d.response(r)
+		}
+	}
+}
+
+// sessions keeps the door's session list; the first one makes the door ready.
+func (d *door) sessions(snap wire.Snapshot) {
+	d.mu.Lock()
+	first := d.snap == nil
+	d.snap = &snap
+	d.mu.Unlock()
+	if first {
+		close(d.ready)
+	}
+}
+
+// response hands a response to the request waiting on it.
+func (d *door) response(r wire.LocalResponse) {
+	d.mu.Lock()
+	ch := d.pending[r.ID]
+	delete(d.pending, r.ID)
+	d.mu.Unlock()
+	if ch != nil {
+		ch <- r
 	}
 }
 
@@ -196,8 +216,11 @@ func (d *door) session(id string) (wire.Session, bool) {
 	return wire.Session{}, false
 }
 
-// request carries out one of the door's actions and answers its result, or the door's refusal as an error.
+// request carries out one of the door's actions and answers its result, or the door's refusal as an error; a door that doesn't answer
+// within its timeout is an error too.
 func (d *door) request(ctx context.Context, action string, args any) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return nil, err
@@ -231,6 +254,9 @@ func (d *door) request(ctx context.Context, action string, args any) (json.RawMe
 		d.mu.Lock()
 		delete(d.pending, id)
 		d.mu.Unlock()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("the station %s didn't answer %s within %v", d.name, action, d.timeout)
+		}
 		return nil, ctx.Err()
 	}
 }
@@ -242,6 +268,10 @@ func (d *door) write(frame any) error {
 	}
 	d.wmu.Lock()
 	defer d.wmu.Unlock()
+	if c, ok := d.rw.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		// A door that stops reading fails the write instead of holding it.
+		_ = c.SetWriteDeadline(time.Now().Add(d.timeout))
+	}
 	_, err = d.rw.Write(append(data, '\n'))
 	return err
 }

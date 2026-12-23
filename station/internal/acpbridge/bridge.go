@@ -68,6 +68,9 @@ type Options struct {
 	HTTP *http.Client
 	// PingEvery is how often the hub is pinged; PingEvery by default.
 	PingEvery time.Duration
+	// DoorTimeout bounds each request to a door and each dial: a door that doesn't answer in time is the client's error; DoorTimeout
+	// by default.
+	DoorTimeout time.Duration
 	// Doors are this machine's stations' local doors: their sessions show next to the hub's, marked local, and never go to the hub (Spanwire
 	// #392). None when nil.
 	Doors Doors
@@ -114,6 +117,9 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	}
 	if o.PingEvery <= 0 {
 		o.PingEvery = PingEvery
+	}
+	if o.DoorTimeout <= 0 {
+		o.DoorTimeout = DoorTimeout
 	}
 	if o.RetryAfter <= 0 {
 		o.RetryAfter = time.Second
@@ -199,8 +205,8 @@ func (b *bridge) fromClient(ctx context.Context, l *link, line []byte) {
 		if b.locals.take(ctx, line) {
 			return
 		}
-		if id, ok := listRequest(line); ok && (l == nil || !l.ready) {
-			go b.locals.list(ctx, id, nil)
+		if id, cwd, ok := listRequest(line); ok && (l == nil || !l.ready) {
+			go b.locals.list(ctx, id, nil, cwd)
 			return
 		}
 	}
@@ -471,7 +477,7 @@ func (b *bridge) answered(ctx context.Context, e envelope, data []byte) []byte {
 		delete(b.sessions, r.params.SessionID)
 	case "session/list":
 		if b.locals != nil {
-			go b.locals.list(ctx, e.ID, b.local(data))
+			go b.locals.list(ctx, e.ID, b.local(data), r.params.Cwd)
 			return nil
 		}
 		return b.local(data)
@@ -565,13 +571,13 @@ func (b *bridge) writeAll(lines [][]byte) {
 	}
 }
 
-// listRequest is the id of a client's session/list request.
-func listRequest(line []byte) (json.RawMessage, bool) {
+// listRequest is the id of a client's session/list request, and the folder it filters by.
+func listRequest(line []byte) (json.RawMessage, string, bool) {
 	var e envelope
 	if json.Unmarshal(line, &e) != nil || e.Method != "session/list" || len(e.ID) == 0 {
-		return nil, false
+		return nil, "", false
 	}
-	return e.ID, true
+	return e.ID, e.Params.Cwd, true
 }
 
 func errorAnswer(id json.RawMessage, msg string) []byte {
