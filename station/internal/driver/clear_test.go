@@ -116,7 +116,7 @@ func TestClearUnreadableSessionFileIsNoChange(t *testing.T) {
 	id := f.start(t, "")
 	f.d.CheckCleared()
 	waitChecked(t, f)
-	if err := f.d.Reload(context.Background(), id); err != nil {
+	if err := f.d.Reload(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.session(t, id); s.Status == "stopped" || s.ContinuedAs != "" {
@@ -151,11 +151,11 @@ func TestReloadFollowsTheClearedSession(t *testing.T) {
 	id := f.start(t, "")
 	c.cleared.Store(true)
 	c.busy.Store(true)
-	if err := f.d.Reload(context.Background(), id); !errors.Is(err, agent.ErrRefused) {
+	if err := f.d.Reload(context.Background(), id, nil); !errors.Is(err, agent.ErrRefused) {
 		t.Fatalf("reload while Claude Code is busy: %v", err)
 	}
 	c.busy.Store(false)
-	if err := f.d.Reload(context.Background(), id); err != nil {
+	if err := f.d.Reload(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if old := f.session(t, id); old.Status != "stopped" || old.ContinuedAs != outsideID {

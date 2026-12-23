@@ -297,7 +297,7 @@ func TestSettingsInSessionMeta(t *testing.T) {
 	settings := map[string]any{"hooks": map[string]any{}}
 	for _, allow := range []bool{false, true} {
 		r := &runner{cfg: Config{AllowBypass: allow, Settings: settings}}
-		options := r.sessionParams(map[string]any{}, delivery{})["_meta"].(map[string]any)["claudeCode"].(map[string]any)["options"].(map[string]any)
+		options := r.sessionParams(map[string]any{}, delivery{}, nil)["_meta"].(map[string]any)["claudeCode"].(map[string]any)["options"].(map[string]any)
 		if _, ok := options["settings"]; !ok {
 			t.Errorf("allowBypass %v: no settings in %v", allow, options)
 		}
@@ -305,7 +305,7 @@ func TestSettingsInSessionMeta(t *testing.T) {
 			t.Errorf("allowBypass %v: %v", allow, options)
 		}
 	}
-	if p := (&runner{cfg: Config{AllowBypass: true}}).sessionParams(map[string]any{}, delivery{}); p["_meta"] != nil {
+	if p := (&runner{cfg: Config{AllowBypass: true}}).sessionParams(map[string]any{}, delivery{}, nil); p["_meta"] != nil {
 		t.Errorf("no options, yet %v", p)
 	}
 }
@@ -461,5 +461,19 @@ func TestRelayedSessionNeverHoldsTheToken(t *testing.T) {
 			t.Errorf("old %v: relayed %q, released %d, bound %q", old, got, released, bound)
 		}
 		mu.Unlock()
+	}
+}
+
+// A session's own settings (its selection, ADR 0020) go on top of the station's, which stay.
+func TestSessionSettingsOnTop(t *testing.T) {
+	r := &runner{cfg: Config{AllowBypass: true, Settings: map[string]any{"hooks": map[string]any{}}}}
+	own := map[string]any{"deniedMcpServers": []map[string]string{{"serverName": "claude.ai Gmail"}}}
+	options := r.sessionParams(map[string]any{}, delivery{}, own)["_meta"].(map[string]any)["claudeCode"].(map[string]any)["options"].(map[string]any)
+	settings := options["settings"].(map[string]any)
+	if settings["hooks"] == nil || settings["deniedMcpServers"] == nil {
+		t.Errorf("settings %v", settings)
+	}
+	if len(r.cfg.Settings) != 1 {
+		t.Errorf("the station's own settings changed: %v", r.cfg.Settings)
 	}
 }

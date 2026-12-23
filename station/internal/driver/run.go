@@ -24,6 +24,10 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err := d.checkRemoteControl(ctx, a.RemoteControl); err != nil {
 		return wire.StartResult{}, err
 	}
+	settings, err := d.selectionSettings(folder, a.Selection, true)
+	if err != nil {
+		return wire.StartResult{}, err
+	}
 	runner, err := d.startRunner()
 	if err != nil {
 		return wire.StartResult{}, err
@@ -43,14 +47,14 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 		}
 	}
 	sess, err := runner.Start(ctx, agent.StartSpec{Name: a.Name, Folder: folder, Mode: mode, Model: a.Model, Prompt: a.Prompt, MCP: a.MCP, RemoteControl: a.RemoteControl,
-		AgentName: agentName})
+		AgentName: agentName, Settings: settings})
 	if err != nil {
 		return wire.StartResult{}, err
 	}
 	dir, _ := agent.CheckFolder(folder, d.o.Roots)
 	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: dir, Agent: "claude-code", Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1,
-		AgentName: agentName, Key: key, AgentReason: reason}
+		AgentName: agentName, Key: key, AgentReason: reason, Selection: kept(a.Selection)}
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)
 		return wire.StartResult{}, err

@@ -13,6 +13,7 @@ import (
 	"github.com/Spanwire/station/station/internal/appstop"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/proc"
@@ -69,6 +70,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	d := driver.New(driver.Options{
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
+		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
 		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 	})
@@ -77,6 +79,13 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		go installACP(ctx, d, rc, sp, log)
 	}
 	return d
+}
+
+// connectorsFor is the Claude configuration the station's Claude Code runs with, where the offer of connectors and
+// plugins is read (ADR 0020).
+func connectorsFor(cfg config.Config) *connectors.Config {
+	c := connectors.For(cfg.Home, cfg.ClaudeConfigDir, cfg.DefaultClaudeConfigDir())
+	return &c
 }
 
 // keptOnMachine takes driven sessions' messages and sends them nowhere: the station's boundary keeps them here. The

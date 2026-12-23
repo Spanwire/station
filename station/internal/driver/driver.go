@@ -18,6 +18,7 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -85,9 +86,13 @@ type Options struct {
 	// RelayedAgents: the station serves its sessions' Spanwire MCP servers itself (approve, ADR 0024), so a process
 	// it takes over after a restart has lost its server until it is resumed.
 	RelayedAgents bool
-	Changed       func() // called when the snapshot would change
-	Log           *slog.Logger
-	Now           func() time.Time
+	// Connectors is the Claude configuration the station reads its offer from (ADR 0020); nil offers nothing.
+	Connectors *connectors.Config
+	// KeepPlugins are plugin ids a session keeps on even with the selection "none".
+	KeepPlugins []string
+	Changed     func() // called when the snapshot would change
+	Log         *slog.Logger
+	Now         func() time.Time
 }
 
 // Driver runs the driven sessions. Safe for concurrent use.
@@ -109,6 +114,9 @@ type Driver struct {
 	queued     int64             // the count of queued entries
 	resuming   sync.Map          // session id → *sync.Mutex: one resume at a time per session
 	claiming   map[string]bool   // agent names a start is taking (ADR 0024: one name, one running session)
+
+	offerMu sync.Mutex
+	offer   offerCache // the snapshot's offer, read again after OfferEvery
 
 	splitMu  sync.Mutex  // one split at a time
 	checking atomic.Bool // CheckCleared runs
@@ -202,10 +210,11 @@ func New(o Options) *Driver {
 
 // Station is what the snapshot says about driven sessions on this station.
 func (d *Driver) Station() *wire.DrivenStation {
+	offer := d.snapshotOffer()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	set, lim := d.current(), d.limits()
-	return &wire.DrivenStation{AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
+	return &wire.DrivenStation{Connectors: offer.Connectors, Plugins: offer.Plugins, AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
 		StopIdleAfterMinutes: set.StopIdleAfterMinutes, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
 		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}}
 }
