@@ -160,6 +160,39 @@ func TestFollowerFollowsTheFile(t *testing.T) {
 	}
 }
 
+// An approval taken back (station folder remove of a folder the configuration doesn't name) narrows the running
+// station at once, without waiting for the next read: only the approved folders' file changed.
+func TestFollowerFollowsTheApprovals(t *testing.T) {
+	x := newFolderFix(t)
+	x.setRoots(t, x.sub, x.repo)
+	_ = config.WriteApproved(x.f.DataDir, []string{x.start, x.repo}) // x.start covers x.sub
+	got := make(chan []string, 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The first reload, which runs once the watch is set up, asks for the current roots: from then on only the watch
+	// (RootsPoll is far longer than the wait below) can bring the change.
+	reloaded := make(chan struct{})
+	var first sync.Once
+	current := func() []string {
+		first.Do(func() { close(reloaded) })
+		return []string{x.sub, x.repo}
+	}
+	w := &follower{f: x.f, current: current, set: func(r []string) { got <- r }, log: slog.New(slog.DiscardHandler), logged: map[string]bool{}}
+	go w.run(ctx)
+	<-reloaded
+	if err := config.RemoveFolder(x.f.Path, x.f.Home, x.f.DataDir, x.start); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-got:
+		if !reflect.DeepEqual(r, []string{x.repo}) {
+			t.Fatalf("roots %v", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the approval taken back never reached the station")
+	}
+}
+
 // The command a refusal names says which station.
 func TestAddCommand(t *testing.T) {
 	if addCommand("") != "station folder add" || addCommand("work") != "station folder add --name work" {
