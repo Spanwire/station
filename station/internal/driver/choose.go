@@ -26,6 +26,7 @@ type RunnerConfig struct {
 	Claude      string
 	Env         []string // CLAUDE_CONFIG_DIR, PATH
 	Roots       []string
+	LiveRoots   *agent.Roots // the roots as they hold now, when the person may change them while the station runs
 	AllowBypass bool
 	Version     string
 	Settings    map[string]any // Claude Code settings every driven session gets (the app-stop hook, ADR 0022)
@@ -40,7 +41,7 @@ type RunnerConfig struct {
 // runner it started with.
 func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, chosen, reason string) {
 	agents = map[string]agent.Agent{
-		RunnerStreamJSON: streamjson.New(streamjson.Config{Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass,
+		RunnerStreamJSON: streamjson.New(streamjson.Config{Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots, LiveRoots: cfg.LiveRoots, AllowBypass: cfg.AllowBypass,
 			Settings: cfg.Settings, NoMCP: cfg.Relay != nil}, sp),
 	}
 	if cfg.Runner == RunnerStreamJSON {
@@ -56,6 +57,6 @@ func InstallACP(ctx context.Context, cfg RunnerConfig, r run.Runner, sp agent.Sp
 	if err != nil {
 		return nil, err
 	}
-	return acprunner.New(acprunner.Config{Command: []string{cfg.Node, entry}, Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots,
+	return acprunner.New(acprunner.Config{Command: []string{cfg.Node, entry}, Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots, LiveRoots: cfg.LiveRoots,
 		AllowBypass: cfg.AllowBypass, Version: cfg.Version, Settings: cfg.Settings, ClaudeVersion: cfg.ClaudeVersion, Relay: cfg.Relay}, sp), nil
 }

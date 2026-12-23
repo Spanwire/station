@@ -16,9 +16,11 @@ import (
 
 // Config is how the runner starts Claude Code.
 type Config struct {
-	Claude      string   // the claude command
-	Env         []string // more environment: CLAUDE_CONFIG_DIR, PATH
-	Roots       []string
+	Claude string   // the claude command
+	Env    []string // more environment: CLAUDE_CONFIG_DIR, PATH
+	Roots  []string
+	// LiveRoots, when set, are the roots as they hold now (station folder add, ADR 0025), in place of Roots.
+	LiveRoots   *agent.Roots
 	AllowBypass bool
 	Settings    map[string]any // Claude Code settings every session gets on top of its own (--settings; ADR 0022)
 	// NoMCP, on a station that approves what its sessions send (ADR 0024), gives sessions no Spanwire MCP server:
@@ -114,7 +116,7 @@ func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode 
 
 // check is the folder a session may work in, given the mode it starts in.
 func (r *runner) check(folder, mode string) (string, error) {
-	dir, err := agent.CheckFolder(folder, r.cfg.Roots)
+	dir, err := agent.CheckFolder(folder, agent.RootsNow(r.cfg.LiveRoots, r.cfg.Roots))
 	if err != nil {
 		return "", err
 	}

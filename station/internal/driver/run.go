@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Spanwire/station/station/internal/acp"
@@ -17,7 +19,7 @@ import (
 
 // Start starts a driven session and sends it its first prompt.
 func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult, error) {
-	folder, mode, err := d.checkStart(a)
+	folder, mode, err := d.checkStart(ctx, a)
 	if err != nil {
 		return wire.StartResult{}, err
 	}
@@ -51,7 +53,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err != nil {
 		return wire.StartResult{}, err
 	}
-	dir, _ := agent.CheckFolder(folder, d.o.Roots)
+	dir, _ := agent.CheckFolder(folder, d.roots.Get())
 	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: dir, Agent: "claude-code", Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1,
 		AgentName: agentName, Key: key, AgentReason: reason, Selection: kept(a.Selection)}
@@ -70,8 +72,9 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 }
 
 // checkStart holds a start to the settings: its first prompt, its mode (the default mode when it names none) and
-// its folder (the first root when it names none). It returns the folder and the mode.
-func (d *Driver) checkStart(a wire.StartArgs) (folder, mode string, err error) {
+// its folder (the first root when it names none). A folder outside the roots is refused, unless the person on the
+// machine lets it in (outside). It returns the folder and the mode.
+func (d *Driver) checkStart(ctx context.Context, a wire.StartArgs) (folder, mode string, err error) {
 	if a.DrivenStart == nil || !a.Driven {
 		return "", "", errors.New("not a driven start")
 	}
@@ -89,16 +92,74 @@ func (d *Driver) checkStart(a wire.StartArgs) (folder, mode string, err error) {
 	if err := filter.CheckMode(mode); err != nil {
 		return "", "", err
 	}
+	if len(set.Roots) == 0 {
+		return "", "", fmt.Errorf("%w: this station has no approved folders, so no session can start; only the person at this machine can add one, there, with `%s <folder>`, or install the station again", agent.ErrRefused, d.o.AddFolder)
+	}
 	if a.Folder != nil {
 		folder = *a.Folder
 	}
-	if folder == "" && len(set.Roots) > 0 {
+	if folder == "" {
 		folder = set.Roots[0]
 	}
 	if _, err := agent.CheckFolder(folder, set.Roots); err != nil {
-		return "", "", err
+		if folder, err = d.outside(ctx, folder, err); err != nil {
+			return "", "", err
+		}
 	}
 	return folder, mode, nil
+}
+
+// outside answers a start whose folder CheckFolder refused with err: a folder outside the roots is let in when the
+// person on the machine approves it and it was added to the roots (Options.OutsideFolder, ADR 0025); otherwise the
+// refusal says that the person can add it on the machine. Every other refusal stays as it is. The start goes on in
+// the folder as it was approved, resolved, and only while it still resolves to itself: a link swapped in after the
+// dialog can't move it elsewhere.
+func (d *Driver) outside(ctx context.Context, folder string, err error) (string, error) {
+	if !errors.Is(err, agent.ErrOutside) {
+		return "", err
+	}
+	if d.o.OutsideFolder == nil {
+		return "", d.addHint(err, folder)
+	}
+	dir, rerr := filepath.EvalSymlinks(filepath.Clean(folder))
+	if rerr != nil {
+		return "", err
+	}
+	ok, aerr := d.o.OutsideFolder(ctx, dir)
+	switch {
+	case aerr != nil:
+		d.o.Log.Info("driven sessions: a start outside the station's folders was not approved", "folder", dir, "error", aerr)
+		return "", d.addHint(err, folder)
+	case !ok:
+		return "", fmt.Errorf("%w: the person on this machine refused a session in %s", agent.ErrRefused, dir)
+	}
+	if now, cerr := agent.CheckFolder(dir, d.current().Roots); cerr != nil || now != dir {
+		return "", fmt.Errorf("%w: %s changed while it was being approved", agent.ErrRefused, dir)
+	}
+	return dir, nil
+}
+
+// addHint is a refusal of folder for lying outside the roots, with the command that adds it on the machine.
+func (d *Driver) addHint(err error, folder string) error {
+	if !errors.Is(err, agent.ErrOutside) {
+		return err
+	}
+	return fmt.Errorf("%w. Only the person at this machine can allow it, there, with `%s %s`, which asks them to confirm", err, d.o.AddFolder, shellWord(folder))
+}
+
+// shellWord is s as one word for a shell: as it is when it holds only safe characters, else in single quotes.
+func shellWord(s string) string {
+	safe := s != ""
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@%~,=", r)) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // startRunner is the runner new sessions start with: stream-json while the ACP adapter installs.

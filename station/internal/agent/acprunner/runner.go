@@ -21,10 +21,12 @@ import (
 
 // Config is how the runner starts the adapter.
 type Config struct {
-	Command     []string // the adapter: node and its entry script
-	Claude      string   // the Claude Code command, passed as CLAUDE_CODE_EXECUTABLE
-	Env         []string // more environment: CLAUDE_CONFIG_DIR, PATH
-	Roots       []string // folders a session may work in, or below
+	Command []string // the adapter: node and its entry script
+	Claude  string   // the Claude Code command, passed as CLAUDE_CODE_EXECUTABLE
+	Env     []string // more environment: CLAUDE_CONFIG_DIR, PATH
+	Roots   []string // folders a session may work in, or below
+	// LiveRoots, when set, are the roots as they hold now (station folder add, ADR 0025), in place of Roots.
+	LiveRoots   *agent.Roots
 	AllowBypass bool
 	Version     string         // the station's, in clientInfo
 	Settings    map[string]any // Claude Code settings every session gets on top of its own (the app-stop hook, ADR 0022)
@@ -132,7 +134,7 @@ func (r *runner) env(d delivery) []string {
 
 // check refuses what a start or resume must not do, before anything is spawned.
 func (r *runner) check(folder, mode string, mcp *wire.SessionMCP) (string, error) {
-	dir, err := agent.CheckFolder(folder, r.cfg.Roots)
+	dir, err := agent.CheckFolder(folder, agent.RootsNow(r.cfg.LiveRoots, r.cfg.Roots))
 	if err != nil {
 		return "", err
 	}

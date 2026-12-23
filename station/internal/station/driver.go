@@ -30,15 +30,18 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 // stream-json.
 // local, when not nil, gets driven sessions' messages too: the local door's.
 // ap asks the person before a session's send or search leaves, on a station set to approve.
-func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, ap approval.Approver, log *slog.Logger) *driver.Driver {
+// f is the configuration file the person changes the station's folders in (ADR 0025): a start outside them names
+// the command that adds one, and on a station set to approve, Touch ID may let it in.
+func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, ap approval.Approver, f Folders, log *slog.Logger) *driver.Driver {
+	roots := agent.NewRoots(cfg.Roots)
 	sp := spawner(ctx, cfg, log)
-	env := append([]string{}, cfg.ClaudeEnv()...)
+	env := append([]string{config.SessionEnv + "=1"}, cfg.ClaudeEnv()...) // every session's: station folder add refuses there
 	if cfg.Path != "" {
 		env = append(env, "PATH="+cfg.Path)
 	}
 	stopDir := filepath.Join(cfg.DataDir, "app-stop")
 	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
-		Env: env, Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, Version: version,
+		Env: env, Roots: cfg.Roots, LiveRoots: roots, AllowBypass: cfg.AllowBypass, Version: version,
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 		Relay:         relayFor(ctx, cfg, version, ap, log)}
 	if exe, err := os.Executable(); err == nil {
@@ -67,7 +70,13 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	if local != nil {
 		post = tee{hub: post, local: local}
 	}
-	d := driver.New(driver.Options{
+	var d *driver.Driver
+	var outside func(context.Context, string) (bool, error)
+	if held, ok := ap.(*approval.Held); ok && held != nil && f.Path != "" {
+		outside = outsideFolder(held, f, func(r []string) { d.SetRoots(r) })
+	}
+	d = driver.New(driver.Options{
+		LiveRoots: roots, AddFolder: addCommand(f.Name), OutsideFolder: outside,
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,

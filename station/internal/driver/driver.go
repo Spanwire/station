@@ -58,7 +58,17 @@ type Options struct {
 	Runner       string                 // the runner new sessions start with
 	RunnerReason string                 // why it is not ACP
 	Roots        []string
-	AllowBypass  bool
+	// LiveRoots, when set, are the roots as they hold now, shared with the runners: SetRoots changes them while the
+	// station runs (station folder add, ADR 0025). Nil: the driver keeps Roots in a set of its own.
+	LiveRoots *agent.Roots
+	// AddFolder is the command that adds a folder to this station's roots on its machine, named in the refusal of a
+	// start outside them: "station folder add" (with --name for a named station). Empty: that command.
+	AddFolder string
+	// OutsideFolder, on a station set to approve, asks the person on the machine whether a start may go to dir, a
+	// folder outside the roots, and on a yes adds it to them (SetRoots) before it answers true (ADR 0025). It fails
+	// closed: nobody to ask is an error. Nil: such a start is refused.
+	OutsideFolder func(ctx context.Context, dir string) (bool, error)
+	AllowBypass   bool
 	// NoSlashCommands refuses prompts that start with "/" (the station's allowSlashCommands is false).
 	NoSlashCommands bool
 	AllowHTTP       bool   // a session token's MCP address may be plain http as config.CheckURL allows it
@@ -98,6 +108,7 @@ type Options struct {
 // Driver runs the driven sessions. Safe for concurrent use.
 type Driver struct {
 	o     Options
+	roots *agent.Roots // the machine owner's roots as they hold now: the limit (settings.go)
 	setMu sync.RWMutex
 	set   wire.StationSettings // Spanwire's settings within the owner's limits (settings.go)
 
@@ -203,7 +214,13 @@ func New(o Options) *Driver {
 	if o.Changed == nil {
 		o.Changed = func() {}
 	}
-	d := &Driver{o: o, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
+	if o.LiveRoots == nil {
+		o.LiveRoots = agent.NewRoots(o.Roots)
+	}
+	if o.AddFolder == "" {
+		o.AddFolder = "station folder add"
+	}
+	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
 	d.set = d.loadSettings()
 	return d
 }
@@ -218,6 +235,9 @@ func (d *Driver) Station() *wire.DrivenStation {
 		StopIdleAfterMinutes: set.StopIdleAfterMinutes, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
 		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}}
 }
+
+// Roots are the machine owner's roots as they hold now.
+func (d *Driver) Roots() []string { return d.roots.Get() }
 
 // UseRunner ends "installing": new sessions start with name from now on (with a, when it is a runner the driver
 // doesn't have yet), reason saying why it isn't ACP; the sessions that waited for the runner are taken over.
