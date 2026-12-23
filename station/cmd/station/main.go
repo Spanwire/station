@@ -6,6 +6,8 @@
 //	station status [--name <name>]
 //	station run [--name <name>] [--config <file>]
 //	station snapshot [--name <name>] [--config <file>] [--start-dir <dir>]
+//	station folder add [<path>] | remove <path> | list [--name <name>] [--config <file>]
+//	station list [--json]
 //	station version
 package main
 
@@ -70,6 +72,14 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         check that /clear works with this machine's Claude Code: starts a driven session with
         Remote Control (without it: --no-remote-control), clears it and checks the split; run it after
         updating Claude Code or the station
+  station folder add [<path>] [--name <name>] [--config <file>]
+        let driven sessions start in <path> (default: the current folder) and below it; the running
+        station picks it up without a restart
+  station folder remove <path> [--name <name>] [--config <file>]
+  station folder list [--name <name>] [--config <file>]
+        the station's folders, one absolute path per line
+  station list [--json]
+        the stations installed on this machine: name, boundary, Spanwire's address (never the token)
   station version
 
 --name runs one of several stations on this machine, each with its own configuration and service,
@@ -95,6 +105,10 @@ func main() {
 		err = snapshotCmd(args, os.Stdout)
 	case "sessions":
 		err = sessionsCmd(args)
+	case "folder":
+		err = folderCmd(args, os.Stdout)
+	case "list":
+		err = listCmd(args, os.Stdout)
 	case "check":
 		err = checkCmd(args, os.Stdout)
 	case "mcp": // Spanwire's MCP server in a session of a station set to approve (ADR 0024), not for people

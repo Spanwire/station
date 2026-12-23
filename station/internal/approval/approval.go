@@ -21,6 +21,9 @@ type Kind string
 const (
 	Send   Kind = "send"   // send_message
 	Search Kind = "search" // search_messages: its query goes to the hub
+	// Folder: a start through Spanwire for a folder outside the station's folders, which a yes adds to them (ADR
+	// 0025); Text is the folder. Only Touch ID asks for it (Held.ApproveHere): the door's apps know send and search.
+	Folder Kind = "folder"
 )
 
 // Request is one thing to approve: everything of it that would leave.
@@ -66,6 +69,8 @@ func (r Request) Reason() string {
 			}
 			fmt.Fprintf(&b, " with metadata %s", quote(c.String()))
 		}
+	case Folder:
+		fmt.Fprintf(&b, "start a session in %s and add it to this station's folders", quote(r.Text))
 	case Search:
 		fmt.Fprintf(&b, "search %s's messages for %s", escape(r.Agent), quote(r.Text))
 		keys := make([]string, 0, len(r.Filters))

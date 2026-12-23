@@ -1,0 +1,208 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// The station's folders (roots) are added and removed on its machine, never through Spanwire (ADR 0025): station
+// folder add, remove and list change the roots in the configuration file, and the running station picks them up.
+
+// ResolveFolder is folder as the roots hold it: absolute, cleaned and with its links resolved. It must be a folder.
+func ResolveFolder(folder string) (string, error) {
+	abs, err := filepath.Abs(folder)
+	if err != nil {
+		return "", err
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Clean(abs))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("%s does not exist", abs)
+		}
+		return "", err
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("%s is not a folder", abs)
+	}
+	return dir, nil
+}
+
+// CoveredBy is the root of roots that dir is, or lies below; "" when none. Roots are compared with their links
+// resolved, as a start checks them.
+func CoveredBy(dir string, roots []string) string {
+	for _, root := range roots {
+		r, err := filepath.EvalSymlinks(filepath.Clean(root))
+		if err != nil {
+			continue
+		}
+		if dir == r || strings.HasPrefix(dir, strings.TrimSuffix(r, string(filepath.Separator))+string(filepath.Separator)) {
+			return root
+		}
+	}
+	return ""
+}
+
+// AddRoot adds folder to the roots of the configuration file at path. A folder a root covers already changes
+// nothing: covered is that root. dir is the folder as added, roots the roots that hold afterwards.
+func AddRoot(path, home, folder string) (dir, covered string, roots []string, err error) {
+	dir, err = ResolveFolder(folder)
+	if err != nil {
+		return "", "", nil, err
+	}
+	roots, err = editRoots(path, home, func(cur []string) ([]string, error) {
+		if covered = CoveredBy(dir, cur); covered != "" {
+			return nil, nil
+		}
+		return append(slices.Clone(cur), dir), nil
+	})
+	return dir, covered, roots, err
+}
+
+// RemoveRoot takes folder out of the roots of the configuration file at path; the roots that hold afterwards. The
+// last root can't go: a station starts its sessions in one of its folders.
+func RemoveRoot(path, home, folder string) ([]string, error) {
+	abs, err := filepath.Abs(folder)
+	if err != nil {
+		return nil, err
+	}
+	abs = filepath.Clean(abs)
+	resolved := abs
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		resolved = r // a folder deleted since can still be removed by its path
+	}
+	return editRoots(path, home, func(cur []string) ([]string, error) {
+		i := slices.IndexFunc(cur, func(r string) bool {
+			r = filepath.Clean(r)
+			if r == abs || r == resolved {
+				return true
+			}
+			rr, err := filepath.EvalSymlinks(r)
+			return err == nil && rr == resolved
+		})
+		if i < 0 {
+			if c := CoveredBy(resolved, cur); c != "" {
+				return nil, fmt.Errorf("%s is not one of this station's folders but lies in %s; remove that one instead", abs, c)
+			}
+			return nil, fmt.Errorf("%s is not one of this station's folders (station folder list shows them)", abs)
+		}
+		if len(cur) == 1 {
+			return nil, fmt.Errorf("%s is this station's only folder; add another first", cur[i])
+		}
+		return slices.Delete(slices.Clone(cur), i, i+1), nil
+	})
+}
+
+// editRoots changes the roots of the configuration file at path with change, which gets the roots that hold now
+// (the start folder when the file names none) and returns the new ones, or nil to change nothing. Every other field
+// of the file stays as it is, unknown ones too, and so does its mode; the file is replaced in one step.
+func editRoots(path, home string, change func(cur []string) ([]string, error)) ([]string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%s does not exist: install the station first, or pass --name or --config", path)
+		}
+		return nil, err
+	}
+	cfg, err := Load(path, home)
+	if err != nil {
+		return nil, err
+	}
+	next, err := change(cfg.Roots)
+	if err != nil || next == nil {
+		return cfg.Roots, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if fields["roots"], err = json.Marshal(next); err != nil {
+		return nil, err
+	}
+	cfg.Roots = next
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	out, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return next, replace(path, append(out, '\n'), info.Mode().Perm())
+}
+
+// replace writes data to path with mode perm through a file next to it, renamed over path in one step.
+func replace(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// Installed is a station installed on this machine, as station list shows it: never its token.
+type Installed struct {
+	Name        string   `json:"name"`   // its --name; "" for the default station
+	Config      string   `json:"config"` // its configuration file
+	URL         string   `json:"url,omitempty"`
+	Boundary    string   `json:"boundary"`
+	TokenPrefix string   `json:"tokenPrefix,omitempty"` // as Spanwire's pages name the station's token
+	StartDir    string   `json:"startDir,omitempty"`
+	Roots       []string `json:"roots"`
+	Error       string   `json:"error,omitempty"` // why its configuration can't be read
+}
+
+// ListInstalled is every station whose configuration lies in the folder of the default one (PathFor): the default
+// station's config.json and each named one's <name>.json, sorted by name.
+func ListInstalled(root bool, home string) ([]Installed, error) {
+	dir := filepath.Dir(DefaultPath(root, home))
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []Installed{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := []Installed{}
+	for _, e := range entries {
+		file := e.Name()
+		if e.IsDir() || !strings.HasSuffix(file, ".json") || strings.HasPrefix(file, ".") {
+			continue
+		}
+		name := strings.TrimSuffix(file, ".json")
+		if name == "config" {
+			name = ""
+		} else if CheckName(name) != nil {
+			continue
+		}
+		path := filepath.Join(dir, file)
+		x := Installed{Name: name, Config: path, Roots: []string{}}
+		if c, err := Load(path, home); err != nil {
+			x.Error = err.Error()
+		} else {
+			x.URL, x.Boundary, x.TokenPrefix, x.StartDir, x.Roots = c.URL, string(c.Bound()), c.TokenPrefix(), c.StartDir, c.Roots
+		}
+		out = append(out, x)
+	}
+	slices.SortFunc(out, func(a, b Installed) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}

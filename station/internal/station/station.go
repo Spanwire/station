@@ -59,7 +59,8 @@ func build(cfg config.Config, version string, runner run.Runner) *Parts {
 
 // Run runs the station until ctx is done.
 // name is the instance's, "" for the default one; on macOS the station also opens its local door (ADR 0017).
-func Run(ctx context.Context, cfg config.Config, name, version string, log *slog.Logger) error {
+// cfgPath is its configuration file, which it follows for the station's folders (ADR 0025).
+func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, log *slog.Logger) error {
 	setEnv(cfg)
 	p := Build(cfg, version)
 	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log, Boundary: cfg.Bound()}
@@ -89,7 +90,10 @@ func Run(ctx context.Context, cfg config.Config, name, version string, log *slog
 	if held != nil {
 		ap = held
 	}
-	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, log)
+	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, Folders{Path: cfgPath, Name: name}, log)
+	if cfgPath != "" {
+		go watchRoots(ctx, cfgPath, home(cfg), cfg.Roots, d.SetRoots, log)
+	}
 	p.Builder.Driven, p.Actions.Driven = d, d
 	// a /clear from Remote Control or the terminal only rewrites the process's session file (ADR 0016)
 	l.Watch = func(ctx context.Context, notify func(fresh bool)) error {
