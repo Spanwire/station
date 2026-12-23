@@ -105,30 +105,88 @@ func TestAddRootCoveredOrNotAFolder(t *testing.T) {
 	}
 }
 
-// Removing takes a root out by its path, also one deleted since; a folder below a root, one that is none, and the
-// last root are refused with why.
-func TestRemoveRoot(t *testing.T) {
+// Removing takes a folder out of whichever holds it: the configuration's roots, the approved folders, or both; by its
+// path, also one deleted since. A folder below one of them, one neither holds, and the last root in use are refused
+// with why, and change nothing.
+func TestRemoveFolder(t *testing.T) {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
-	a, b := filepath.Join(base, "a"), filepath.Join(base, "b")
-	_ = os.MkdirAll(filepath.Join(a, "sub"), 0o755)
-	_ = os.MkdirAll(b, 0o755)
-	path, _ := folders(t, map[string]any{"roots": []string{a, b}})
-	if _, err := RemoveRoot(path, "/home/you", filepath.Join(a, "sub")); err == nil || !strings.Contains(err.Error(), "lies in "+a) {
-		t.Fatalf("below a root: %v", err)
+	dir := func(name string) string {
+		d := filepath.Join(base, name)
+		_ = os.MkdirAll(filepath.Join(d, "sub"), 0o755)
+		return d
 	}
-	if _, err := RemoveRoot(path, "/home/you", base); err == nil || !strings.Contains(err.Error(), "is not one of this station's folders") {
-		t.Fatalf("not a root: %v", err)
+	both, other, configOnly, approvedOnly := dir("both"), dir("other"), dir("config-only"), dir("approved-only")
+	path, _ := folders(t, map[string]any{"roots": []string{both, other, configOnly}})
+	data := filepath.Join(t.TempDir(), "data")
+	if err := WriteApproved(data, []string{both, other, approvedOnly}); err != nil {
+		t.Fatal(err)
 	}
-	_ = os.RemoveAll(b)
-	roots, err := RemoveRoot(path, "/home/you", b)
-	if err != nil || !reflect.DeepEqual(roots, []string{a}) {
-		t.Fatalf("removed: %v %v", roots, err)
+	state := func() (roots, approved []string) {
+		t.Helper()
+		c, err := Load(path, "/home/you")
+		if err != nil {
+			t.Fatal(err)
+		}
+		approved, _, err = ReadApproved(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Roots, approved
 	}
-	if _, err := RemoveRoot(path, "/home/you", a); err == nil || !strings.Contains(err.Error(), "only folder") {
-		t.Fatalf("the last root: %v", err)
+	remove := func(folder string, wantRoots, wantApproved []string) {
+		t.Helper()
+		if err := RemoveFolder(path, "/home/you", data, folder); err != nil {
+			t.Fatalf("remove %s: %v", folder, err)
+		}
+		if roots, approved := state(); !reflect.DeepEqual(roots, wantRoots) || !reflect.DeepEqual(approved, wantApproved) {
+			t.Fatalf("after removing %s: roots %v, approved %v", folder, roots, approved)
+		}
 	}
+	refused := func(folder, want string) {
+		t.Helper()
+		roots, approved := state()
+		if err := RemoveFolder(path, "/home/you", data, folder); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("remove %s: %v, want %q", folder, err, want)
+		}
+		if r, a := state(); !reflect.DeepEqual(r, roots) || !reflect.DeepEqual(a, approved) {
+			t.Fatalf("remove %s refused but changed roots %v, approved %v", folder, r, a)
+		}
+	}
+
+	refused(filepath.Join(both, "sub"), "lies in "+both)
+	refused(filepath.Join(approvedOnly, "sub"), "lies in "+approvedOnly)
+	refused(base, "is not one of this station's folders")
+	remove(approvedOnly, []string{both, other, configOnly}, []string{both, other})
+	refused(approvedOnly, "is not one of this station's folders")
+	_ = os.RemoveAll(configOnly)
+	remove(configOnly, []string{both, other}, []string{both, other})
+	remove(both, []string{other}, []string{other})
+	refused(other, "only folder")
 	if string(fileFields(t, path)["futureField"]) != `{"x":1}` {
 		t.Fatal("an unknown field was lost")
+	}
+}
+
+// The last root in use can't go by its approval either (an approved folder that covers the only root in use), and the
+// configuration's only root can't go even when it waits: the start folder would take its place.
+func TestRemoveFolderKeepsTheLastRoot(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	outer, waiting := filepath.Join(base, "outer"), filepath.Join(base, "waiting")
+	inner := filepath.Join(outer, "inner")
+	_ = os.MkdirAll(inner, 0o755)
+	_ = os.MkdirAll(waiting, 0o755)
+	path, _ := folders(t, map[string]any{"roots": []string{inner, waiting}})
+	data := filepath.Join(t.TempDir(), "data")
+	_ = WriteApproved(data, []string{outer})
+	if err := RemoveFolder(path, "/home/you", data, outer); err == nil || !strings.Contains(err.Error(), "only folder in use") {
+		t.Fatalf("the approval of the last root in use: %v", err)
+	}
+	if err := RemoveFolder(path, "/home/you", data, waiting); err != nil { // waits: not in use
+		t.Fatal(err)
+	}
+	none := filepath.Join(t.TempDir(), "none") // no approved folders: no root is in use
+	if err := RemoveFolder(path, "/home/you", none, inner); err == nil || !strings.Contains(err.Error(), "only folder in the configuration") {
+		t.Fatalf("the configuration's only root: %v", err)
 	}
 }
 
@@ -217,7 +275,7 @@ func TestReplaceKeepsOwner(t *testing.T) {
 	}
 }
 
-// The approved folders: a root of the configuration holds only when one of them covers it; approving and taking out.
+// The approved folders: a root of the configuration holds only when one of them covers it; approving.
 func TestApproved(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data")
 	base, _ := filepath.EvalSymlinks(t.TempDir())
@@ -243,10 +301,5 @@ func TestApproved(t *testing.T) {
 	got, _, _ = ReadApproved(data)
 	if !reflect.DeepEqual(got, []string{a, b}) {
 		t.Fatalf("approved %v", got)
-	}
-	_ = Unapprove(data, a)
-	got, _, _ = ReadApproved(data)
-	if !reflect.DeepEqual(got, []string{b}) {
-		t.Fatalf("after taking a out %v", got)
 	}
 }

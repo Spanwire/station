@@ -111,10 +111,12 @@ func (w *follower) reload(context.Context) {
 	}
 }
 
-// run reloads whenever the configuration file changes, every RootsPoll, and once at the start, until ctx is done. It
-// watches the file's folder: station folder add replaces the file, so a watch on the file itself would end.
+// run reloads whenever the configuration file or the approved folders change, every RootsPoll, and once at the start,
+// until ctx is done. It watches the files' folders: station folder add and remove replace the files, so a watch on a
+// file itself would end. An approval taken back changes only the approved folders, and narrows at once too.
 func (w *follower) run(ctx context.Context) {
 	var events <-chan fsnotify.Event
+	watched := []string{filepath.Clean(w.f.Path)}
 	if fw, err := fsnotify.NewWatcher(); err != nil {
 		w.log.Warn("the station's folders: no file watching; reading the configuration every 30 s", "error", err)
 	} else {
@@ -123,6 +125,14 @@ func (w *follower) run(ctx context.Context) {
 			w.log.Warn("the station's folders: cannot watch the configuration's folder; reading it every 30 s", "error", err)
 		} else {
 			events = fw.Events
+		}
+		if w.f.DataDir != "" {
+			if err := fw.Add(w.f.DataDir); err != nil {
+				w.log.Warn("the station's folders: cannot watch the approved folders; reading them every 30 s", "error", err)
+			} else {
+				events = fw.Events
+				watched = append(watched, filepath.Clean(config.ApprovedPath(w.f.DataDir)))
+			}
 		}
 	}
 	w.reload(ctx)
@@ -139,7 +149,7 @@ func (w *follower) run(ctx context.Context) {
 				events = nil
 				continue
 			}
-			if filepath.Clean(ev.Name) == filepath.Clean(w.f.Path) {
+			if slices.Contains(watched, filepath.Clean(ev.Name)) {
 				debounce.Reset(100 * time.Millisecond)
 			}
 		case <-debounce.C:

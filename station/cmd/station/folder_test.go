@@ -236,3 +236,32 @@ func TestFolderListMarks(t *testing.T) {
 		t.Fatalf("list %q %v, want %q", out, err, want)
 	}
 }
+
+// remove takes a folder out of whichever holds it (Spanwire/spanwire#399): an approval the configuration doesn't name,
+// a root that waits for approval, or both; one that neither holds is refused.
+func TestFolderRemove(t *testing.T) {
+	start := folderHome(t)
+	home := os.Getenv("HOME")
+	dir := func(name string) string {
+		d := filepath.Join(home, name)
+		_ = os.MkdirAll(d, 0o755)
+		return d
+	}
+	both, configOnly, approvedOnly := dir("both"), dir("config-only"), dir("approved-only")
+	path := config.PathFor(root(), home, "work")
+	c, _ := config.Load(path, home)
+	c.Roots = []string{start, both, configOnly}
+	_ = config.Save(path, c)
+	_ = config.WriteApproved(config.DataDirFor(root(), home, "work"), []string{start, both, approvedOnly})
+	for _, folder := range []string{approvedOnly, configOnly, both} {
+		if out, err := runFolder("remove", folder, "--name", "work"); err != nil || !strings.Contains(out, "removed "+folder) {
+			t.Fatalf("remove %s: %q %v", folder, out, err)
+		}
+	}
+	if out, _ := runFolder("list", "--name", "work"); out != start+"\n" || !slices.Equal(approvedOf(t), []string{start}) {
+		t.Fatalf("after remove: %q, approved %v", out, approvedOf(t))
+	}
+	if _, err := runFolder("remove", approvedOnly, "--name", "work"); err == nil || !strings.Contains(err.Error(), "is not one of this station's folders") {
+		t.Fatalf("neither holds it: %v", err)
+	}
+}
