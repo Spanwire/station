@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -67,6 +68,9 @@ type Options struct {
 	HTTP *http.Client
 	// PingEvery is how often the hub is pinged; PingEvery by default.
 	PingEvery time.Duration
+	// Doors are this machine's stations' local doors: their sessions show next to the hub's, marked local, and never go to the hub (Spanwire
+	// #392). None when nil.
+	Doors Doors
 	// RetryAfter is the first wait before reconnecting; a second by default.
 	RetryAfter time.Duration
 	// after waits as time.After does; tests see the waits through it.
@@ -120,6 +124,10 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	b := &bridge{o: o, endpoint: endpoint, out: out, open: map[string]request{}, sessions: map[string]*known{}}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if o.Doors != nil {
+		b.locals = newLocals(b)
+		defer b.locals.close()
+	}
 	l, err := b.dial(ctx)
 	if err != nil {
 		return err
@@ -184,8 +192,18 @@ func jitter(d time.Duration) time.Duration {
 }
 
 // fromClient carries one of the client's lines to the hub. A request waits for nothing: while no link is up, or one is up but still
-// replaying, it is refused. An answer or a notification (a permission chosen, a cancel) goes on to a link that is up, ready or not.
+// replaying, it is refused. An answer or a notification (a permission chosen, a cancel) goes on to a link that is up, ready or not. What
+// names a session of this machine's doors goes to its door instead, never to the hub, and a list while the hub is away has only those.
 func (b *bridge) fromClient(ctx context.Context, l *link, line []byte) {
+	if b.locals != nil {
+		if b.locals.take(ctx, line) {
+			return
+		}
+		if id, ok := listRequest(line); ok && (l == nil || !l.ready) {
+			go b.locals.list(ctx, id, nil)
+			return
+		}
+	}
 	if l == nil {
 		b.refuse(line)
 		return
@@ -331,7 +349,11 @@ func loopback(host string) bool {
 type bridge struct {
 	o        Options
 	endpoint string
-	out      io.Writer
+	// wmu keeps each line written to out whole: the doors' sessions write from their own goroutines.
+	wmu sync.Mutex
+	out io.Writer
+	// locals are this machine's doors and their sessions the client follows; nil without Options.Doors.
+	locals *locals
 	// open are the client's requests still waiting for their answer, by id.
 	open map[string]request
 	// initialize is the client's initialize request, sent again on each reconnect.
@@ -424,13 +446,16 @@ func (b *bridge) fromHub(ctx context.Context, l *link, data []byte) {
 		}
 	}
 	if e.Method == "" && len(e.ID) > 0 {
-		data = b.answered(e, data)
+		data = b.answered(ctx, e, data)
 	}
-	b.write(data)
+	if data != nil {
+		b.write(data)
+	}
 }
 
-// answered is a client's request's answer: a session it opened is kept, a list's folders made local.
-func (b *bridge) answered(e envelope, data []byte) []byte {
+// answered is a client's request's answer: a session it opened is kept, a list's folders made local and this machine's doors' sessions
+// added. nil when the answer is written later (a list, once the doors said theirs).
+func (b *bridge) answered(ctx context.Context, e envelope, data []byte) []byte {
 	r, ok := b.open[string(e.ID)]
 	delete(b.open, string(e.ID))
 	if !ok || len(e.Error) > 0 {
@@ -445,6 +470,10 @@ func (b *bridge) answered(e envelope, data []byte) []byte {
 		// On the answer, not on the request: a load answered after the close was sent would bring the session back.
 		delete(b.sessions, r.params.SessionID)
 	case "session/list":
+		if b.locals != nil {
+			go b.locals.list(ctx, e.ID, b.local(data))
+			return nil
+		}
 		return b.local(data)
 	}
 	return data
@@ -524,7 +553,25 @@ func (b *bridge) missed(session string) {
 }
 
 func (b *bridge) write(data []byte) {
+	b.wmu.Lock()
+	defer b.wmu.Unlock()
 	_, _ = b.out.Write(append(data, '\n'))
+}
+
+// writeAll writes each line in turn.
+func (b *bridge) writeAll(lines [][]byte) {
+	for _, l := range lines {
+		b.write(l)
+	}
+}
+
+// listRequest is the id of a client's session/list request.
+func listRequest(line []byte) (json.RawMessage, bool) {
+	var e envelope
+	if json.Unmarshal(line, &e) != nil || e.Method != "session/list" || len(e.ID) == 0 {
+		return nil, false
+	}
+	return e.ID, true
 }
 
 func errorAnswer(id json.RawMessage, msg string) []byte {

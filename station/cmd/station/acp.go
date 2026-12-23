@@ -13,13 +13,15 @@ import (
 	"syscall"
 
 	"github.com/Spanwire/station/station/internal/acpbridge"
+	"github.com/Spanwire/station/station/internal/station"
 )
 
 // DefaultHub is where `spanwire acp` connects without --url or SPANWIRE_HUB.
 const DefaultHub = "https://app.spanwire.app"
 
 // acpCmd is `spanwire acp` (Spanwire ADR 0078): the ACP agent a person's client starts on stdio, with every driven session the
-// person may drive, on every station, carried to the hub's ACP endpoint. The token comes from SPANWIRE_TOKEN or --token-file.
+// person may drive, on every station, carried to the hub's ACP endpoint, and this machine's stations' sessions read over their local
+// doors (Spanwire #392). The token comes from SPANWIRE_TOKEN or --token-file.
 func acpCmd(args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("acp", flag.ContinueOnError)
 	hub := fs.String("url", envOr("SPANWIRE_HUB", DefaultHub), "the hub's address (SPANWIRE_HUB when set)")
@@ -37,7 +39,16 @@ func acpCmd(args []string, in io.Reader, out io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return acpbridge.Run(ctx, in, out, acpbridge.Options{Hub: *hub, Token: token, Home: home()})
+	return acpbridge.Run(ctx, in, out, acpbridge.Options{Hub: *hub, Token: token, Home: home(), Doors: localDoors(runtime.GOOS, home())})
+}
+
+// localDoors are this machine's stations' local doors, in the folder stations open them in; none where stations open no door (ADR 0017).
+func localDoors(goos, home string) acpbridge.Doors {
+	path := station.DoorPath(goos, home, "any")
+	if path == "" {
+		return nil
+	}
+	return acpbridge.SocketDoors(filepath.Dir(path))
 }
 
 func envOr(name, fallback string) string {
