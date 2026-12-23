@@ -252,7 +252,8 @@ func TestReconnectResumesTheSessions(t *testing.T) {
 			missed[p["sessionId"].(string)]++
 		}
 	}
-	if want := map[string]int{"st~a": 2, "new~t1": 2, "new~t2": 1}; fmt.Sprint(missed) != fmt.Sprint(want) {
+	want := map[string]int{"st~a": 2, "new~t1": 2, "new~t2": 1}
+	if fmt.Sprint(missed) != fmt.Sprint(want) {
 		t.Errorf("missed %v, want %v", missed, want)
 	}
 	resumed := map[string]any{}
@@ -356,7 +357,8 @@ func TestReconnectEndsOnARefusedToken(t *testing.T) {
 		}
 		// One wait before each of the four dials after the drop: about 1, 2, 4 and 8 s, each within half of it either way.
 		for i, w := range waits {
-			if base := time.Second << i; w < base/2 || w >= base*3/2 {
+			base := time.Second << i
+			if w < base/2 || w >= base*3/2 {
 				t.Errorf("%d: wait %d is %v, not about %v", status, i, w, base)
 			}
 		}
@@ -428,12 +430,14 @@ func TestALinkStillReplayingPassesAnswersOn(t *testing.T) {
 	}
 	write(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 	next()
-	if m := <-second; m["method"] != "initialize" {
-		t.Fatalf("first on the new link: %v", m)
+	first := <-second
+	if first["method"] != "initialize" {
+		t.Fatalf("first on the new link: %v", first)
 	}
 	write(`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"st~a"}}`)
-	if m := next(); m["id"] != float64(2) || m["error"] == nil {
-		t.Errorf("a request while replaying: %v", m)
+	refused := next()
+	if refused["id"] != float64(2) || refused["error"] == nil {
+		t.Errorf("a request while replaying: %v", refused)
 	}
 	write(`{"jsonrpc":"2.0","id":"2:7","result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`)
 	write(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"st~a"}}`)
@@ -486,7 +490,8 @@ func TestReconnectLeavesClosedSessions(t *testing.T) {
 	}
 	var resumed []any
 	for len(second) > 0 {
-		if m := <-second; m["method"] == "session/resume" {
+		m := <-second
+		if m["method"] == "session/resume" {
 			resumed = append(resumed, m["params"].(map[string]any)["sessionId"])
 		}
 	}
@@ -556,7 +561,8 @@ func TestBackoffGrowsAcrossDrops(t *testing.T) {
 func TestJitterStaysWithinRetryMax(t *testing.T) {
 	for _, d := range []time.Duration{time.Second, RetryMax / 2, RetryMax} {
 		for range 1000 {
-			if w := jitter(d); w > RetryMax || w < d/2 {
+			w := jitter(d)
+			if w > RetryMax || w < d/2 {
 				t.Fatalf("jitter(%v) = %v, want within [%v, %v]", d, w, d/2, RetryMax)
 			}
 		}
