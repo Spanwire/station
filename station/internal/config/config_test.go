@@ -372,3 +372,19 @@ func TestValidate_Approve(t *testing.T) {
 		t.Fatal("approve where nobody can be asked")
 	}
 }
+
+// Before pairing (Spanwire #398), install checks everything but the token: a station without one passes, a bad
+// address or boundary does not.
+func TestValidateExceptToken(t *testing.T) {
+	for _, c := range []Config{{URL: "https://x"}, {URL: "https://x", Boundary: wire.PresenceOnly}, {Boundary: wire.Local}} {
+		if err := c.ValidateExceptToken(); err != nil {
+			t.Errorf("%+v: %v", c.Redacted(), err)
+		}
+	}
+	for _, c := range []Config{{URL: "http://agents.example.org"}, {URL: "https://x", Boundary: "secret"}, {URL: "https://x", Boundary: wire.Local},
+		{URL: "https://x", Runner: "shell"}} {
+		if err := c.ValidateExceptToken(); err == nil {
+			t.Errorf("%+v: accepted", c.Redacted())
+		}
+	}
+}

@@ -1,0 +1,8 @@
+{
+  "deviceCode": "swpair_q5n3Xh0rT2c8fV1kLzW9bY4mJdA6sE7uGpRoNiHtKwM",
+  "userCode": "WXZB-HJKT",
+  "verificationUri": "https://spanwire.example/pair",
+  "verificationUriComplete": "https://spanwire.example/pair?code=WXZB-HJKT",
+  "expiresIn": 600,
+  "interval": 5
+}

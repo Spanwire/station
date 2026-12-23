@@ -24,8 +24,8 @@ func TestReadToken(t *testing.T) {
 	if err != nil || tok != "sta_flag" || !strings.Contains(out.String(), "warning: a token on the command line") || strings.Contains(out.String(), "sta_flag") {
 		t.Fatalf("flag: %q %v %q", tok, err, out.String())
 	}
-	if _, err := readToken("", "", nil, &out); err == nil || !strings.Contains(err.Error(), "STATION_TOKEN") {
-		t.Fatalf("none: %v", err)
+	if tok, err := readToken("", "", nil, &out); tok != "" || err != nil {
+		t.Fatalf("none, so install pairs: %q %v", tok, err)
 	}
 }
 

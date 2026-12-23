@@ -1,6 +1,6 @@
 // Command station connects this machine's Claude Code sessions to Spanwire.
 //
-//	STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
+//	station install --url <spanwire url> --start-dir <dir> [--name <name>] [--expect-org <org>] [--expect-handle <handle>]
 //	    [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h]
 //	station uninstall [--name <name>] [--keep-config]
 //	station status [--name <name>]
@@ -51,12 +51,13 @@ var (
 
 const usage = `station connects this machine's Claude Code sessions to Spanwire.
 
-  STATION_TOKEN=sta_… station install --url <spanwire url> --start-dir <dir> [--name <name>]
-        [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
+  station install --url <spanwire url> --start-dir <dir> [--name <name>]
+        [--expect-org <id or name>] [--expect-handle <handle>] [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
         [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
         [--boundary connected|presence|local] [--approve]
         save the configuration and run the station as a service, with a second service that holds
-        its driven sessions; the token comes from STATION_TOKEN, or from stdin with --token -
+        its driven sessions. Without a token it pairs: it prints a code and a link, you approve it
+        in Spanwire, and it gets its token; with STATION_TOKEN=sta_… (or --token - on stdin) it doesn't
   station uninstall [--name <name>] [--keep-config]
         stop and remove the service (and its configuration)
   station status [--name <name>]     the configuration (token cut short) and the service
@@ -216,6 +217,8 @@ func install(args []string, out io.Writer) error {
 	runnerFlag := fs.String("runner", "", "how driven sessions run Claude Code: acp or stream-json (default: acp when Node.js 22 or newer is installed, else stream-json)")
 	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
 	boundary := fs.String("boundary", "connected", "what reaches Spanwire: connected (everything), presence (only online and how many sessions need you; no commands) or local (nothing: no token, no --url); changed only by installing again")
+	expectOrg := fs.String("expect-org", "", "pairing: add the station only if it is approved into this organization (its id or name); needed without a terminal to ask on")
+	expectHandle := fs.String("expect-handle", "", "pairing: add the station only if this person (their handle) approves it; needed without a terminal to ask on")
 	approve := fs.Bool("approve", false, "macOS: keep the tokens of named sessions' agents in the station and ask you (Touch ID, or Spanwire's app) before a message or a search leaves; nothing leaves when nobody can answer")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	if err := fs.Parse(args); err != nil {
@@ -282,7 +285,7 @@ func install(args []string, out io.Writer) error {
 		}
 	}
 	cfg = cfg.WithDefaults(home())
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.ValidateExceptToken(); err != nil {
 		return err
 	}
 	if !trusted(claude.GlobalConfigFile(cfg.Home, cfg.ClaudeConfigDir), dir) {
@@ -293,6 +296,18 @@ func install(args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "warning: %s is plain http: the station token travels unencrypted on your network. Switch to https as soon as you can.\n", cfg.URL)
+	}
+	want := expectation{org: *expectOrg, handle: *expectHandle}
+	if cfg.Token != "" && want.set() {
+		return errors.New("--expect-org and --expect-handle check who approves a pairing; with a token there is none")
+	}
+	if cfg.Token == "" && b != wire.Local {
+		if cfg.Token, err = pairForInstall(cfg, *name, want, out); err != nil {
+			return err
+		}
+	}
+	if err := cfg.Validate(); err != nil {
+		return err
 	}
 	if old, err := config.Load(*cfgPath, home()); err == nil && old.Approve && !cfg.Approve {
 		fmt.Fprintln(out, "warning: approve was on and is now off: named sessions get their agents' tokens and send without asking you. Install again with --approve to keep it.")
@@ -464,7 +479,7 @@ func snapshotCmd(args []string, out io.Writer) error {
 	return enc.Encode(s)
 }
 
-// installToken reads the token for a station that connects; a local one takes none (ADR 0017).
+// installToken reads the token for a station that connects, "" when it pairs; a local one takes none (ADR 0017).
 func installToken(b wire.Boundary, flagValue string, out io.Writer) (string, error) {
 	if b != wire.Local {
 		return readToken(flagValue, os.Getenv("STATION_TOKEN"), os.Stdin, out)
@@ -505,7 +520,8 @@ func firstContact(cfg config.Config, out io.Writer) {
 }
 
 // readToken takes the token from STATION_TOKEN, from stdin with --token -, or, with a warning, from --token itself,
-// where it stays in the shell's history and shows in the process list while install runs.
+// where it stays in the shell's history and shows in the process list while install runs. Without one it is "":
+// install pairs (Spanwire #398).
 func readToken(flagValue, env string, stdin io.Reader, out io.Writer) (string, error) {
 	switch {
 	case flagValue == "-":
@@ -524,7 +540,7 @@ func readToken(flagValue, env string, stdin io.Reader, out io.Writer) (string, e
 	case env != "":
 		return strings.TrimSpace(env), nil
 	}
-	return "", errors.New("no token: set STATION_TOKEN, or pass --token - and paste it (get one in Spanwire: Stations, Add station)")
+	return "", nil
 }
 
 // trusted reports whether Claude Code trusts dir: its global settings file (claude.GlobalConfigFile, ~/.claude.json)

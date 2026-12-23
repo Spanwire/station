@@ -1,0 +1,245 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+
+	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/hub"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// Pairing (Spanwire #398, Spanwire ADR 0080): station install without a token asks Spanwire for a pairing, prints the
+// code and the link, and polls until its person approved or refused it there. Nothing is saved before it is approved.
+
+// pairWait waits d, or less when ctx ends first; tests replace it.
+var pairWait = func(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// stdinTerminal reports whether stdin is a terminal, so install can ask its person; tests replace it.
+var stdinTerminal = func() bool {
+	info, err := os.Stdin.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+const (
+	pairStarts      = 3                // tries to start a pairing while Spanwire answers 429
+	slowDownBy      = 5 * time.Second  // RFC 8628: a slow_down adds 5 s to the interval
+	maxPollInterval = 60 * time.Second // the longest Spanwire asks for
+)
+
+// expectation is whom the person running install expects to approve: an organization (its id or name) and a handle.
+// Without a terminal to ask on, install adds the station only when it is given and matches.
+type expectation struct{ org, handle string }
+
+func (e expectation) set() bool { return e.org != "" || e.handle != "" }
+
+// pairingRequest is what the approval page shows of this station. A local name is required there: the default
+// station is "default", as its local door calls it. Control and format characters (bidi controls among them) are
+// left out of the texts Spanwire shows; a folder with one in its path can't be shown truthfully, so it doesn't pair.
+func pairingRequest(cfg config.Config, name string) (wire.PairingRequest, error) {
+	if name == "" {
+		name = "default"
+	}
+	hostname, _ := os.Hostname()
+	for _, f := range append([]string{cfg.StartDir}, cfg.Roots...) {
+		if strings.IndexFunc(f, unshowable) >= 0 {
+			return wire.PairingRequest{}, fmt.Errorf("the folder %q has a control or format character in its name, which Spanwire's approval page can't show; "+
+				"install with STATION_TOKEN instead (Spanwire: Stations, Add station)", f)
+		}
+	}
+	roots := cfg.Roots
+	if roots == nil {
+		roots = []string{}
+	}
+	return wire.PairingRequest{
+		Name: name, Hostname: shown(hostname), OS: shown(runtime.GOOS), Version: shown(version),
+		Roots: roots, StartDir: cfg.StartDir, Boundary: cfg.Bound(),
+	}, nil
+}
+
+func unshowable(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
+
+// shown is s without the characters Spanwire refuses to show.
+func shown(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unshowable(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// pair gets the station's token through a pairing. The token goes into the configuration only: it is in no output,
+// log or error. in is where the person answers whether to add the station, when tty says it is a terminal.
+func pair(ctx context.Context, c *hub.Client, req wire.PairingRequest, want expectation, in io.Reader, tty bool, out io.Writer) (string, error) {
+	started, err := startPairing(ctx, c, req, out)
+	if err != nil {
+		return "", stopped(ctx, err)
+	}
+	fmt.Fprintf(out, "\nOpen %s and enter %s to add this station to Spanwire,\nor open %s\n",
+		started.VerificationURI, started.UserCode, started.VerificationURIComplete)
+	fmt.Fprintf(out, "The code runs out in %s. Waiting for you to approve it there (Ctrl-C stops)...\n\n", minutes(started.ExpiresIn))
+
+	deadline := time.Now().Add(time.Duration(started.ExpiresIn) * time.Second)
+	interval := seconds(started.Interval, 5*time.Second)
+	for {
+		if err := pairWait(ctx, interval); err != nil {
+			return "", stopped(ctx, err)
+		}
+		if time.Now().After(deadline) {
+			return "", errExpired
+		}
+		r, err := c.PollPairing(ctx, started.DeviceCode)
+		var lim *hub.LimitedError
+		var rej *hub.RejectedError
+		var proto *hub.ProtocolError
+		switch {
+		case ctx.Err() != nil:
+			return "", stopped(ctx, ctx.Err())
+		case errors.As(err, &lim):
+			interval = max(interval, lim.RetryAfter)
+			continue
+		case errors.As(err, &rej), errors.As(err, &proto), errors.Is(err, hub.ErrTooOld):
+			return "", fmt.Errorf("pairing: %w; nothing was installed", err)
+		case err != nil:
+			fmt.Fprintf(out, "warning: asking Spanwire about the pairing failed (%v); trying again\n", err)
+			continue
+		}
+		switch r.Status {
+		case wire.PairingPending:
+			interval = seconds(r.Interval, interval)
+		case wire.PairingSlowDown:
+			interval = min(max(seconds(r.Interval, 0), interval+slowDownBy), maxPollInterval)
+		case wire.PairingRefused:
+			return "", errors.New("the pairing was refused in Spanwire; nothing was installed. Run station install again to pair anew")
+		case wire.PairingExpired:
+			return "", errExpired
+		case wire.PairingApproved:
+			if err := confirm(ctx, r, want, in, tty, out); err != nil {
+				return "", err
+			}
+			return r.Token, nil
+		}
+	}
+}
+
+var errExpired = errors.New("the pairing code ran out before it was approved; nothing was installed. Run station install again for a new code")
+
+// startPairing asks for a pairing, waiting out a 429 a few times.
+func startPairing(ctx context.Context, c *hub.Client, req wire.PairingRequest, out io.Writer) (*wire.PairingStarted, error) {
+	for attempt := 1; ; attempt++ {
+		s, err := c.StartPairing(ctx, req)
+		var lim *hub.LimitedError
+		if !errors.As(err, &lim) || attempt == pairStarts {
+			if err != nil {
+				return nil, fmt.Errorf("pairing: %w; nothing was installed", err)
+			}
+			return s, nil
+		}
+		fmt.Fprintf(out, "%v; trying again in %s\n", lim, lim.RetryAfter)
+		if err := pairWait(ctx, lim.RetryAfter); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// confirm checks who approved against what the person running install expects, or asks them on a terminal. A code
+// that leaked (a screen share, a log, CI output) lets anyone signed in to Spanwire approve it into their own account
+// (RFC 8628, section 5.4); this is where the station finds out and keeps out of it.
+func confirm(ctx context.Context, r *wire.PairingPollResult, want expectation, in io.Reader, tty bool, out io.Writer) error {
+	a := r.ApprovedBy
+	if a == nil || a.Handle == "" || (a.Org.ID == "" && a.Org.Name == "") {
+		return errors.New("Spanwire did not say who approved this pairing, so the station was not installed")
+	}
+	org := a.Org.Name
+	if org == "" {
+		org = a.Org.ID
+	}
+	fmt.Fprintf(out, "Approved by @%s in %s, as the station %s.\n", a.Handle, org, r.Name)
+	left := fmt.Sprintf("; nothing was installed and the token was dropped. The station %s in %s has no usable token now: remove it there", r.Name, org)
+	if want.set() {
+		if want.org != "" && want.org != a.Org.ID && !strings.EqualFold(want.org, a.Org.Name) {
+			return fmt.Errorf("approved in %s, but --expect-org is %s%s", org, want.org, left)
+		}
+		if h := strings.TrimPrefix(want.handle, "@"); h != "" && !strings.EqualFold(h, a.Handle) {
+			return fmt.Errorf("approved by @%s, but --expect-handle is @%s%s", a.Handle, h, left)
+		}
+		return nil
+	}
+	if !tty {
+		return fmt.Errorf("no terminal to ask whether to add this station to %s: install with --expect-org or --expect-handle naming who approves%s", org, left)
+	}
+	fmt.Fprintf(out, "Add this station to %s? [y/N] ", org)
+	answer := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(in).ReadString('\n')
+		answer <- strings.ToLower(strings.TrimSpace(line))
+	}()
+	select {
+	case <-ctx.Done():
+		fmt.Fprintln(out)
+		return stopped(ctx, ctx.Err())
+	case s := <-answer:
+		if s == "y" || s == "yes" {
+			return nil
+		}
+		return fmt.Errorf("not added to %s%s", org, left)
+	}
+}
+
+// stopped says that Ctrl-C (or the end of ctx) stopped the pairing, else passes err on.
+func stopped(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return errors.New("pairing stopped; nothing was installed")
+	}
+	return err
+}
+
+func seconds(s int, otherwise time.Duration) time.Duration {
+	if s > 0 {
+		return time.Duration(s) * time.Second
+	}
+	return otherwise
+}
+
+func minutes(s int) string {
+	if s%60 == 0 && s >= 120 {
+		return fmt.Sprintf("%d minutes", s/60)
+	}
+	return (time.Duration(s) * time.Second).String()
+}
+
+// pairForInstall pairs the station install is about to save, through the client its configuration calls for, until
+// approved, refused, expired or Ctrl-C.
+func pairForInstall(cfg config.Config, name string, want expectation, out io.Writer) (string, error) {
+	req, err := pairingRequest(cfg, name)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	c := &hub.Client{URL: cfg.URL, Version: version}
+	if cfg.Unencrypted() {
+		c.HTTP = hub.LocalNetworkHTTP()
+	}
+	return pair(ctx, c, req, want, os.Stdin, stdinTerminal(), out)
+}

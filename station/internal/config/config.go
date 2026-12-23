@@ -187,6 +187,15 @@ func (c Config) Validate() error {
 	if !strings.HasPrefix(c.Token, "sta_") {
 		return errors.New("the token is not a station token (sta_…)")
 	}
+	return c.ValidateExceptToken()
+}
+
+// ValidateExceptToken is Validate for a station that connects, before it has its token: what install checks before
+// it pairs (Spanwire #398), so a pairing is approved only for a configuration that can be saved.
+func (c Config) ValidateExceptToken() error {
+	if b := c.Bound(); b != wire.Connected && b != wire.PresenceOnly {
+		return c.Validate() // local, or no boundary at all
+	}
 	if err := c.validateDriven(); err != nil {
 		return err
 	}
