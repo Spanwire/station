@@ -136,7 +136,7 @@ func pair(ctx context.Context, c *hub.Client, req wire.PairingRequest, want expe
 		case wire.PairingExpired:
 			return "", errExpired
 		case wire.PairingApproved:
-			if err := confirm(ctx, r, want, in, tty, out); err != nil {
+			if err := confirmApprover(ctx, r, want, in, tty, out); err != nil {
 				return "", err
 			}
 			return r.Token, nil
@@ -164,10 +164,10 @@ func startPairing(ctx context.Context, c *hub.Client, req wire.PairingRequest, o
 	}
 }
 
-// confirm checks who approved against what the person running install expects, or asks them on a terminal. A code
+// confirmApprover checks who approved against what the person running install expects, or asks them on a terminal. A code
 // that leaked (a screen share, a log, CI output) lets anyone signed in to Spanwire approve it into their own account
 // (RFC 8628, section 5.4); this is where the station finds out and keeps out of it.
-func confirm(ctx context.Context, r *wire.PairingPollResult, want expectation, in io.Reader, tty bool, out io.Writer) error {
+func confirmApprover(ctx context.Context, r *wire.PairingPollResult, want expectation, in io.Reader, tty bool, out io.Writer) error {
 	a := r.ApprovedBy
 	if a == nil || a.Handle == "" || (a.Org != nil && (a.Org.ID == "" || a.Org.Name == "")) {
 		return errors.New("Spanwire did not say who approved this pairing, so the station was not installed and the token was dropped")
@@ -265,19 +265,32 @@ func installToken(b wire.Boundary, flagValue string, out io.Writer) (string, err
 }
 
 // tokenOrPair gives cfg, checked but for its token, the token install saves: the one it was given, none for a local
-// station, or one from a pairing; then checks it whole.
-func tokenOrPair(cfg *config.Config, name string, want expectation, out io.Writer) error {
+// station, or one from a pairing (paired); then checks it whole. It runs before the checks of the folders and the
+// token (installApproved), so the person confirms who approved before the folder dialog, and those checks see the
+// paired token before anything is written.
+func tokenOrPair(cfg *config.Config, name string, want expectation, out io.Writer) (paired bool, err error) {
 	switch {
 	case cfg.Token != "" && want.set():
-		return errors.New("--expect-org and --expect-handle check who approves a pairing; with a token there is none")
+		return false, errors.New("--expect-org and --expect-handle check who approves a pairing; with a token there is none")
 	case cfg.Token == "" && cfg.Bound() != wire.Local:
+		if inSession() { // installApproved refuses it too: before pairing, nobody approves in vain
+			return false, errInstallInSession
+		}
 		tok, err := pairForInstall(*cfg, name, want, out)
 		if err != nil {
-			return err
+			return false, err
 		}
-		cfg.Token = tok
+		cfg.Token, paired = tok, true
 	}
-	return cfg.Validate()
+	return paired, cfg.Validate()
+}
+
+// dropped is err from a check after the pairing, saying that its token was thrown away.
+func dropped(paired bool, err error) error {
+	if !paired {
+		return err
+	}
+	return fmt.Errorf("%w; the token from the pairing was dropped: the station made in Spanwire stays offline, revoke it there", err)
 }
 
 // pairForInstall pairs the station install is about to save, through the client its configuration calls for, until

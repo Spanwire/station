@@ -39,7 +39,7 @@ func runCmd(args []string) error {
 	if !interactive() {
 		ensureSessionsService(sp, station.SocketPath(cfg), log)
 	}
-	return runService(sp, func(ctx context.Context) error { return station.Run(ctx, cfg, *name, version, log) })
+	return runService(sp, func(ctx context.Context) error { return station.Run(ctx, cfg, *cfgPath, *name, version, log) })
 }
 
 // loadInstance loads the instance's configuration and fills what one from before 0.3.0 lacks (config.ForInstance).

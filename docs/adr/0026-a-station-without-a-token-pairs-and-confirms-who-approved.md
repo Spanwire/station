@@ -28,6 +28,7 @@ Chosen option: "show who approved and confirm it", because the code is the only 
   - Without a terminal it keeps the token only when `--expect-org` and/or `--expect-handle` name who is expected and match.
   - `--expect-org` matches the organization's id only, never its name: names aren't unique in Spanwire, and anyone can name an organization of their own the same.
 - **A refusal drops the token.** A no, a mismatch, a missing or unshowable `approvedBy`, a refused or expired pairing, or Ctrl-C saves nothing and exits non-zero. The token from an approval the station didn't take is thrown away, and the station made in the approver's account stays offline until it is revoked there.
+- **Before the folders.** Pairing runs before ADR 0025's checks, so the person confirms who approved before the folder dialog asks for a wider root. Those checks (an install inside a session the station started, a token another station holds, the folder dialog) then see the paired token before anything is written. The session check also runs before the pairing, so nobody approves in vain. A refusal there drops the paired token too.
 - **The default station pairs as `default`.** Spanwire needs a local name. The default station has none, so it pairs as `default`, the name its local door uses.
 - **The token stays out of sight.** It is stored where a `STATION_TOKEN` token is, and never printed, logged or put into an error.
 
@@ -55,4 +56,4 @@ Chosen option: "show who approved and confirm it", because the code is the only 
 
 ## More Information
 
-Spanwire ADR 0080 (stations pair with a code), ADR 0017 (boundaries), RFC 8628 (OAuth 2.0 Device Authorization Grant), Spanwire #398.
+Spanwire ADR 0080 (stations pair with a code), ADR 0017 (boundaries), ADR 0025 (a station's folders are added on its machine), RFC 8628 (OAuth 2.0 Device Authorization Grant), Spanwire #398.

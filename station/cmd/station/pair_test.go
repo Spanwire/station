@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -461,5 +462,47 @@ func TestPair_ApproverHiddenText(t *testing.T) {
 		if err == nil || tok != "" || !strings.Contains(err.Error(), "token was dropped") || strings.Contains(out.String(), "Approved by") {
 			t.Errorf("%s: %q %v\n%s", swap[1], tok, err, out.String())
 		}
+	}
+}
+
+// Inside a session the station started, install refuses before it pairs (ADR 0025), so nobody approves in vain.
+func TestInstall_PairInSessionSendsNothing(t *testing.T) {
+	h := newPairingHub(t)
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	consent(t, true, true)
+	t.Setenv("STATION_TOKEN", "")
+	if err := install(append([]string{"--url", h.URL}, f.args[2:]...), io.Discard); !errors.Is(err, errInstallInSession) {
+		t.Fatal(err)
+	}
+	if len(h.bodies) != 0 {
+		t.Fatalf("sent %d requests", len(h.bodies))
+	}
+}
+
+// Installing again by pairing: the person confirms who approved first, then the folder dialog asks for a wider root
+// (ADR 0025). Refusing it drops the paired token and leaves the saved configuration as it was.
+func TestInstall_PairedThenFolderRefused(t *testing.T) {
+	fakeWait(t)
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	if err := install(f.args, io.Discard); err != nil { // the first install, with STATION_TOKEN
+		t.Fatal(err)
+	}
+	asked := consent(t, false, false)
+	t.Setenv("STATION_TOKEN", "")
+	h := newPairingHub(t, approvedBy(t))
+	wider := t.TempDir()
+	args := append([]string{"--url", h.URL, "--expect-handle", "ana", "--root", wider}, f.args[2:]...)
+	var out strings.Builder
+	err := install(args, &out)
+	if err == nil || !strings.Contains(err.Error(), "widen") || !strings.Contains(err.Error(), "token from the pairing was dropped") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if len(*asked) != 1 || !strings.Contains(out.String(), "Approved by @ana") {
+		t.Fatalf("asked %v\n%s", *asked, out.String())
+	}
+	if cfg, err := config.Load(f.cfgPath, os.Getenv("HOME")); err != nil || cfg.Token != "sta_0123456789abcdef" {
+		t.Fatalf("saved %+v %v", cfg.Redacted(), err)
 	}
 }

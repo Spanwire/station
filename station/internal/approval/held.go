@@ -90,6 +90,22 @@ func (h *Held) Approve(ctx context.Context, r Request) (bool, error) {
 	}
 }
 
+// ApproveHere asks only Touch ID, in its turn with the requests held for the app too, and shows the app nothing: for
+// what the door's apps can't show (Folder). Fails closed: without a Touch ID that can ask, ErrUnavailable.
+func (h *Held) ApproveHere(ctx context.Context, r Request) (bool, error) {
+	if !h.touchIDCan(r.Reason()) {
+		return false, fmt.Errorf("%w: Touch ID can't ask for this on this Mac now", ErrUnavailable)
+	}
+	h.once.Do(func() { h.turn = make(chan struct{}, 1) })
+	select {
+	case h.turn <- struct{}{}:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	defer func() { <-h.turn }()
+	return h.TouchID.Approve(ctx, r)
+}
+
 // touchIDCan says whether Touch ID can ask for reason: there is one, it can ask now, and the dialog shows all of it.
 func (h *Held) touchIDCan(reason string) bool {
 	if h.TouchID == nil || len([]rune(reason)) > MaxReason {
