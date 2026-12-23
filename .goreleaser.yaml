@@ -59,11 +59,18 @@ nfpms:
         dst: /usr/share/doc/spanwire-station/copyright
         file_info:
           mode: 0644
+      # ADR 0078's one CLI: the same binary answers as spanwire (spanwire acp, spanwire station …).
+      - src: /usr/bin/station
+        dst: /usr/bin/spanwire
+        type: symlink
 
 homebrew_casks:
   - name: station
     ids: [station]
     binaries: [station]
+    # ADR 0078's one CLI: the same binary answers as spanwire too.
+    custom_block: |
+      binary "station", target: "spanwire"
     repository:
       owner: Spanwire
       name: homebrew-tap
