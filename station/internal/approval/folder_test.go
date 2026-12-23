@@ -3,6 +3,8 @@ package approval
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -76,5 +78,19 @@ func TestApproveHereTakesItsTurn(t *testing.T) {
 	defer dl.mu.Unlock()
 	if dl.max != 1 {
 		t.Fatalf("%d dialogs at once", dl.max)
+	}
+}
+
+// The device-owner dialog refuses a reason too long to show in full, and off macOS there is none: both fail closed.
+func TestDeviceOwnerFailsClosed(t *testing.T) {
+	long := Request{Kind: Widen, Text: "/" + strings.Repeat("x", MaxReason)}
+	if ok, err := (DeviceOwner{}).Approve(context.Background(), long); ok || !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("too long: %v %v", ok, err)
+	}
+	if runtime.GOOS == "darwin" {
+		t.Skip("this Mac would show its dialog")
+	}
+	if ok, err := (DeviceOwner{}).Approve(context.Background(), Request{Kind: Widen, Text: "/srv"}); ok || !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("no dialog: %v %v", ok, err)
 	}
 }
