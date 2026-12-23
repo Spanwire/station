@@ -757,7 +757,7 @@ func TestDoorRequestsEndWithTheDoor(t *testing.T) {
 }
 
 // A line that names a local session but can't be read for sure as one message for it is refused to the client, never sent to the hub:
-// a type that doesn't fit, a batch, a second spelling of sessionId. A hub session's prompt that merely mentions local~ still goes there.
+// a type that doesn't fit, a batch, a second spelling of sessionId, a key twice. A hub session's prompt that merely mentions local~ still goes there.
 func TestLinesThatCantBeReadForSureAreRefused(t *testing.T) {
 	s, d, h := listed(t)
 	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/set_mode","params":{"sessionId":"` + appleID + `","modeId":5}}`)
@@ -771,6 +771,17 @@ func TestLinesThatCantBeReadForSureAreRefused(t *testing.T) {
 	s.send(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"` + appleID + `","SessionID":"st1~h1","prompt":[{"type":"text","text":"secret"}]}}`)
 	if m := s.next(); m["id"] != float64(3) || m["error"].(map[string]any)["message"] != refusedLine {
 		t.Fatalf("%v", m)
+	}
+	// A key twice: Go reads the last, so the local id and the prompt before it would go unseen.
+	s.send(`{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"` + appleID + `","prompt":[{"type":"text","text":"secret"}]},"params":{"sessionId":"st1~h1","prompt":[]}}`)
+	dup := s.next()
+	if dup["id"] != float64(5) || dup["error"].(map[string]any)["message"] != refusedLine {
+		t.Fatalf("%v", dup)
+	}
+	s.send(`{"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"` + appleID + `","sessionId":"st1~h1","prompt":[{"type":"text","text":"secret"}]}}`)
+	dupID := s.next()
+	if dupID["id"] != float64(6) || dupID["error"].(map[string]any)["message"] != refusedLine {
+		t.Fatalf("%v", dupID)
 	}
 	s.send(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"st1~h1","prompt":[{"type":"text","text":"about local~ ids"}]}}`)
 	if m := s.next(); m["id"] != float64(4) || m["result"] == nil {
