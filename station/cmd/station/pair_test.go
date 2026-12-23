@@ -419,3 +419,19 @@ func TestPair_PollErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A configuration install couldn't save is refused before a pairing starts, so nobody approves a station that never
+// gets its token.
+func TestInstall_ChecksBeforePairing(t *testing.T) {
+	h := newPairingHub(t)
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	t.Setenv("STATION_TOKEN", "")
+	args := append([]string{"--url", h.URL}, f.args[2:]...)
+	if err := install(append(args, "--runner", "shell"), io.Discard); err == nil || !strings.Contains(err.Error(), "runner") {
+		t.Fatal(err)
+	}
+	if len(h.bodies) != 0 {
+		t.Fatalf("sent %d requests", len(h.bodies))
+	}
+}
