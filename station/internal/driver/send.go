@@ -15,45 +15,72 @@ import (
 // Send passes a message from Spanwire through the filter to the session; a prompt to a stopped session resumes it
 // first, with a fresh session token, and sends the prompt it was working on again.
 func (d *Driver) Send(ctx context.Context, sessionID string, raw json.RawMessage) error {
+	_, err := d.Deliver(ctx, sessionID, raw)
+	return err
+}
+
+// Deliver is Send that also says whether the message was kept rather than given to a running agent: a mode or model
+// for a stopped session waits in the registry for its resume, and no agent answers it.
+func (d *Driver) Deliver(ctx context.Context, sessionID string, raw json.RawMessage) (kept bool, err error) {
 	m, err := acp.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("%w: %v", agent.ErrRefused, err)
+		return false, fmt.Errorf("%w: %v", agent.ErrRefused, err)
 	}
 	e, ok := d.entry(sessionID)
 	if !ok {
-		return ErrUnknown
+		return false, ErrUnknown
 	}
 	d.mu.Lock()
 	l := d.live[sessionID]
 	d.mu.Unlock()
 	if l == nil {
-		if l, err = d.sendStopped(ctx, e, m); l == nil {
-			return err
+		if l, kept, err = d.sendStopped(ctx, e, m); l == nil {
+			return kept, err
 		}
 	}
-	return d.sendLive(ctx, sessionID, l, m)
+	return false, d.sendLive(ctx, sessionID, l, m)
 }
 
 // sendStopped takes a message for a session whose process ended: a prompt resumes it, and the live session it
-// returns takes the prompt; a mode or model is kept for the resume; a cancel has nothing to cancel.
-func (d *Driver) sendStopped(ctx context.Context, e agent.Entry, m acp.Message) (*live, error) {
+// returns takes the prompt; a mode or model is kept for the resume (kept); a cancel has nothing to cancel.
+func (d *Driver) sendStopped(ctx context.Context, e agent.Entry, m acp.Message) (*live, bool, error) {
 	if m.Method == agent.MethodCancel {
-		return nil, nil
+		return nil, false, nil
 	}
 	if endsSession(m, e.SessionID) {
-		return nil, fmt.Errorf("%w: the session is stopped already", agent.ErrRefused)
+		return nil, false, fmt.Errorf("%w: the session is stopped already", agent.ErrRefused)
 	}
 	checked, err := d.filterNow().Inbound(m, e.SessionID, pending(nil))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	switch m.Method {
 	case agent.MethodPrompt:
-		return d.resumeOnce(ctx, e)
+		l, err := d.resumeOnce(ctx, e)
+		return l, false, err
 	case agent.MethodSetMode, agent.MethodSetConfigOption:
-		return nil, d.keepSetting(e.SessionID, checked)
+		return d.keepOrLive(e.SessionID, checked)
 	}
-	return nil, fmt.Errorf("%w: the session is stopped", agent.ErrRefused)
+	return nil, false, fmt.Errorf("%w: the session is stopped", agent.ErrRefused)
+}
+
+// keepOrLive keeps a setting for a stopped session's resume, or returns the live session a resume started
+// meanwhile, which then takes it. It holds the resume's lock, so a resume reads the entry either before the setting
+// is kept and is live here, or after it.
+func (d *Driver) keepOrLive(sessionID string, checked acp.Message) (*live, bool, error) {
+	mu, _ := d.resuming.LoadOrStore(sessionID, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	d.mu.Lock()
+	l := d.live[sessionID]
+	d.mu.Unlock()
+	if l != nil {
+		return l, false, nil
+	}
+	if err := d.keepSetting(sessionID, checked); err != nil {
+		return nil, false, err
+	}
+	return nil, true, nil
 }
 
 // keepSetting keeps a stopped session's mode or model in the registry: it takes effect when the session resumes.

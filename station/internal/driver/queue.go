@@ -274,13 +274,6 @@ func (d *Driver) persist(taken []queued) {
 	}
 }
 
-// Running reports whether the driven session's process runs: a message to it reaches its agent, which answers.
-func (d *Driver) Running(sessionID string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.live[sessionID] != nil
-}
-
 // Flush waits until what the session said so far reached Spanwire, at most until ctx ends: a session/load read after
 // it holds nothing the hub gets later, so the hub's relay and the transcript meet (protocol 12).
 func (d *Driver) Flush(ctx context.Context, sessionID string) {
