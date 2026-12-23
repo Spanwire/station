@@ -81,13 +81,20 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         the station's approved folders, one absolute path per line
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
+  station acp [--url <spanwire url>] [--token-file <file>]
+        Spanwire as one ACP agent on stdio, for your ACP client (Zed, JetBrains, a terminal client):
+        every driven session you may drive, on every station; the token comes from SPANWIRE_TOKEN
+        (an API token, swp_…) or --token-file
   station version
 
 --name runs one of several stations on this machine, each with its own configuration and service,
 e.g. one per Claude Code setup; without it, the default station.
+
+Installed as spanwire too (ADR 0078's one CLI): spanwire acp, and spanwire station <command> for the above.
 `
 
 func main() {
+	os.Args = asStation(os.Args)
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -112,6 +119,8 @@ func main() {
 		err = listCmd(args, os.Stdout)
 	case "check":
 		err = checkCmd(args, os.Stdout)
+	case "acp":
+		err = acpCmd(args, os.Stdin, os.Stdout)
 	case "mcp": // Spanwire's MCP server in a session of a station set to approve (ADR 0024), not for people
 		err = mcpCmd(os.Stdin, os.Stdout)
 	case appstop.Command: // the driven sessions' UserPromptSubmit hook (ADR 0022), not for people
@@ -121,25 +130,17 @@ func main() {
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 	default:
-		fmt.Fprintf(os.Stderr, "station: unknown command %q\n\n%s", cmd, usage)
+		fmt.Fprintf(os.Stderr, "%s: unknown command %q\n\n%s", filepath.Base(os.Args[0]), cmd, usage)
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "station:", err)
+		fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+":", err)
 		os.Exit(1)
 	}
 }
 
 // root says whether the station runs as root; a variable so tests run as a user wherever they run.
 var root = func() bool { return os.Geteuid() == 0 }
-
-func home() string {
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return "/"
-	}
-	return h
-}
 
 // instanceFlags adds --name and --config to fs; after fs.Parse, resolve checks the name and fills the
 // configuration file's default for it.
@@ -163,57 +164,6 @@ func spec(name, cfgPath string, cfg config.Config) (service.Spec, error) {
 		return service.Spec{}, err
 	}
 	return service.Spec{Executable: exe, Instance: name, ConfigPath: cfgPath, Home: cfg.Home, Path: cfg.Path, Root: root()}, nil
-}
-
-// resolveClaude finds the claude command: claude on PATH when cmd is empty, otherwise cmd, a name on PATH or a
-// path. It must be an executable file, e.g. a wrapper script that sets up one Claude Code setup.
-func resolveClaude(cmd string, lookPath func(string) (string, error)) (string, error) {
-	if cmd == "" {
-		p, err := lookPath("claude")
-		if err != nil {
-			return "", errors.New("claude is not on PATH: install Claude Code first, then run station install from the same shell, or pass --claude <command>")
-		}
-		return filepath.Abs(p)
-	}
-	p := expandHome(cmd)
-	if !strings.ContainsRune(p, filepath.Separator) {
-		found, err := lookPath(p)
-		if err != nil {
-			return "", fmt.Errorf("--claude %s: not found on PATH; %s", cmd, notAFile)
-		}
-		p = found
-	}
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	info, err := os.Stat(abs)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		return "", fmt.Errorf("--claude %s is not an executable file; %s", abs, notAFile)
-	}
-	return abs, nil
-}
-
-const notAFile = "a shell alias or function can't be started by a service: put the command in a script " +
-	"(#!/bin/sh, then the command with \"$@\" at its end), make it executable with chmod +x, and pass its path"
-
-// resolveConfigDir is Claude Code's configuration folder for --claude-config-dir: ~/.claude when empty.
-func resolveConfigDir(dir, home string) (string, error) {
-	if dir == "" {
-		return filepath.Join(home, ".claude"), nil
-	}
-	return filepath.Abs(expandHome(dir))
-}
-
-// expandHome expands a leading ~/, which the shell leaves alone in --flag=~/…
-func expandHome(p string) string {
-	if p == "~" {
-		return home()
-	}
-	if strings.HasPrefix(p, "~/") {
-		return filepath.Join(home(), p[2:])
-	}
-	return p
 }
 
 func install(args []string, out io.Writer) error {
