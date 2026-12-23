@@ -53,19 +53,21 @@ jobs:
       - run: CGO_ENABLED=1 go test -race -coverprofile=coverage-macos.out -covermode=atomic -coverpkg=./... ./internal/door/ ./internal/station/ ./internal/approval/
       - run: sed -i '' 's#^github.com/Spanwire/station/station/#station/#' coverage-macos.out
       # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale never sees.
+      # Teamscale's upload API directly: cqse/teamscale-upload-action runs its Linux build on macOS, which can't execute it. The
+      # credentials reach curl on stdin, never on its command line.
       - name: Upload to Teamscale
         if: env.TEAMSCALE_ACCESS_KEY != ''
-        uses: cqse/teamscale-upload-action@v2.11.2
-        with:
-          server: https://teamscale.marceltov.de/
-          project: station
-          user: ${{ vars.TEAMSCALE_USER }}
-          accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
-          partition: Door on macOS
-          format: GOLANG_COVERAGE
-          files: station/coverage-macos.out
-          revision: ${{ github.event.pull_request.head.sha || github.sha }}
-          message: Door on macOS coverage from ${{ github.workflow }} run ${{ github.run_id }}
+        env:
+          TEAMSCALE_USER: ${{ vars.TEAMSCALE_USER }}
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          MESSAGE: Door on macOS coverage from ${{ github.workflow }} run ${{ github.run_id }}
+        run: |
+          printf 'user = "%s:%s"\n' "$TEAMSCALE_USER" "$TEAMSCALE_ACCESS_KEY" |
+            curl --config - --silent --show-error --fail-with-body -X POST \
+              --url https://teamscale.marceltov.de/api/projects/station/external-analysis/session/auto-create/report \
+              --url-query format=GOLANG_COVERAGE --url-query "partition=Door on macOS" \
+              --url-query "revision=$REVISION" --url-query "message=$MESSAGE" \
+              -F report=@coverage-macos.out
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
