@@ -427,9 +427,11 @@ func (s *Server) Broadcast(frame any) {
 	for _, c := range conns {
 		out := frame
 		if c.acp != nil {
-			if out = control(frame); out == nil {
+			note := control(frame)
+			if note == nil {
 				continue
 			}
+			out = note
 		}
 		if err := c.write(out); err != nil {
 			_ = c.c.Close()
