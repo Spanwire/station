@@ -74,7 +74,8 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         updating Claude Code or the station
   station folder add [<path>] [--name <name>] [--config <file>]
         let driven sessions start in <path> (default: the current folder) and below it, once you
-        confirm it (Touch ID on macOS, else on the terminal); the running station uses it at once
+        confirm it (macOS: Touch ID or your password; else on the terminal); the running station
+        uses it at once
   station folder remove <path> [--name <name>] [--config <file>]
   station folder list [--name <name>] [--config <file>]
         the station's approved folders, one absolute path per line

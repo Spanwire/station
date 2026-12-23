@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,9 @@ func folderHome(t *testing.T) (start string) {
 	start = filepath.Join(home, "start")
 	_ = os.MkdirAll(start, 0o755)
 	if err := config.Save(config.PathFor(root(), home, "work"), config.Config{URL: "https://spanwire.example", Token: "sta_abcdefgh12345678", StartDir: start}); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteApproved(config.DataDirFor(root(), home, "work"), []string{start}); err != nil { // as install does
 		t.Fatal(err)
 	}
 	return start
@@ -187,37 +191,48 @@ type touchAnswer struct {
 
 func (a touchAnswer) Approve(context.Context, approval.Request) (bool, error) { return a.ok, a.err }
 
-// Touch ID's yes confirms and its no refuses; when it can't ask, the terminal asks.
+// The dialog's yes confirms; its no, or no dialog at all, refuses: on macOS there is no terminal to fall back to.
 func TestConfirmWith(t *testing.T) {
-	terminal := 0
-	term := func(string) error {
-		terminal++
-		return errors.New("no terminal")
-	}
-	if err := confirmWith(touchAnswer{ok: true}, term, "work", "/srv"); err != nil || terminal != 0 {
+	if err := confirmWith(touchAnswer{ok: true}, "work", "/srv"); err != nil {
 		t.Fatalf("yes: %v", err)
 	}
-	if err := confirmWith(touchAnswer{}, term, "work", "/srv"); err == nil || terminal != 0 {
-		t.Fatalf("no: %v", err)
+	if err := confirmWith(touchAnswer{}, "work", "/srv"); err == nil {
+		t.Fatal("no: confirmed")
 	}
-	if err := confirmWith(touchAnswer{err: approval.ErrUnavailable}, term, "work", "/srv"); err == nil || terminal != 1 {
-		t.Fatalf("unavailable: %v, terminal %d", err, terminal)
-	}
-	if err := confirmWith(nil, term, "work", "/srv"); err == nil || terminal != 2 {
-		t.Fatalf("none: %v, terminal %d", err, terminal)
+	if err := confirmWith(touchAnswer{err: approval.ErrUnavailable}, "work", "/srv"); err == nil || !errors.Is(err, approval.ErrUnavailable) {
+		t.Fatalf("no dialog: %v", err)
 	}
 }
 
-// Where neither Touch ID nor a terminal can ask (a CI runner), confirm refuses.
+// Where nobody can be asked (a CI runner: no terminal; off macOS, no dialog), confirm refuses.
 func TestConfirmWithNobodyToAsk(t *testing.T) {
 	if f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
 		f.Close()
 		t.Skip("this test runs with a terminal")
 	}
-	if approval.TouchIDAvailable() {
-		t.Skip("this Mac would ask Touch ID")
+	if runtime.GOOS == "darwin" {
+		t.Skip("this Mac would show its dialog")
 	}
 	if err := confirm("work", "/srv"); err == nil {
 		t.Fatal("confirmed with nobody to ask")
+	}
+}
+
+// list shows what is used, and marks a root that waits and an approval the configuration doesn't name.
+func TestFolderListMarks(t *testing.T) {
+	start := folderHome(t)
+	repo, other := filepath.Join(filepath.Dir(start), "repo"), filepath.Join(filepath.Dir(start), "other")
+	_ = os.MkdirAll(repo, 0o755)
+	_ = os.MkdirAll(other, 0o755)
+	home := os.Getenv("HOME")
+	path := config.PathFor(root(), home, "work")
+	c, _ := config.Load(path, home)
+	c.Roots = []string{start, repo}
+	_ = config.Save(path, c)
+	_ = config.WriteApproved(config.DataDirFor(root(), home, "work"), []string{start, other})
+	out, err := runFolder("list", "--name", "work")
+	want := start + "\n" + repo + "  (in the config, not approved: not used)\n" + other + "  (approved, not in the config)\n"
+	if err != nil || out != want {
+		t.Fatalf("list %q %v, want %q", out, err, want)
 	}
 }

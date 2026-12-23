@@ -28,32 +28,28 @@ var (
 // errInSession refuses station folder add where a session of the station runs it.
 var errInSession = errors.New("folder add can't run inside a session the station started: the person at this machine runs it in a terminal of their own")
 
-// confirm asks the person whether dir may be added to the station of instance name: Touch ID on macOS, where it
-// can ask; otherwise on the terminal, and with no terminal it refuses.
+// confirm asks the person whether dir may be added to the station of instance name. On macOS only the system's
+// dialog asks (Touch ID, or else the login password), never the terminal, which a pty can answer; without the
+// dialog (no screen to show it on) it refuses. Elsewhere the terminal asks, and with no terminal it refuses.
 func confirm(name, dir string) error {
-	var touch approval.Approver
-	if runtime.GOOS == "darwin" && approval.TouchIDAvailable() {
-		touch = approval.TouchID{}
+	if runtime.GOOS == "darwin" {
+		return confirmWith(approval.DeviceOwner{}, name, dir)
 	}
-	return confirmWith(touch, confirmOnTerminal, name, dir)
+	return confirmOnTerminal(dir)
 }
 
-// confirmWith asks touch (nil: there is none), and when it can't ask, terminal.
-func confirmWith(touch approval.Approver, terminal func(dir string) error, name, dir string) error {
-	if touch != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		ok, err := touch.Approve(ctx, approval.Request{Kind: approval.Widen, Text: dir, Station: name})
-		switch {
-		case err == nil && ok:
-			return nil
-		case err == nil:
-			return errors.New("not added: refused with Touch ID")
-		case !errors.Is(err, approval.ErrUnavailable):
-			return fmt.Errorf("not added: %w", err)
-		}
+// confirmWith asks the system's dialog; it can't ask, or a refusal, is a refusal.
+func confirmWith(dialog approval.Approver, name, dir string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	ok, err := dialog.Approve(ctx, approval.Request{Kind: approval.Widen, Text: dir, Station: name})
+	switch {
+	case err != nil:
+		return fmt.Errorf("not added: %w", err)
+	case !ok:
+		return errors.New("not added: refused in the dialog")
 	}
-	return terminal(dir)
+	return nil
 }
 
 // confirmOnTerminal asks on the controlling terminal, never on stdin: what runs the command can't answer for the

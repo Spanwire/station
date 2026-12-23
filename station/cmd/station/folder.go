@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 
 	"github.com/Spanwire/station/station/internal/config"
 )
@@ -78,12 +79,9 @@ func (s folderStation) add(pos []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	approved, ok, err := config.ReadApproved(data)
+	approved, _, err := config.ReadApproved(data) // none yet: nothing is approved
 	if err != nil {
 		return err
-	}
-	if !ok {
-		approved = cfg.Roots // as a station starting without approved folders takes them
 	}
 	if c := config.CoveredBy(dir, cfg.Roots); c != "" && config.CoveredBy(dir, approved) != "" {
 		fmt.Fprintf(out, "%s is in %s, one of this station's folders already; nothing changed\n", dir, c)
@@ -134,7 +132,8 @@ func (s folderStation) remove(pos []string, out io.Writer) error {
 	return nil
 }
 
-// list prints the station's folders in use, approved ones, one absolute path per line.
+// list prints the station's folders in use, one absolute path per line; then, marked, the roots of the
+// configuration that wait for approval and the approved folders the configuration doesn't name.
 func (s folderStation) list(pos []string, out io.Writer) error {
 	if len(pos) != 0 {
 		return errors.New("folder list takes no folder")
@@ -147,14 +146,21 @@ func (s folderStation) list(pos []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	roots := cfg.Roots
-	if approved, ok, err := config.ReadApproved(data); err != nil {
+	approved, _, err := config.ReadApproved(data)
+	if err != nil {
 		return err
-	} else if ok {
-		roots, _ = config.SplitApproved(cfg.Roots, approved)
 	}
-	for _, r := range roots {
+	hold, waiting := config.SplitApproved(cfg.Roots, approved)
+	for _, r := range hold {
 		fmt.Fprintln(out, r)
+	}
+	for _, r := range waiting {
+		fmt.Fprintf(out, "%s  (in the config, not approved: not used)\n", r)
+	}
+	for _, a := range approved {
+		if !slices.Contains(cfg.Roots, a) {
+			fmt.Fprintf(out, "%s  (approved, not in the config)\n", a)
+		}
 	}
 	return nil
 }

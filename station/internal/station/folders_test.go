@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -68,68 +67,63 @@ func (l *liveRoots) set(r []string) {
 }
 
 func (x folderFix) follower(live *liveRoots) *follower {
-	return &follower{f: x.f, current: live.get, set: live.set, log: slog.New(slog.DiscardHandler), declined: map[string]bool{}}
+	return &follower{f: x.f, current: live.get, set: live.set, log: slog.New(slog.DiscardHandler), logged: map[string]bool{}}
 }
 
-// A station without approved folders takes its configuration's as approved, once; after that a root written only
-// into the configuration is not used, also after a restart.
+// The approved folders hold: a root written only into the configuration is not used, also after a restart; and a
+// station without the file (deleted, or installed before it) uses no root at all, whatever the configuration says.
 func TestStartRootsOnlyApproved(t *testing.T) {
 	x := newFolderFix(t)
 	log := slog.New(slog.DiscardHandler)
+	_ = config.WriteApproved(x.f.DataDir, []string{x.start})
 	if got := x.f.startRoots([]string{x.start}, log); !reflect.DeepEqual(got, []string{x.start}) {
-		t.Fatalf("first start %v", got)
-	}
-	if got, ok, _ := config.ReadApproved(x.f.DataDir); !ok || !reflect.DeepEqual(got, []string{x.start}) {
-		t.Fatalf("approved %v %v", got, ok)
+		t.Fatalf("approved %v", got)
 	}
 	x.setRoots(t, x.start, x.repo)
 	if got := x.f.startRoots([]string{x.start, x.repo}, log); !reflect.DeepEqual(got, []string{x.start}) {
 		t.Fatalf("after a restart %v: a root only in the configuration is used", got)
 	}
+	// an agent deletes the file, widens the configuration and restarts the station
+	if err := os.Remove(config.ApprovedPath(x.f.DataDir)); err != nil {
+		t.Fatal(err)
+	}
+	if got := x.f.startRoots([]string{x.start, x.repo}, log); len(got) != 0 {
+		t.Fatalf("without the file %v is used", got)
+	}
+	if _, ok, _ := config.ReadApproved(x.f.DataDir); ok {
+		t.Fatal("a start wrote the approved folders")
+	}
 }
 
-// Narrowing holds live; a root written into the file by hand is not used without the person's yes, and a no isn't
-// asked again while it waits.
-func TestFollowerNarrowsLiveAndAsksBeforeWidening(t *testing.T) {
+// Narrowing holds live; a root written into the file by hand is not used, and the station never asks about it on
+// its own; one that station folder add approved holds; with the approved file gone, nothing does.
+func TestFollowerNarrowsLiveAndNeverWidens(t *testing.T) {
 	x := newFolderFix(t)
 	_ = config.WriteApproved(x.f.DataDir, []string{x.start})
 	live := &liveRoots{roots: []string{x.start}}
 	w := x.follower(live)
 	ctx := context.Background()
 
-	x.setRoots(t, x.start, x.repo) // nobody to ask (Linux, or a Mac without Touch ID)
+	x.setRoots(t, x.start, x.repo)
 	w.reload(ctx)
 	if got := live.get(); !reflect.DeepEqual(got, []string{x.start}) {
-		t.Fatalf("widened without asking: %v", got)
+		t.Fatalf("widened without the person: %v", got)
 	}
 	x.setRoots(t, x.sub) // narrowed: holds at once
 	w.reload(ctx)
 	if got := live.get(); !reflect.DeepEqual(got, []string{x.sub}) {
 		t.Fatalf("narrowing %v", got)
 	}
-
-	var asked []string
-	answer := false
-	w.f.Ask = func(_ context.Context, dir string) (bool, error) {
-		asked = append(asked, dir)
-		return answer, nil
-	}
+	_ = config.Approve(x.f.DataDir, x.repo) // what station folder add does, after the person's yes
 	x.setRoots(t, x.sub, x.repo)
 	w.reload(ctx)
-	w.reload(ctx)
-	if got := live.get(); !reflect.DeepEqual(got, []string{x.sub}) || !reflect.DeepEqual(asked, []string{x.repo}) {
-		t.Fatalf("after a no: %v, asked %v", got, asked)
+	if got := live.get(); !reflect.DeepEqual(got, []string{x.sub, x.repo}) {
+		t.Fatalf("an approved folder %v", got)
 	}
-	x.setRoots(t, x.sub)
-	w.reload(ctx) // it left the file: asked again when it comes back
-	answer = true
-	x.setRoots(t, x.sub, x.repo)
+	_ = os.Remove(config.ApprovedPath(x.f.DataDir))
 	w.reload(ctx)
-	if got := live.get(); !reflect.DeepEqual(got, []string{x.sub, x.repo}) || len(asked) != 2 {
-		t.Fatalf("after a yes: %v, asked %v", got, asked)
-	}
-	if got, _, _ := config.ReadApproved(x.f.DataDir); !slices.Contains(got, x.repo) {
-		t.Fatalf("the yes was not kept: %v", got)
+	if got := live.get(); len(got) != 0 {
+		t.Fatalf("without approved folders %v", got)
 	}
 }
 
@@ -141,7 +135,7 @@ func TestFollowerFollowsTheFile(t *testing.T) {
 	got := make(chan []string, 4)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := &follower{f: x.f, current: func() []string { return []string{x.start} }, set: func(r []string) { got <- r }, log: slog.New(slog.DiscardHandler), declined: map[string]bool{}}
+	w := &follower{f: x.f, current: func() []string { return []string{x.start} }, set: func(r []string) { got <- r }, log: slog.New(slog.DiscardHandler), logged: map[string]bool{}}
 	go w.run(ctx)
 	time.Sleep(100 * time.Millisecond) // the watch is set up
 	_ = config.Approve(x.f.DataDir, x.repo)
@@ -203,13 +197,5 @@ func TestOutsideFolderAddsOnYes(t *testing.T) {
 		if c.added != reflect.DeepEqual(loaded.Roots, both) || c.added != reflect.DeepEqual(set, both) || c.added != reflect.DeepEqual(approved, both) {
 			t.Fatalf("%s: file %v, station %v, approved %v", c.name, loaded.Roots, set, approved)
 		}
-	}
-}
-
-// Touch ID asks for a folder nobody approved only on macOS.
-func TestAskTouchIDOnlyOnMacOS(t *testing.T) {
-	ask := askTouchID(nil, "work")
-	if (ask != nil) != (runtime.GOOS == "darwin") {
-		t.Fatal("Touch ID asked for off macOS, or not on it")
 	}
 }

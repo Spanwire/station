@@ -201,3 +201,13 @@ func TestOutsideFolderSwappedWhileApproved(t *testing.T) {
 		t.Fatalf("started in %s, approved %s", e.Folder, a)
 	}
 }
+
+// A station without approved folders refuses every start, saying that the person at the machine adds one.
+func TestStartWithoutFolders(t *testing.T) {
+	f := setup(t, fakeagent.Script{}, false)
+	f.d.SetRoots(nil)
+	_, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: "hi", Name: "x", DrivenStart: &wire.DrivenStart{Driven: true}})
+	if !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), "no approved folders") || !strings.Contains(err.Error(), "station folder add") {
+		t.Fatalf("%v", err)
+	}
+}

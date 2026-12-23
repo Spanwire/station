@@ -88,10 +88,13 @@ func (d *Driver) checkStart(ctx context.Context, a wire.StartArgs) (folder, mode
 	if err := filter.CheckMode(mode); err != nil {
 		return "", "", err
 	}
+	if len(set.Roots) == 0 {
+		return "", "", fmt.Errorf("%w: this station has no approved folders, so no session can start; only the person at this machine can add one, there, with `%s <folder>`, or install the station again", agent.ErrRefused, d.o.AddFolder)
+	}
 	if a.Folder != nil {
 		folder = *a.Folder
 	}
-	if folder == "" && len(set.Roots) > 0 {
+	if folder == "" {
 		folder = set.Roots[0]
 	}
 	if _, err := agent.CheckFolder(folder, set.Roots); err != nil {
