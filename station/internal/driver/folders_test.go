@@ -62,7 +62,7 @@ func TestSetRootsHoldsForNewStarts(t *testing.T) {
 	}
 	st := f.d.Station()
 	want := []string{f.root, other}
-	if !reflect.DeepEqual(st.Roots, want) || !reflect.DeepEqual(st.Limits.Roots, want) {
+	if !reflect.DeepEqual(f.d.Roots(), want) || !reflect.DeepEqual(st.Roots, want) || !reflect.DeepEqual(st.Limits.Roots, want) {
 		t.Fatalf("snapshot roots %v limits %v", st.Roots, st.Limits.Roots)
 	}
 	res, err := startIn(f.d, other)

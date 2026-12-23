@@ -31,10 +31,19 @@ var errInSession = errors.New("folder add can't run inside a session the station
 // confirm asks the person whether dir may be added to the station of instance name: Touch ID on macOS, where it
 // can ask; otherwise on the terminal, and with no terminal it refuses.
 func confirm(name, dir string) error {
+	var touch approval.Approver
 	if runtime.GOOS == "darwin" && approval.TouchIDAvailable() {
+		touch = approval.TouchID{}
+	}
+	return confirmWith(touch, confirmOnTerminal, name, dir)
+}
+
+// confirmWith asks touch (nil: there is none), and when it can't ask, terminal.
+func confirmWith(touch approval.Approver, terminal func(dir string) error, name, dir string) error {
+	if touch != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		ok, err := approval.TouchID{}.Approve(ctx, approval.Request{Kind: approval.Widen, Text: dir, Station: name})
+		ok, err := touch.Approve(ctx, approval.Request{Kind: approval.Widen, Text: dir, Station: name})
 		switch {
 		case err == nil && ok:
 			return nil
@@ -44,7 +53,7 @@ func confirm(name, dir string) error {
 			return fmt.Errorf("not added: %w", err)
 		}
 	}
-	return confirmOnTerminal(dir)
+	return terminal(dir)
 }
 
 // confirmOnTerminal asks on the controlling terminal, never on stdin: what runs the command can't answer for the

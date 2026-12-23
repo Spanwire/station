@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/config"
 )
 
@@ -174,5 +176,34 @@ func TestListJSON(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Name != "work" || got[0].URL != "https://spanwire.example" || got[0].TokenPrefix != "abcdefgh" || got[0].Roots[0] != start {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// touchAnswer answers like Touch ID: yes, no, or it can't ask.
+type touchAnswer struct {
+	ok  bool
+	err error
+}
+
+func (a touchAnswer) Approve(context.Context, approval.Request) (bool, error) { return a.ok, a.err }
+
+// Touch ID's yes confirms and its no refuses; when it can't ask, the terminal asks.
+func TestConfirmWith(t *testing.T) {
+	terminal := 0
+	term := func(string) error {
+		terminal++
+		return errors.New("no terminal")
+	}
+	if err := confirmWith(touchAnswer{ok: true}, term, "work", "/srv"); err != nil || terminal != 0 {
+		t.Fatalf("yes: %v", err)
+	}
+	if err := confirmWith(touchAnswer{}, term, "work", "/srv"); err == nil || terminal != 0 {
+		t.Fatalf("no: %v", err)
+	}
+	if err := confirmWith(touchAnswer{err: approval.ErrUnavailable}, term, "work", "/srv"); err == nil || terminal != 1 {
+		t.Fatalf("unavailable: %v, terminal %d", err, terminal)
+	}
+	if err := confirmWith(nil, term, "work", "/srv"); err == nil || terminal != 2 {
+		t.Fatalf("none: %v, terminal %d", err, terminal)
 	}
 }
