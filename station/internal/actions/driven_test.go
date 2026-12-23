@@ -16,6 +16,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent/fakeagent"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/run/runtest"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -60,8 +61,12 @@ func withDriverScript(t *testing.T, script *fakeagent.Script) *drivenFixture {
 	}
 	runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{f.root}, Env: env}, sp)
 	log := slog.New(slog.NewTextHandler(f.logs, nil))
+	// the station's Claude Code has connected the claude.ai connector the fixtures name (ADR 0020)
+	_ = os.MkdirAll(f.configDir, 0o755)
+	_ = os.WriteFile(filepath.Join(f.configDir, ".claude.json"), []byte(`{"claudeAiMcpEverConnected":["claude.ai Gmail"]}`), 0o600)
 	d := driver.New(driver.Options{Registry: &agent.Registry{Path: filepath.Join(base, "data", "sessions.json")}, Agents: map[string]agent.Agent{driver.RunnerACP: runner},
-		Runner: driver.RunnerACP, Roots: []string{f.root}, History: streamjson.TranscriptHistory(f.configDir), Spawner: sp, Post: nopPoster{}, Log: log})
+		Runner: driver.RunnerACP, Roots: []string{f.root}, History: streamjson.TranscriptHistory(f.configDir), Spawner: sp, Post: nopPoster{}, Log: log,
+		Connectors: &connectors.Config{ClaudeJSON: filepath.Join(f.configDir, ".claude.json"), ConfigDir: f.configDir}})
 	fake := &runtest.Fake{}
 	f.a = &Actions{Claude: claude.CLI{Runner: fake}, Tmux: newActions(fake).Tmux, Runner: fake, StartDir: f.root, Hostname: "devbox", Driven: d, Log: log}
 	t.Cleanup(func() { _ = d.Stop(context.Background(), drivenID) })
@@ -378,22 +383,39 @@ func TestWakeByKeyGoesToTheDriver(t *testing.T) {
 // selection replaces the session's.
 func TestSelectionFromTheHub(t *testing.T) {
 	f := withDriver(t)
-	if out := f.acp(t, f.fixtureMessage(t, "acp-session-new-selection.json")); !refusedWith(out, `"grafana"`) {
+	var m map[string]any
+	_ = json.Unmarshal(f.fixtureMessage(t, "acp-session-new.json"), &m)
+	m["params"].(map[string]any)["_meta"].(map[string]any)["spanwire.app/selection"] = map[string]any{"connectors": []string{"grafana"}}
+	unknown, _ := json.Marshal(m)
+	if out := f.acp(t, unknown); !refusedWith(out, `"grafana"`) {
 		t.Fatalf("an offer without grafana: %v", out)
 	}
 	f.startFixture(t)
+	if got := f.selectionOf(t); got == nil || got.Choice != wire.SelectNone {
+		t.Fatalf("session/new's selection %+v", got)
+	}
 	var cmd wire.Command
 	fixture(t, "command-reload-selection.json", &cmd)
 	if r := f.a.Do(context.Background(), cmd); !r.OK {
 		t.Fatalf("reload: %+v", r)
 	}
-	for _, s := range f.a.Driven.(*driver.Driver).Sessions(context.Background()) {
-		if s.SessionID == drivenID && (s.Selection == nil || s.Selection.Choice != wire.SelectNone) {
-			t.Fatalf("selection %+v", s.Selection)
-		}
+	if got := f.selectionOf(t); got == nil || got.Choice != "" || len(got.Connectors) != 1 || got.Connectors[0] != "claude.ai Gmail" {
+		t.Fatalf("reload's selection %+v", got)
 	}
 	cmd.Args = json.RawMessage(`{"sessionId":"` + drivenID + `","selection":"some"}`)
 	if r := f.a.Do(context.Background(), cmd); r.OK || !strings.Contains(r.Error, "selection") {
 		t.Fatalf("a selection that is none: %+v", r)
 	}
+}
+
+// selectionOf is the fixtures' driven session's selection, as the snapshot has it.
+func (f *drivenFixture) selectionOf(t *testing.T) *wire.Selection {
+	t.Helper()
+	for _, s := range f.a.Driven.(*driver.Driver).Sessions(context.Background()) {
+		if s.SessionID == drivenID {
+			return s.Selection
+		}
+	}
+	t.Fatal("no driven session")
+	return nil
 }

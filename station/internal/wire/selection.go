@@ -10,7 +10,7 @@ import (
 // The selections that are one word (ADR 0020).
 const (
 	SelectAll  = "all"  // every connector and plugin, as without a selection
-	SelectNone = "none" // no connector, and no plugin but the ones the station keeps (keepPlugins)
+	SelectNone = "none" // no connector and no plugin but spanwire and the plugins the station keeps (keepPlugins), with their servers
 )
 
 // Selection is which of the station's connectors and plugins a driven session runs with (protocol 12, ADR 0020):

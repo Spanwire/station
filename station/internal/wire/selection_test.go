@@ -12,26 +12,26 @@ func TestProtocol12Selection(t *testing.T) {
 	var s Snapshot
 	roundTrip(t, "snapshot-driven.json", &s)
 	st := s.Station.DrivenStation
-	if len(st.Connectors) != 3 || st.Connectors[2] != (Connector{Name: "plugin:playwright:playwright", Source: ConnectorPlugin, Plugin: "playwright@marceltov"}) ||
-		st.Connectors[0].Source != ConnectorClaudeAI || st.Connectors[1].Source != ConnectorLocal || len(st.Plugins) != 2 || st.Plugins[0] != (Plugin{ID: "ccp@marceltov", Name: "ccp"}) {
+	wantOffer := []Connector{{Name: "claude.ai Gmail", Source: ConnectorClaudeAI},
+		{Name: "plugin:teamscale:teamscale", Source: ConnectorPlugin, Plugin: "teamscale@teamscale"}, {Name: "playwright", Source: ConnectorLocal}}
+	if !reflect.DeepEqual(st.Connectors, wantOffer) || len(st.Plugins) != 2 || st.Plugins[0] != (Plugin{ID: "teamscale@teamscale", Name: "teamscale"}) {
 		t.Fatalf("offer %+v %+v", st.Connectors, st.Plugins)
 	}
-	if sel := s.Sessions[0].Selection; sel == nil || sel.Choice != "" || !reflect.DeepEqual(sel.Connectors, []string{"grafana"}) || !reflect.DeepEqual(sel.Plugins, []string{"playwright@marceltov"}) {
+	want := &Selection{Connectors: []string{"plugin:teamscale:teamscale"}, Plugins: []string{"teamscale@teamscale"}}
+	if sel := s.Sessions[0].Selection; !reflect.DeepEqual(sel, want) {
 		t.Fatalf("selection %+v", sel)
 	}
-	if sel := s.Sessions[1].Selection; sel == nil || sel.Choice != SelectNone {
+	if sel := s.Sessions[1].Selection; sel == nil || sel.Choice != SelectAll {
 		t.Fatalf("selection %+v", sel)
 	}
 
-	var m rpc
-	strict(t, fixture(t, "acp-session-new-selection.json"), &m)
 	var p SessionNewParams
-	strict(t, m.Params, &p)
-	if sel := p.Meta.Selection; sel == nil || sel.IsAll() || len(sel.Connectors) != 2 || sel.Plugins[0] != "playwright@marceltov" {
+	strict(t, mustParams(t, "acp-session-new.json"), &p)
+	if sel := p.Meta.Selection; sel == nil || sel.Choice != SelectNone {
 		t.Fatalf("session/new selection %+v", sel)
 	}
 	var plain SessionNewParams
-	strict(t, mustParams(t, "acp-session-new.json"), &plain)
+	strict(t, json.RawMessage(`{"cwd":"/home/you","mcpServers":[],"_meta":{"spanwire.app/name":"devbox-4b19"}}`), &plain)
 	if !plain.Meta.Selection.IsAll() {
 		t.Fatalf("a session/new without a selection: %+v", plain.Meta.Selection)
 	}
@@ -40,7 +40,7 @@ func TestProtocol12Selection(t *testing.T) {
 	roundTrip(t, "command-reload-selection.json", &c)
 	var a ReloadArgs
 	strict(t, c.Args, &a)
-	if c.Action != ActionReload || a.SessionID != fixtureSession || a.Selection == nil || a.Selection.Choice != SelectNone {
+	if c.Action != ActionReload || a.SessionID != fixtureSession || a.Selection == nil || !reflect.DeepEqual(a.Selection.Connectors, []string{"claude.ai Gmail"}) || len(a.Selection.Plugins) != 0 {
 		t.Fatalf("reload %+v %+v", c, a)
 	}
 }
@@ -54,16 +54,21 @@ func mustParams(t *testing.T, name string) json.RawMessage {
 
 // A selection is "all", "none" or {connectors, plugins}; anything else is refused.
 func TestSelectionJSON(t *testing.T) {
-	for in, want := range map[string]Selection{
-		`"all"`:                          {Choice: SelectAll},
-		`"none"`:                         {Choice: SelectNone},
-		`{"connectors":["a"]}`:           {Connectors: []string{"a"}},
-		` {"plugins":["p@m"]} `:          {Plugins: []string{"p@m"}},
-		`{"connectors":[],"plugins":[]}`: {Connectors: []string{}, Plugins: []string{}},
+	type parsed struct {
+		in   string
+		want Selection
+	}
+	for _, c := range []parsed{
+		{in: "\"all\"", want: Selection{Choice: SelectAll}},
+		{in: "\"none\"", want: Selection{Choice: SelectNone}},
+		{in: "{\"connectors\":[\"a\"]}", want: Selection{Connectors: []string{"a"}}},
+		{in: " {\"plugins\":[\"p@m\"]} ", want: Selection{Plugins: []string{"p@m"}}},
+		{in: "{\"connectors\":[],\"plugins\":[]}", want: Selection{Connectors: []string{}, Plugins: []string{}}},
 	} {
 		var s Selection
-		if err := json.Unmarshal([]byte(in), &s); err != nil || !reflect.DeepEqual(s, want) {
-			t.Errorf("%s: %+v %v", in, s, err)
+		err := json.Unmarshal([]byte(c.in), &s)
+		if err != nil || !reflect.DeepEqual(s, c.want) {
+			t.Errorf("%s: %+v %v", c.in, s, err)
 		}
 	}
 	for _, in := range []string{`"some"`, `7`, `["a"]`, `{"connectors":["a"],"servers":["b"]}`, `{"connectors":"a"}`, `"`} {
@@ -72,9 +77,18 @@ func TestSelectionJSON(t *testing.T) {
 			t.Errorf("%s: accepted as %+v", in, s)
 		}
 	}
-	for s, want := range map[*Selection]string{All(): `"all"`, {Choice: SelectNone}: `"none"`, {Connectors: []string{"a"}}: `{"connectors":["a"],"plugins":[]}`} {
-		if got, _ := json.Marshal(s); string(got) != want {
-			t.Errorf("%+v: %s", s, got)
+	type marshalled struct {
+		s    *Selection
+		want string
+	}
+	for _, c := range []marshalled{
+		{s: All(), want: "\"all\""},
+		{s: &Selection{Choice: SelectNone}, want: "\"none\""},
+		{s: &Selection{Connectors: []string{"a"}}, want: "{\"connectors\":[\"a\"],\"plugins\":[]}"},
+	} {
+		got, _ := json.Marshal(c.s)
+		if string(got) != c.want {
+			t.Errorf("%+v: %s", c.s, got)
 		}
 	}
 	if !(*Selection)(nil).IsAll() || (&Selection{}).IsAll() {

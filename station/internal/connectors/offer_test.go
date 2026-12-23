@@ -2,6 +2,7 @@ package connectors
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -97,11 +98,18 @@ func TestFor(t *testing.T) {
 	}
 }
 
-// Files that don't exist offer nothing and are no error; a damaged one is, and the rest is still offered.
+// A folder's files and plugins that don't exist offer nothing and are no error; a missing .claude.json is (the
+// station doesn't know what its Claude Code loads), and so is a damaged file, while the rest is still offered.
 func TestOfferMissingAndDamaged(t *testing.T) {
-	o, err := Config{ClaudeJSON: filepath.Join(t.TempDir(), "none.json"), ConfigDir: t.TempDir()}.Read(t.TempDir())
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".claude.json"), map[string]any{})
+	o, err := Config{ClaudeJSON: filepath.Join(dir, ".claude.json"), ConfigDir: t.TempDir()}.Read(t.TempDir())
 	if err != nil || len(o.Connectors)+len(o.Plugins) != 0 {
 		t.Fatalf("%+v %v", o, err)
+	}
+	o, err = Config{ClaudeJSON: filepath.Join(t.TempDir(), ".claude.json"), ConfigDir: t.TempDir()}.Read(t.TempDir())
+	if !errors.Is(err, ErrNoClaudeJSON) || len(o.Connectors)+len(o.Plugins) != 0 {
+		t.Fatalf("no .claude.json: %+v %v", o, err)
 	}
 	c, folder := claudeConfig(t)
 	if err := os.WriteFile(filepath.Join(folder, ".mcp.json"), []byte("{"), 0o600); err != nil {
@@ -128,5 +136,50 @@ func TestPluginServersFromManifestFile(t *testing.T) {
 	write(t, filepath.Join(dir, ".claude-plugin", "plugin.json"), map[string]any{"mcpServers": 7})
 	if _, err := pluginServers(dir); err == nil {
 		t.Fatal("a manifest whose mcpServers is neither a file nor servers")
+	}
+}
+
+// Claude Code keys a project by its git repository's root: a session in a folder below it gets that entry's servers
+// and the root's .mcp.json, which the offer has too.
+func TestOfferGitRootProject(t *testing.T) {
+	c, _ := claudeConfig(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	folder := filepath.Join(repo, "services", "api")
+	write(t, filepath.Join(repo, ".git", "HEAD"), "ref")
+	write(t, filepath.Join(repo, ".mcp.json"), map[string]any{"mcpServers": map[string]any{"repo-server": server()}})
+	write(t, c.ClaudeJSON, map[string]any{"projects": map[string]any{repo: map[string]any{"mcpServers": map[string]any{"repo-project": server()}}}})
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o, err := c.Read(folder)
+	if err != nil || !o.HasConnector("repo-server") || !o.HasConnector("repo-project") {
+		t.Fatalf("%+v %v", o.Connectors, err)
+	}
+}
+
+// A plugin's servers are those of every install, from its .mcp.json and its manifest both; a manifest's mcpServers
+// may be a list of files and servers.
+func TestPluginServersEverywhere(t *testing.T) {
+	c, _ := claudeConfig(t)
+	one, two := filepath.Join(t.TempDir(), "one"), filepath.Join(t.TempDir(), "two")
+	write(t, filepath.Join(c.ConfigDir, "plugins", "installed_plugins.json"), map[string]any{"version": 2, "plugins": map[string]any{
+		"tools@m": []map[string]any{{"installPath": one}, {"installPath": two}},
+	}})
+	write(t, filepath.Join(one, ".mcp.json"), map[string]any{"a": server()})
+	write(t, filepath.Join(one, ".claude-plugin", "plugin.json"), map[string]any{"mcpServers": map[string]any{"b": server()}})
+	write(t, filepath.Join(two, ".claude-plugin", "plugin.json"), map[string]any{"mcpServers": []any{"./more.json", map[string]any{"d": server()}}})
+	write(t, filepath.Join(two, "more.json"), map[string]any{"mcpServers": map[string]any{"c": server()}})
+	o, err := c.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, x := range o.Connectors {
+		if x.Plugin == "tools@m" {
+			got = append(got, x.Name)
+		}
+	}
+	if want := []string{"plugin:tools:a", "plugin:tools:b", "plugin:tools:c", "plugin:tools:d"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
 	}
 }

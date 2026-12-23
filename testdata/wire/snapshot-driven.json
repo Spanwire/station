@@ -14,22 +14,38 @@
       "/home/you/projects"
     ],
     "stopIdleAfterMinutes": 60,
+    "connectors": [
+      {
+        "name": "claude.ai Gmail",
+        "source": "claude.ai"
+      },
+      {
+        "name": "plugin:teamscale:teamscale",
+        "source": "plugin",
+        "plugin": "teamscale@teamscale"
+      },
+      {
+        "name": "playwright",
+        "source": "local"
+      }
+    ],
+    "plugins": [
+      {
+        "id": "teamscale@teamscale",
+        "name": "teamscale"
+      },
+      {
+        "id": "frontend-design@claude-plugins-official",
+        "name": "frontend-design"
+      }
+    ],
     "limits": {
       "allowSlashCommands": true,
       "allowBypass": false,
       "roots": [
         "/home/you/projects"
       ]
-    },
-    "connectors": [
-      { "name": "claude.ai Gmail", "source": "claude.ai" },
-      { "name": "grafana", "source": "local" },
-      { "name": "plugin:playwright:playwright", "source": "plugin", "plugin": "playwright@marceltov" }
-    ],
-    "plugins": [
-      { "id": "ccp@marceltov", "name": "ccp" },
-      { "id": "playwright@marceltov", "name": "playwright" }
-    ]
+    }
   },
   "sessions": [
     {
@@ -91,8 +107,12 @@
       ],
       "stoppedReason": "",
       "selection": {
-        "connectors": ["grafana"],
-        "plugins": ["playwright@marceltov"]
+        "connectors": [
+          "plugin:teamscale:teamscale"
+        ],
+        "plugins": [
+          "teamscale@teamscale"
+        ]
       }
     },
     {
@@ -120,7 +140,7 @@
       "usage": null,
       "subagents": [],
       "stoppedReason": "the agent exited (code 1)",
-      "selection": "none"
+      "selection": "all"
     },
     {
       "sessionId": "d1228030-0bba-43b2-b263-4ed5e947cc88",

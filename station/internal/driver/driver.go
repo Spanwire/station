@@ -96,9 +96,9 @@ type Options struct {
 	// RelayedAgents: the station serves its sessions' Spanwire MCP servers itself (approve, ADR 0024), so a process
 	// it takes over after a restart has lost its server until it is resumed.
 	RelayedAgents bool
-	// Connectors is the Claude configuration the station reads its offer from (ADR 0020); nil offers nothing.
+	// Connectors is the Claude configuration the station reads its offer from (ADR 0020); nil offers nothing, and only "all" starts.
 	Connectors *connectors.Config
-	// KeepPlugins are plugin ids a session keeps on even with the selection "none".
+	// KeepPlugins are plugin ids a session keeps on even with the selection "none", with their servers.
 	KeepPlugins []string
 	Changed     func() // called when the snapshot would change
 	Log         *slog.Logger

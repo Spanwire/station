@@ -197,3 +197,87 @@ func TestOfferReadAtEveryStart(t *testing.T) {
 		t.Errorf("denied %s", got)
 	}
 }
+
+// When the offer can't be read whole, or .claude.json is missing, the station doesn't know what its Claude Code
+// loads: only "all" starts, and a reload keeping a selection is refused too (ADR 0020).
+func TestSelectionRefusedWithoutAnOffer(t *testing.T) {
+	opt := withConnectors(t)
+	var o Options
+	opt(&o)
+	f := setup(t, fakeagent.Script{}, false, opt)
+	r, err := f.startWith(&wire.Selection{Choice: wire.SelectNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(o.Connectors.ClaudeJSON, []byte(`{"claudeAiMcpEverConnected": [`), 0o600)
+	if err := f.d.Reload(context.Background(), r.SessionID, nil); !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), `only "all"`) {
+		t.Fatalf("a damaged .claude.json: %v", err)
+	}
+	_ = os.Remove(o.Connectors.ClaudeJSON)
+	if _, err := f.startWith(&wire.Selection{Connectors: []string{"grafana"}}); !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), ".claude.json doesn't exist") {
+		t.Fatalf("no .claude.json: %v", err)
+	}
+	if _, err := f.startWith(wire.All()); err != nil {
+		t.Fatalf("all: %v", err)
+	}
+
+	unset := setup(t, fakeagent.Script{}, false)
+	if _, err := unset.startWith(&wire.Selection{Choice: wire.SelectNone}); !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("no configuration: %v", err)
+	}
+}
+
+// A stopped session's resume is refused when its kept selection can't be held, rather than running with everything.
+func TestResumeRefusedWithoutAnOffer(t *testing.T) {
+	opt := withConnectors(t)
+	var o Options
+	opt(&o)
+	f := setup(t, fakeagent.Script{}, false, opt)
+	r, err := f.startWith(&wire.Selection{Choice: wire.SelectNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.Stop(context.Background(), r.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(o.Connectors.ClaudeJSON)
+	raw, _ := prompt(r.SessionID, "sw-1", "hello").Marshal()
+	if err := f.d.Send(context.Background(), r.SessionID, raw); !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("resumed: %v", err)
+	}
+	if strings.Count(readLog(t, f.log), `"session/resume"`) != 0 {
+		t.Fatal("a session/resume went out")
+	}
+}
+
+// "none" turns claude.ai connectors off outright, and keeps a kept plugin fully working, its servers on.
+func TestNoneSettingsSent(t *testing.T) {
+	opt := withConnectors(t)
+	var o Options
+	opt(&o)
+	pw := filepath.Join(o.Connectors.ConfigDir, "plugins", "cache", "playwright")
+	ip, _ := json.Marshal(map[string]any{"plugins": map[string]any{"ccp@marceltov": []any{}, "playwright@marceltov": []any{map[string]any{"installPath": pw}}}})
+	_ = os.MkdirAll(pw, 0o755)
+	_ = os.WriteFile(filepath.Join(o.Connectors.ConfigDir, "plugins", "installed_plugins.json"), ip, 0o600)
+	_ = os.WriteFile(filepath.Join(pw, ".mcp.json"), []byte(`{"playwright":{"command":"npx"}}`), 0o600)
+	f := setup(t, fakeagent.Script{}, false, opt, func(o *Options) { o.KeepPlugins = []string{"playwright@marceltov"} })
+	if _, err := f.startWith(&wire.Selection{Choice: wire.SelectNone}); err != nil {
+		t.Fatal(err)
+	}
+	s := f.settingsSent(t, "session/new")
+	if s["disableClaudeAiConnectors"] != true {
+		t.Errorf("claude.ai connectors on: %v", s)
+	}
+	if got := strings.Join(deniedNames(s), ","); got != "claude.ai Gmail,claude.ai Todoist,grafana" {
+		t.Errorf("denied %s: the kept plugin's server stays on", got)
+	}
+	if got, _ := json.Marshal(s["enabledPlugins"]); string(got) != `{"ccp@marceltov":false}` {
+		t.Errorf("enabledPlugins %s", got)
+	}
+}
+
+func readLog(t *testing.T, path string) string {
+	t.Helper()
+	data, _ := os.ReadFile(path)
+	return string(data)
+}

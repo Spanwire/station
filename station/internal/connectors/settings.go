@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,16 +33,24 @@ func (o Offer) Check(s *wire.Selection) error {
 }
 
 // Settings are the flag settings that hold a session's process to its selection (ADR 0020): deniedMcpServers with
-// every offered server not chosen, and enabledPlugins false for every installed plugin neither chosen nor kept. A
-// kept plugin stays on, but its servers follow the selection like every other's. Nil for "all", or when nothing is
-// to be turned off.
+// every offered server not chosen, and enabledPlugins false for every installed plugin neither chosen nor kept.
+// A plugin the station keeps (keepPlugins) stays on; with "none" it stays fully working, its servers too, while a
+// list holds its servers like every other's. When no claude.ai connector is chosen, claude.ai connectors are off
+// outright (disableClaudeAiConnectors), so one Claude Code connected after the offer was read stays off too. Nil
+// for "all", or when nothing is to be turned off.
 func Settings(o Offer, s *wire.Selection, keep []string) map[string]any {
 	if s.IsAll() {
 		return nil
 	}
 	var denied []map[string]string
+	claudeAI := false
 	for _, c := range o.Connectors {
-		if c.Name != SpanwireServer && !slices.Contains(s.Connectors, c.Name) {
+		switch {
+		case c.Name == SpanwireServer:
+		case slices.Contains(s.Connectors, c.Name):
+			claudeAI = claudeAI || c.Source == wire.ConnectorClaudeAI
+		case s.Choice == wire.SelectNone && c.Plugin != "" && slices.Contains(keep, c.Plugin):
+		default:
 			denied = append(denied, map[string]string{"serverName": c.Name})
 		}
 	}
@@ -52,6 +61,9 @@ func Settings(o Offer, s *wire.Selection, keep []string) map[string]any {
 		}
 	}
 	out := map[string]any{}
+	if !claudeAI {
+		out["disableClaudeAiConnectors"] = true
+	}
 	if len(denied) > 0 {
 		out["deniedMcpServers"] = denied
 	}
@@ -64,7 +76,9 @@ func Settings(o Offer, s *wire.Selection, keep []string) map[string]any {
 	return out
 }
 
-// Merge is the station's own settings with a session's on top, neither changed.
+// Merge is the station's own settings with a session's on top, neither changed. A key both have is merged as
+// Claude Code merges its settings files: lists are joined (the station's own deniedMcpServers stay denied) and
+// objects merged, the session's entry winning (enabledPlugins); any other value is the session's.
 func Merge(own, session map[string]any) map[string]any {
 	if len(session) == 0 {
 		return own
@@ -74,7 +88,46 @@ func Merge(own, session map[string]any) map[string]any {
 		out[k] = v
 	}
 	for k, v := range session {
+		if mine, ok := own[k]; ok {
+			v = mergeValue(mine, v)
+		}
 		out[k] = v
+	}
+	return out
+}
+
+// mergeValue is b merged onto a: lists joined, objects merged one level, else b. Both are taken as JSON has them.
+func mergeValue(a, b any) any {
+	ja, jb := asJSON(a), asJSON(b)
+	if la, ok := ja.([]any); ok {
+		if lb, ok := jb.([]any); ok {
+			return append(slices.Clip(la), lb...)
+		}
+	}
+	if ma, ok := ja.(map[string]any); ok {
+		if mb, ok := jb.(map[string]any); ok {
+			out := make(map[string]any, len(ma)+len(mb))
+			for k, v := range ma {
+				out[k] = v
+			}
+			for k, v := range mb {
+				out[k] = v
+			}
+			return out
+		}
+	}
+	return b
+}
+
+// asJSON is v as encoding/json decodes it: []any, map[string]any or a scalar.
+func asJSON(v any) any {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var out any
+	if json.Unmarshal(data, &out) != nil {
+		return v
 	}
 	return out
 }

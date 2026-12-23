@@ -246,7 +246,9 @@ func TestDrivenDefaultsAndValidation(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if kept := c; func() error { kept.KeepPlugins = []string{"ccp@marceltov"}; return kept.Validate() }() != nil {
+	kept := c
+	kept.KeepPlugins = []string{"ccp@marceltov"}
+	if kept.Validate() != nil {
 		t.Fatal("a kept plugin refused")
 	}
 	bads := []Config{

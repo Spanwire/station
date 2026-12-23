@@ -35,13 +35,21 @@ func TestSettingsDenyWhatIsNotChosen(t *testing.T) {
 	}
 }
 
-// "none" denies every server and turns every plugin off but the ones the station keeps; "all" changes nothing.
+// "none" denies every server and turns every plugin off but the ones the station keeps, which stay fully working,
+// their servers too; "all" changes nothing.
 func TestSettingsNoneKeepsKeptPlugins(t *testing.T) {
 	s := Settings(offer, &wire.Selection{Choice: wire.SelectNone}, []string{"ccp@marceltov"})
 	if got := denied(s); len(got) != 3 {
 		t.Errorf("denied %v", got)
 	}
 	if got := s["enabledPlugins"]; !reflect.DeepEqual(got, map[string]bool{"playwright@marceltov": false}) {
+		t.Errorf("enabledPlugins %v", got)
+	}
+	s = Settings(offer, &wire.Selection{Choice: wire.SelectNone}, []string{"playwright@marceltov"})
+	if got := denied(s); !reflect.DeepEqual(got, []string{"claude.ai Gmail", "grafana"}) {
+		t.Errorf("a kept plugin's server is denied with none: %v", got)
+	}
+	if got := s["enabledPlugins"]; !reflect.DeepEqual(got, map[string]bool{"ccp@marceltov": false}) {
 		t.Errorf("enabledPlugins %v", got)
 	}
 	for _, all := range []*wire.Selection{nil, wire.All()} {
@@ -55,11 +63,38 @@ func TestSettingsNoneKeepsKeptPlugins(t *testing.T) {
 	}
 }
 
+// A list holds a kept plugin's servers like every other's: the plugin stays on, its server only when chosen.
+func TestSettingsListHoldsKeptPluginsServers(t *testing.T) {
+	s := Settings(offer, &wire.Selection{Connectors: []string{"grafana"}}, []string{"playwright@marceltov"})
+	if got := denied(s); !reflect.DeepEqual(got, []string{"claude.ai Gmail", "plugin:playwright:playwright"}) {
+		t.Errorf("denied %v", got)
+	}
+	if got := s["enabledPlugins"]; !reflect.DeepEqual(got, map[string]bool{"ccp@marceltov": false}) {
+		t.Errorf("enabledPlugins %v", got)
+	}
+}
+
+// Without a claude.ai connector chosen, claude.ai connectors are off outright, also one the offer doesn't know yet;
+// with one chosen, only the deny list holds the others.
+func TestSettingsClaudeAIOffOutright(t *testing.T) {
+	for _, sel := range []*wire.Selection{{Choice: wire.SelectNone}, {Connectors: []string{"grafana"}}, {Plugins: []string{"ccp@marceltov"}}} {
+		if s := Settings(offer, sel, nil); s["disableClaudeAiConnectors"] != true {
+			t.Errorf("%+v: %v", sel, s)
+		}
+	}
+	if s := Settings(Offer{}, &wire.Selection{Choice: wire.SelectNone}, nil); s["disableClaudeAiConnectors"] != true {
+		t.Errorf("an empty offer: %v", s)
+	}
+	if s := Settings(offer, &wire.Selection{Connectors: []string{"claude.ai Gmail"}}, nil); s["disableClaudeAiConnectors"] != nil {
+		t.Errorf("Gmail chosen: %v", s)
+	}
+}
+
 // Spanwire's own server is never denied, even when an offer has it.
 func TestSettingsNeverDenySpanwire(t *testing.T) {
 	o := Offer{Connectors: []wire.Connector{{Name: SpanwireServer, Source: wire.ConnectorLocal}}}
-	if s := Settings(o, &wire.Selection{Choice: wire.SelectNone}, nil); s != nil {
-		t.Errorf("%v", s)
+	if got := denied(Settings(o, &wire.Selection{Choice: wire.SelectNone}, nil)); len(got) != 0 {
+		t.Errorf("%v", got)
 	}
 }
 
@@ -86,5 +121,22 @@ func TestMerge(t *testing.T) {
 	}
 	if got := Merge(own, nil); !reflect.DeepEqual(got, own) {
 		t.Errorf("%v", got)
+	}
+}
+
+// What the station's own settings deny stays denied under a session's selection, and their plugins are merged with
+// the session's, the session's winning; neither is changed.
+func TestMergeJoinsListsAndObjects(t *testing.T) {
+	own := map[string]any{"deniedMcpServers": []map[string]string{{"serverName": "own"}}, "enabledPlugins": map[string]bool{"a@m": true, "b@m": true}}
+	session := Settings(offer, &wire.Selection{Choice: wire.SelectNone}, nil)
+	session["enabledPlugins"] = map[string]bool{"b@m": false}
+	data, _ := json.Marshal(Merge(own, session))
+	want := `{"deniedMcpServers":[{"serverName":"own"},{"serverName":"claude.ai Gmail"},{"serverName":"grafana"},{"serverName":"plugin:playwright:playwright"}],` +
+		`"disableClaudeAiConnectors":true,"enabledPlugins":{"a@m":true,"b@m":false}}`
+	if string(data) != want {
+		t.Errorf("got  %s\nwant %s", data, want)
+	}
+	if len(own["deniedMcpServers"].([]map[string]string)) != 1 || len(own["enabledPlugins"].(map[string]bool)) != 2 {
+		t.Errorf("own changed: %v", own)
 	}
 }

@@ -35,21 +35,8 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, ap approval.Approver, f Folders, log *slog.Logger) *driver.Driver {
 	roots := agent.NewRoots(cfg.Roots)
 	sp := spawner(ctx, cfg, log)
-	env := append([]string{config.SessionEnv + "=1"}, cfg.ClaudeEnv()...) // every session's: station folder add refuses there
-	if cfg.Path != "" {
-		env = append(env, "PATH="+cfg.Path)
-	}
-	stopDir := filepath.Join(cfg.DataDir, "app-stop")
-	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
-		Env: env, Roots: cfg.Roots, LiveRoots: roots, AllowBypass: cfg.AllowBypass, Version: version,
-		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
-		Relay:         relayFor(ctx, cfg, version, ap, log)}
-	if exe, err := os.Executable(); err == nil {
-		rc.Settings = appstop.Settings(exe, stopDir)
-	} else {
-		log.Warn("driven sessions: /stop from the Claude app won't work", "error", err)
-		stopDir = ""
-	}
+	rc, stopDir := runnerConfig(ctx, cfg, version, roots, ap, log)
+	env := rc.Env
 	agents, chosen, reason := driver.Agents(rc, sp)
 	if chosen == driver.RunnerStreamJSON {
 		log.Warn("driven sessions run through stream-json", "reason", reason)
@@ -88,6 +75,27 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		go installACP(ctx, d, rc, sp, log)
 	}
 	return d
+}
+
+// runnerConfig is how driven sessions' processes run, and the folder the app-stop hook leaves its marks in ("" when
+// the hook can't be installed).
+func runnerConfig(ctx context.Context, cfg config.Config, version string, roots *agent.Roots, ap approval.Approver, log *slog.Logger) (driver.RunnerConfig, string) {
+	env := append([]string{config.SessionEnv + "=1"}, cfg.ClaudeEnv()...) // every session's: station folder add refuses there
+	if cfg.Path != "" {
+		env = append(env, "PATH="+cfg.Path)
+	}
+	stopDir := filepath.Join(cfg.DataDir, "app-stop")
+	rc := driver.RunnerConfig{Runner: cfg.Runner, Node: cfg.Node, DataDir: cfg.DataDir, Claude: cfg.Claude,
+		Env: env, Roots: cfg.Roots, LiveRoots: roots, AllowBypass: cfg.AllowBypass, Version: version,
+		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
+		Relay:         relayFor(ctx, cfg, version, ap, log)}
+	if exe, err := os.Executable(); err == nil {
+		rc.Settings = appstop.Settings(exe, stopDir)
+	} else {
+		log.Warn("driven sessions: /stop from the Claude app won't work", "error", err)
+		stopDir = ""
+	}
+	return rc, stopDir
 }
 
 // connectorsFor is the Claude configuration the station's Claude Code runs with, where the offer of connectors and

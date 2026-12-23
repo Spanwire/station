@@ -61,9 +61,14 @@ type claudeJSON struct {
 	} `json:"projects"`
 }
 
+// ErrNoClaudeJSON is Read's error when .claude.json doesn't exist: the station then doesn't know what its Claude Code
+// loads (a wrong CLAUDE_CONFIG_DIR, say), so it can't turn anything off by name.
+var ErrNoClaudeJSON = errors.New("Claude Code's .claude.json doesn't exist")
+
 // Read reads the offer: the claude.ai connectors Claude Code connected, the local servers of the configuration and
-// of each folder (its project entry and its .mcp.json), and the installed plugins with their servers. A file it
-// can't read adds nothing; the error says which, for the log.
+// of each folder (its project entry and its .mcp.json, and those of the git repository it is in), and the installed
+// plugins with their servers. A file it can't read adds nothing; the error says which. The offer is complete only
+// when the error is nil: a selection other than "all" is refused otherwise (ADR 0020).
 func (c Config) Read(folders ...string) (Offer, error) {
 	var errs []error
 	seen := map[string]bool{}
@@ -76,6 +81,9 @@ func (c Config) Read(folders ...string) (Offer, error) {
 		o.Connectors = append(o.Connectors, wire.Connector{Name: name, Source: source, Plugin: plugin})
 	}
 	var cj claudeJSON
+	if _, err := os.Stat(c.ClaudeJSON); errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("%s: %w", c.ClaudeJSON, ErrNoClaudeJSON))
+	}
 	if err := readJSON(c.ClaudeJSON, &cj); err != nil {
 		errs = append(errs, err)
 	}
@@ -85,11 +93,8 @@ func (c Config) Read(folders ...string) (Offer, error) {
 	for _, name := range slices.Sorted(maps.Keys(cj.MCPServers)) {
 		add(name, wire.ConnectorLocal, "")
 	}
-	for _, f := range folders {
-		if f == "" {
-			continue
-		}
-		for _, name := range slices.Sorted(maps.Keys(cj.Projects[filepath.Clean(f)].MCPServers)) {
+	for _, f := range projectFolders(folders) {
+		for _, name := range slices.Sorted(maps.Keys(cj.Projects[f].MCPServers)) {
 			add(name, wire.ConnectorLocal, "")
 		}
 		servers, err := mcpJSON(filepath.Join(f, ".mcp.json"))
@@ -111,6 +116,38 @@ func (c Config) Read(folders ...string) (Offer, error) {
 		}
 	}
 	return o, errors.Join(errs...)
+}
+
+// projectFolders are the folders whose project entry and .mcp.json Claude Code may load for a session in folders:
+// each folder, and the root of the git repository it is in, where Claude Code keys its project.
+func projectFolders(folders []string) []string {
+	var out []string
+	for _, f := range folders {
+		if f == "" {
+			continue
+		}
+		f = filepath.Clean(f)
+		for _, p := range []string{f, gitRoot(f)} {
+			if p != "" && !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// gitRoot is the nearest folder from dir up that has a .git (a folder, or a worktree's file); "" when none has.
+func gitRoot(dir string) string {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // readJSON reads a JSON file into v; a file that doesn't exist is no error and leaves v.
@@ -175,38 +212,66 @@ func (c Config) plugins() ([]plugin, error) {
 	for _, id := range slices.Sorted(maps.Keys(installed.Plugins)) {
 		name, _, _ := strings.Cut(id, "@")
 		p := plugin{id: id, name: name}
-		if installs := installed.Plugins[id]; len(installs) > 0 && installs[0].InstallPath != "" {
-			servers, err := pluginServers(installs[0].InstallPath)
+		for _, install := range installed.Plugins[id] { // a plugin installed for several scopes has an install each
+			if install.InstallPath == "" {
+				continue
+			}
+			servers, err := pluginServers(install.InstallPath)
 			if err != nil {
 				errs = append(errs, err)
 			}
-			p.servers = servers
+			p.servers = union(p.servers, servers)
 		}
 		out = append(out, p)
 	}
 	return out, errors.Join(errs...)
 }
 
-// pluginServers is the names of a plugin's servers: from its .mcp.json, else from mcpServers in its
-// .claude-plugin/plugin.json (an object of servers, or the path of a file that has them).
+// pluginServers is the names of a plugin's servers: those in its .mcp.json and those mcpServers in its
+// .claude-plugin/plugin.json names, as Claude Code loads both.
 func pluginServers(dir string) ([]string, error) {
-	if _, err := os.Stat(filepath.Join(dir, ".mcp.json")); err == nil {
-		return mcpJSON(filepath.Join(dir, ".mcp.json"))
-	}
+	servers, err := mcpJSON(filepath.Join(dir, ".mcp.json"))
 	var manifest struct {
 		MCPServers json.RawMessage `json:"mcpServers"`
 	}
-	if err := readJSON(filepath.Join(dir, ".claude-plugin", "plugin.json"), &manifest); err != nil || manifest.MCPServers == nil {
-		return nil, err
+	if merr := readJSON(filepath.Join(dir, ".claude-plugin", "plugin.json"), &manifest); merr != nil || manifest.MCPServers == nil {
+		return servers, errors.Join(err, merr)
 	}
+	more, merr := manifestServers(dir, manifest.MCPServers)
+	return union(servers, more), errors.Join(err, merr)
+}
+
+// manifestServers is the names of the servers a plugin's mcpServers names: an object of servers, the path of a file
+// that has them (inside the plugin only), or a list of either.
+func manifestServers(dir string, raw json.RawMessage) ([]string, error) {
 	var file string
-	if json.Unmarshal(manifest.MCPServers, &file) == nil {
-		path := filepath.Join(dir, filepath.Clean("/"+file)) // inside the plugin only
-		return mcpJSON(path)
+	if json.Unmarshal(raw, &file) == nil {
+		return mcpJSON(filepath.Join(dir, filepath.Clean("/"+file)))
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil {
+		var out []string
+		var errs []error
+		for _, item := range list {
+			names, err := manifestServers(dir, item)
+			out, errs = union(out, names), append(errs, err)
+		}
+		return out, errors.Join(errs...)
 	}
 	var servers map[string]json.RawMessage
-	if err := json.Unmarshal(manifest.MCPServers, &servers); err != nil {
+	if err := json.Unmarshal(raw, &servers); err != nil {
 		return nil, fmt.Errorf("%s: mcpServers: %w", dir, err)
 	}
-	return slices.Sorted(maps.Keys(servers)), nil
+	return serverNames(servers), nil
+}
+
+// union is a with the names of b it doesn't have, sorted.
+func union(a, b []string) []string {
+	for _, n := range b {
+		if !slices.Contains(a, n) {
+			a = append(a, n)
+		}
+	}
+	slices.Sort(a)
+	return a
 }
