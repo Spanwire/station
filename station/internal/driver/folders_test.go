@@ -125,15 +125,14 @@ func TestOutsideFolderApproval(t *testing.T) {
 			other := newFolder(t)
 			var asked []string
 			var f *fixture
-			f = setup(t, fakeagent.Script{}, false, func(o *Options) {
-				o.OutsideFolder = func(_ context.Context, dir string) (bool, error) {
-					asked = append(asked, dir)
-					if c.answer.ok {
-						f.d.SetRoots(append(f.d.limits().Roots, dir))
-					}
-					return c.answer.ok, c.answer.err
+			ask := func(_ context.Context, dir string) (bool, error) {
+				asked = append(asked, dir)
+				if c.answer.ok {
+					f.d.SetRoots(append(f.d.limits().Roots, dir))
 				}
-			})
+				return c.answer.ok, c.answer.err
+			}
+			f = setup(t, fakeagent.Script{}, false, func(o *Options) { o.OutsideFolder = ask })
 			res, err := startIn(f.d, other)
 			if !slices.Equal(asked, []string{other}) {
 				t.Fatalf("asked %v", asked)
