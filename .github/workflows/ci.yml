@@ -90,7 +90,7 @@ jobs:
       # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale never sees.
       - name: Upload to Teamscale
         if: env.TEAMSCALE_ACCESS_KEY != ''
-        uses: cqse/teamscale-upload-action@v2.11.2
+        uses: cqse/teamscale-upload-action@dfded2cf52aeef4c12bc25442b773a24bf58533e # v2.11.2
         with:
           server: https://teamscale.marceltov.de/
           project: station
