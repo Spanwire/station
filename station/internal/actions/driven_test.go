@@ -373,3 +373,27 @@ func TestWakeByKeyGoesToTheDriver(t *testing.T) {
 		t.Fatalf("ran %v", fake.Calls)
 	}
 }
+
+// session/new's selection reaches the driver, which refuses what its station doesn't offer (ADR 0020); a reload's
+// selection replaces the session's.
+func TestSelectionFromTheHub(t *testing.T) {
+	f := withDriver(t)
+	if out := f.acp(t, f.fixtureMessage(t, "acp-session-new-selection.json")); !refusedWith(out, `"grafana"`) {
+		t.Fatalf("an offer without grafana: %v", out)
+	}
+	f.startFixture(t)
+	var cmd wire.Command
+	fixture(t, "command-reload-selection.json", &cmd)
+	if r := f.a.Do(context.Background(), cmd); !r.OK {
+		t.Fatalf("reload: %+v", r)
+	}
+	for _, s := range f.a.Driven.(*driver.Driver).Sessions(context.Background()) {
+		if s.SessionID == drivenID && (s.Selection == nil || s.Selection.Choice != wire.SelectNone) {
+			t.Fatalf("selection %+v", s.Selection)
+		}
+	}
+	cmd.Args = json.RawMessage(`{"sessionId":"` + drivenID + `","selection":"some"}`)
+	if r := f.a.Do(context.Background(), cmd); r.OK || !strings.Contains(r.Error, "selection") {
+		t.Fatalf("a selection that is none: %+v", r)
+	}
+}

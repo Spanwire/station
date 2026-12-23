@@ -213,6 +213,8 @@ func TestFixtures_AllKnown(t *testing.T) {
 		// protocol 10
 		"agent-request.json": true, "agent-request-refused.json": true, "agent-request-result.json": true, "agent-request-result-refused.json": true,
 		"command-wake-presence.json": true, "result-wake-presence.json": true, "result-wake-presence-not-now.json": true, "result-wake-presence-unknown.json": true,
+		// protocol 12: a driven session's connectors
+		"acp-session-new-selection.json": true, "command-reload-selection.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {
