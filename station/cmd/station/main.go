@@ -6,6 +6,8 @@
 //	station status [--name <name>]
 //	station run [--name <name>] [--config <file>]
 //	station snapshot [--name <name>] [--config <file>] [--start-dir <dir>]
+//	station folder add [<path>] | remove <path> | list [--name <name>] [--config <file>]
+//	station list [--json]
 //	station version
 package main
 
@@ -70,6 +72,15 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         check that /clear works with this machine's Claude Code: starts a driven session with
         Remote Control (without it: --no-remote-control), clears it and checks the split; run it after
         updating Claude Code or the station
+  station folder add [<path>] [--name <name>] [--config <file>]
+        let driven sessions start in <path> (default: the current folder) and below it, once you
+        confirm it (macOS: Touch ID or your password; else on the terminal); the running station
+        uses it at once
+  station folder remove <path> [--name <name>] [--config <file>]
+  station folder list [--name <name>] [--config <file>]
+        the station's approved folders, one absolute path per line
+  station list [--json]
+        the stations installed on this machine: name, boundary, Spanwire's address (never the token)
   station acp [--url <spanwire url>] [--token-file <file>]
         Spanwire as one ACP agent on stdio, for your ACP client (Zed, JetBrains, a terminal client):
         every driven session you may drive, on every station; the token comes from SPANWIRE_TOKEN
@@ -102,6 +113,10 @@ func main() {
 		err = snapshotCmd(args, os.Stdout)
 	case "sessions":
 		err = sessionsCmd(args)
+	case "folder":
+		err = folderCmd(args, os.Stdout)
+	case "list":
+		err = listCmd(args, os.Stdout)
 	case "check":
 		err = checkCmd(args, os.Stdout)
 	case "acp":
@@ -124,7 +139,8 @@ func main() {
 	}
 }
 
-func root() bool { return os.Geteuid() == 0 }
+// root says whether the station runs as root; a variable so tests run as a user wherever they run.
+var root = func() bool { return os.Geteuid() == 0 }
 
 // instanceFlags adds --name and --config to fs; after fs.Parse, resolve checks the name and fills the
 // configuration file's default for it.
@@ -247,7 +263,14 @@ func install(args []string, out io.Writer) error {
 	if old, err := config.Load(*cfgPath, home()); err == nil && old.Approve && !cfg.Approve {
 		fmt.Fprintln(out, "warning: approve was on and is now off: named sessions get their agents' tokens and send without asking you. Install again with --approve to keep it.")
 	}
+	approved, err := installApproved(*name, *cfgPath, cfg)
+	if err != nil {
+		return err
+	}
 	if err := config.Save(*cfgPath, cfg); err != nil {
+		return err
+	}
+	if err := config.WriteApproved(cfg.DataDir, approved); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "saved %s (readable only by you)\n", *cfgPath)
@@ -475,31 +498,6 @@ func readToken(flagValue, env string, stdin io.Reader, out io.Writer) (string, e
 		return strings.TrimSpace(env), nil
 	}
 	return "", errors.New("no token: set STATION_TOKEN, or pass --token - and paste it (get one in Spanwire: Stations, Add station)")
-}
-
-// trusted reports whether Claude Code trusts dir: its global settings file (claude.GlobalConfigFile, ~/.claude.json)
-// records an accepted trust prompt per folder. Unknown means trusted, so a format change does not block installing.
-func trusted(globalConfig, dir string) bool {
-	data, err := os.ReadFile(globalConfig)
-	if err != nil {
-		return true
-	}
-	var c struct {
-		Projects map[string]struct {
-			HasTrustDialogAccepted *bool `json:"hasTrustDialogAccepted"`
-		} `json:"projects"`
-	}
-	if json.Unmarshal(data, &c) != nil || c.Projects == nil {
-		return true
-	}
-	for d := dir; ; d = filepath.Dir(d) {
-		if p, ok := c.Projects[d]; ok && p.HasTrustDialogAccepted != nil && *p.HasTrustDialogAccepted {
-			return true
-		}
-		if d == filepath.Dir(d) {
-			return false
-		}
-	}
 }
 
 func isLinux() bool { return runtime.GOOS == "linux" }
