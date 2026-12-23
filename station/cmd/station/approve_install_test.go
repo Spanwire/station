@@ -63,7 +63,8 @@ func TestInstallApprovesOnlyAFirstInstall(t *testing.T) {
 	if err := os.Mkdir(below, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, roots := range [][]string{{f.root}, {below}} {
+	same, narrower := []string{f.root}, []string{below}
+	for _, roots := range [][]string{same, narrower} {
 		approved, err := installRoots(t, f, roots...)
 		if err != nil || !slices.Equal(approved, []string{f.root}) || len(*asked) != 0 {
 			t.Fatalf("install again with %v: approved %v, %v, asked %v", roots, approved, err, *asked)
