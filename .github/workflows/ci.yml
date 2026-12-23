@@ -10,8 +10,8 @@ permissions:
   contents: read
 jobs:
   # GitHub's runners, free for a public repository: a pull request from outside never runs on the organization's own machines.
-  # The job names are the ones Teamscale's voting knows ("Included build jobs"); "Unit Tests" is also the coverage
-  # partition, uploaded by "Coverage Upload" once it has finished.
+  # The job names are the ones Teamscale's voting knows: "Unit Tests" and "Door on macOS" are its "Included build jobs" and its
+  # "Partitions Required for Voting". Coverage Upload uploads each one's coverage into the partition of its name after both ended (#416).
   checks:
     name: Checks
     runs-on: ubuntu-latest
@@ -45,14 +45,15 @@ jobs:
         with:
           go-version-file: station/go.mod
       - run: CGO_ENABLED=1 go vet ./internal/door/ ./internal/station/ ./internal/approval/
-      # Its coverage goes to Teamscale with Unit Tests': no other job runs signed_darwin.go.
+      # Its own partition: no other job runs signed_darwin.go.
       - run: CGO_ENABLED=1 go test -race -coverprofile=coverage-macos.out -covermode=atomic -coverpkg=./... ./internal/door/ ./internal/station/ ./internal/approval/
       - run: sed -i '' 's#^github.com/Spanwire/station/station/#station/#' coverage-macos.out
-      - uses: actions/upload-artifact@v7
+      # For Coverage Upload, through the Actions cache: no artifact (#416). Failed tests leave nothing.
+      - uses: actions/cache/save@v4
         with:
-          name: macos-coverage
           path: station/coverage-macos.out
-          retention-days: 3
+          key: coverage-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
@@ -69,41 +70,42 @@ jobs:
       # The profile names files by import path (github.com/Spanwire/station/station/...); Teamscale knows them by
       # their path in the repository (station/...).
       - run: sed -i 's#^github.com/Spanwire/station/station/#station/#' coverage.out
-      - uses: actions/upload-artifact@v7
+      # For Coverage Upload, through the Actions cache: no artifact (#416). Failed tests leave nothing.
+      - uses: actions/cache/save@v4
         with:
-          name: unit-coverage
           path: station/coverage.out
-          retention-days: 3
-  # The upload runs after the test jobs, not inside them: Teamscale tries its vote as soon as an upload is processed,
-  # and an upload from inside "Unit Tests" arrives while that job still runs, so the vote would wait for the next
-  # build poll. This job is not in Teamscale's "Included build jobs".
+          key: coverage-unit-${{ github.run_id }}-${{ github.run_attempt }}
+  # Each passed test job's coverage to Teamscale, after both ended: an upload from inside a job found it still running, and Teamscale then
+  # never voted on its own (#416). A failed test job uploads nothing, the other one still does; a failed upload fails this job. Without
+  # an access key (a fork's pull request) the uploads skip.
   coverage-upload:
     name: Coverage Upload
-    needs: [unit-tests, macos-door]
+    needs: [macos-door, unit-tests]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     env:
-      # Empty on a fork's pull request: the upload is skipped then, not failed.
       TEAMSCALE_ACCESS_KEY: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
     steps:
-      - id: download
-        continue-on-error: true
-        uses: actions/download-artifact@v8
+      - id: unit
+        if: needs.unit-tests.result == 'success'
+        uses: actions/cache/restore@v4
         with:
-          name: unit-coverage
-          path: station
-      - continue-on-error: true
-        uses: actions/download-artifact@v8
+          path: station/coverage.out
+          key: coverage-unit-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - id: macos
+        if: ${{ !cancelled() && needs.macos-door.result == 'success' }}
+        uses: actions/cache/restore@v4
         with:
-          name: macos-coverage
-          path: station
-      # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale
-      # never sees. An upload error never fails the job; the job summary says how it went.
-      - name: Upload to Teamscale
-        id: upload
-        if: env.TEAMSCALE_ACCESS_KEY != '' && steps.download.outcome == 'success'
-        continue-on-error: true
-        uses: cqse/teamscale-upload-action@v2.11.2
+          path: station/coverage-macos.out
+          key: coverage-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      # Each upload only after its own restore: a cache miss fails the job and is the first error in its log.
+      # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale never sees.
+      - name: Upload Unit Tests
+        if: ${{ !cancelled() && env.TEAMSCALE_ACCESS_KEY != '' && steps.unit.outcome == 'success' }}
+        uses: cqse/teamscale-upload-action@dfded2cf52aeef4c12bc25442b773a24bf58533e # v2.11.2
         with:
           server: https://teamscale.marceltov.de/
           project: station
@@ -111,28 +113,22 @@ jobs:
           accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
           partition: Unit Tests
           format: GOLANG_COVERAGE
-          files: station/coverage*.out
+          files: station/coverage.out
           revision: ${{ github.event.pull_request.head.sha || github.sha }}
-          message: Unit Tests coverage
-      - name: Report the upload
-        if: always()
-        env:
-          DOWNLOAD: ${{ steps.download.outcome }}
-          UPLOAD: ${{ steps.upload.outcome }}
-          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [ -z "$TEAMSCALE_ACCESS_KEY" ]; then
-            line="skipped: no TEAMSCALE_ACCESS_KEY (a fork's pull request)"
-          elif [ "$DOWNLOAD" != "success" ]; then
-            line="skipped: no coverage from \"Unit Tests\" (the tests failed or were skipped)"
-          elif [ "$UPLOAD" = "success" ]; then
-            line="uploaded for commit \`$REVISION\`"
-          else
-            line="failed: the upload did not go through ($UPLOAD), see the step \"Upload to Teamscale\""
-            echo "::warning title=Teamscale (Unit Tests)::$line"
-          fi
-          echo "### Teamscale coverage, Unit Tests" >> "$GITHUB_STEP_SUMMARY"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          message: Unit Tests coverage from ${{ github.workflow }} run ${{ github.run_id }}
+      - name: Upload Door on macOS
+        if: ${{ !cancelled() && env.TEAMSCALE_ACCESS_KEY != '' && steps.macos.outcome == 'success' }}
+        uses: cqse/teamscale-upload-action@dfded2cf52aeef4c12bc25442b773a24bf58533e # v2.11.2
+        with:
+          server: https://teamscale.marceltov.de/
+          project: station
+          user: ${{ vars.TEAMSCALE_USER }}
+          accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
+          partition: Door on macOS
+          format: GOLANG_COVERAGE
+          files: station/coverage-macos.out
+          revision: ${{ github.event.pull_request.head.sha || github.sha }}
+          message: Door on macOS coverage from ${{ github.workflow }} run ${{ github.run_id }}
   # The release, built but not published: a broken package or SBOM step shows here before a tag needs it.
   goreleaser:
     runs-on: macos-latest # as the release: the macOS builds need cgo for Touch ID

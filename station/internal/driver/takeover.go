@@ -26,7 +26,7 @@ func (d *Driver) TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder
 	}
 	dir, err := agent.CheckFolder(folder, set.Roots)
 	if err != nil {
-		return wire.StartResult{}, err
+		return wire.StartResult{}, d.addHint(err, folder)
 	}
 	runner, err := d.startRunner()
 	if err != nil {
