@@ -15,7 +15,7 @@ import (
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// The door's ACP face (local protocol 4, ADR 0029, Spanwire #393): a connection whose first line is a JSON-RPC
+// The door's ACP face (local protocol 4, ADR 0030, Spanwire #393): a connection whose first line is a JSON-RPC
 // message speaks plain ACP, and the station is one ACP agent for its machine. Every method maps onto the door's fixed
 // actions, through the same Doer as the hub's commands, so the filter, the roots, the limits and the boundary hold as
 // they do for the actions; what ACP has no words for (settings, take over, reload, the held sends) are extension
@@ -712,7 +712,7 @@ func (s *Server) loaded(c *conn, session string, after int64) {
 		return
 	}
 	for _, h := range f.held {
-		if after < 0 || h.seq == 0 || h.seq > after {
+		if h.seq == 0 || h.seq > after {
 			_ = c.write(h.out)
 		}
 	}
@@ -726,7 +726,7 @@ func (c *conn) push(session string, seq int64, out json.RawMessage) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f := a.sessions[session]
-	if f == nil {
+	if f == nil || (seq > 0 && seq <= f.after) { // a load's history holds it already
 		return
 	}
 	if f.loading {

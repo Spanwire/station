@@ -96,12 +96,29 @@ func (ls *locals) list(ctx context.Context, id json.RawMessage, hub []byte, cwd 
 	if hub != nil && needsHub(doors) {
 		onHub = ls.hubStations(ctx)
 	}
-	for _, d := range doors {
-		h, snap := d.state()
+	// Each door's session/list, all at once.
+	lists := make([][]any, len(doors))
+	var wg sync.WaitGroup
+	for i, d := range doors {
+		h := d.state()
 		if h == nil || shownByHub(*h, hub != nil, onHub) {
 			continue
 		}
-		sessions = append(sessions, ls.sessionsOf(d.name, *h, snap.Sessions, cwd)...)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			infos, err := d.list(ctx, cwd)
+			if err != nil {
+				return
+			}
+			for _, info := range infos {
+				lists[i] = append(lists[i], ls.info(d.name, *h, info))
+			}
+		}()
+	}
+	wg.Wait()
+	for _, l := range lists {
+		sessions = append(sessions, l...)
 	}
 	result["sessions"] = sessions
 	data, err := json.Marshal(whole)
@@ -112,21 +129,10 @@ func (ls *locals) list(ctx context.Context, id json.RawMessage, hub []byte, cwd 
 	ls.b.write(data)
 }
 
-// sessionsOf are a door's driven sessions as entries of session/list; with cwd, those in that folder only.
-func (ls *locals) sessionsOf(doorName string, h wire.Hello, all []wire.Session, cwd string) []any {
-	var out []any
-	for _, s := range all {
-		if s.Kind == "driven" && s.Driven != nil && (cwd == "" || s.Cwd == cwd) {
-			out = append(out, ls.info(doorName, h, s))
-		}
-	}
-	return out
-}
-
 // needsHub says whether any door is a connected station's, which the hub may show already.
 func needsHub(doors []*door) bool {
 	for _, d := range doors {
-		if h, _ := d.state(); h != nil && h.Boundary == wire.Connected {
+		if h := d.state(); h != nil && h.Boundary == wire.Connected {
 			return true
 		}
 	}
@@ -140,8 +146,7 @@ func shownByHub(h wire.Hello, hubListed bool, onHub map[string]wire.Boundary) bo
 	if h.Boundary != wire.Connected || !hubListed {
 		return false
 	}
-	if onHub == nil || h.Protocol < prefixProtocol {
-		// Below door protocol 2 a door names no token prefix: taken to be the hub's, rather than shown twice.
+	if onHub == nil {
 		return true
 	}
 	b, ok := onHub[h.TokenPrefix]
@@ -182,38 +187,34 @@ func (ls *locals) hubStations(ctx context.Context) map[string]wire.Boundary {
 	return out
 }
 
-// info is a door's session as an entry of session/list: marked local, its station named in the title as the hub's are.
-func (ls *locals) info(doorName string, h wire.Hello, s wire.Session) map[string]any {
-	title := s.SessionID
-	for _, t := range []*string{s.Title, strPtr(s.Name), s.FirstRequest, s.ShortID} {
-		if t != nil && *t != "" {
-			title = *t
-			break
-		}
+// info is a door's session, as its session/list says it, as an entry of the client's: its id local, marked local, its station named in the
+// title as the hub's are.
+func (ls *locals) info(doorName string, h wire.Hello, s map[string]any) map[string]any {
+	id, _ := s["sessionId"].(string)
+	meta, _ := s["_meta"].(map[string]any)
+	title, _ := s["title"].(string)
+	if title == "" {
+		title = id
 	}
-	updated := s.StatusSince
-	if updated == "" {
-		updated = s.StartedAt
-	}
-	cwd := s.Cwd
+	folder, _ := s["cwd"].(string)
+	cwd := folder
 	if cwd == "" || !ls.b.o.Exists(cwd) {
 		cwd = ls.b.o.Home
 	}
-	return map[string]any{
-		"sessionId": LocalID(doorName, s.SessionID),
+	out := map[string]any{
+		"sessionId": LocalID(doorName, id),
 		"cwd":       cwd,
 		"title":     fmt.Sprintf("%s · %s (this machine)", title, h.Name),
-		"updatedAt": updated,
+		"updatedAt": s["updatedAt"],
 		"_meta": map[string]any{
 			MetaLocal:              true,
 			MetaBoundary:           h.Boundary,
 			"spanwire.app/station": h.Name,
-			"spanwire.app/state":   s.State,
-			"spanwire.app/stopped": s.Status == "stopped",
-			"spanwire.app/model":   s.Model,
-			"spanwire.app/folder":  s.Cwd,
+			"spanwire.app/state":   meta["spanwire.app/state"],
+			"spanwire.app/stopped": meta["spanwire.app/status"] == "stopped",
+			"spanwire.app/model":   meta["spanwire.app/model"],
+			"spanwire.app/folder":  folder,
 		},
 	}
+	return out
 }
-
-func strPtr(s string) *string { return &s }

@@ -30,7 +30,7 @@ func (ls *locals) take(ctx context.Context, line []byte) bool {
 	exact := exactSessionID(whole)
 	if m.Method == "" && typed {
 		if id := strings.Trim(string(m.ID), `"`); strings.HasPrefix(id, ownLocal) {
-			ls.enqueue(ls.askedKey(id), func() { ls.answered(ctx, id, m) })
+			ls.enqueue(ls.askedKey(id), func() { ls.answered(id, m) })
 			return true
 		}
 	}
@@ -43,7 +43,8 @@ func (ls *locals) take(ctx context.Context, line []byte) bool {
 		ls.refuse(line)
 		return true
 	}
-	ls.enqueue(exact, func() { ls.handle(ctx, m) })
+	raw := append([]byte(nil), line...)
+	ls.enqueue(exact, func() { ls.handle(m, raw) })
 	return true
 }
 

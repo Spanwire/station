@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,81 +19,131 @@ import (
 
 	"github.com/coder/websocket"
 
+	stationdoor "github.com/Spanwire/station/station/internal/door"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// fakeDoor is a stand-in for a station's local door: it says hello and its sessions, answers each request with answer, and keeps what it
-// was asked.
+// fakeDoor is a station's real local door (internal/door, local protocol 4) over a stand-in for the station's actions: it answers each
+// action with answer, and keeps what it was asked.
 type fakeDoor struct {
+	t      *testing.T
 	hello  wire.Hello
 	snap   wire.Snapshot
-	answer func(r wire.LocalRequest) wire.LocalResponse
+	answer func(c wire.Command) wire.Result
 	// refuse closes every connection at once, as a door closes a peer it doesn't let in.
 	refuse bool
-	// silent says nothing first, as a door that hangs.
+	// silent says nothing, as a door that hangs.
 	silent bool
+	// old greets with local protocol 3's hello, as a door that doesn't speak ACP.
+	old bool
 
 	mu    sync.Mutex
-	asked []wire.LocalRequest
+	asked []wire.Command
 	conns []net.Conn
+	srv   *stationdoor.Server
 }
 
-func (f *fakeDoor) serve(c net.Conn) {
-	defer c.Close()
-	if f.refuse {
-		return
+// letIn lets every peer through the door.
+type letIn struct{}
+
+func (letIn) Verify(*net.UnixConn) error { return nil }
+
+// Do answers one of the door's actions, as the station's Actions would.
+func (f *fakeDoor) Do(_ context.Context, c wire.Command) wire.Result {
+	f.mu.Lock()
+	f.asked = append(f.asked, c)
+	answer := f.answer
+	f.mu.Unlock()
+	if answer != nil {
+		return answer(c)
+	}
+	switch c.Action {
+	case wire.ActionHistory:
+		return wire.Ok(wire.HistoryPage{Entries: []wire.HistoryEntry{}})
+	case wire.ActionACP:
+		return wire.OkNull()
+	}
+	return wire.Ok(nil)
+}
+
+// server is the door, opened in a short temporary folder at first use.
+func (f *fakeDoor) server() *stationdoor.Server {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.srv != nil {
+		return f.srv
+	}
+	dir, err := os.MkdirTemp("/tmp", "sw-door")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	hello := f.hello
+	hello.Type, hello.Protocol = wire.FrameHello, wire.LocalProtocol
+	f.srv = &stationdoor.Server{
+		Path:     dir + "/d.sock",
+		Hello:    func() wire.Hello { return hello },
+		Sessions: func(context.Context) wire.Snapshot { return f.snap },
+		Actions:  f, Verify: letIn{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	l, err := f.srv.Listen()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = f.srv.Serve(ctx, l)
+	}()
+	f.t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return f.srv
+}
+
+// dial connects to the door as spanwire acp does.
+func (f *fakeDoor) dial() (io.ReadWriteCloser, error) {
+	if f.refuse || f.silent || f.old {
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			if f.refuse {
+				return
+			}
+			if f.old {
+				data, _ := json.Marshal(f.hello)
+				_, _ = server.Write(append(data, '\n'))
+			}
+			_, _ = io.Copy(io.Discard, server)
+		}()
+		return client, nil
+	}
+	c, err := net.Dial("unix", f.server().Path)
+	if err != nil {
+		return nil, err
 	}
 	f.mu.Lock()
 	f.conns = append(f.conns, c)
 	f.mu.Unlock()
-	if !f.silent {
-		f.push(f.hello)
-		f.push(wire.SessionsFrame{Type: wire.FrameSessions, Snapshot: f.snap})
-	}
-	s := bufio.NewScanner(c)
-	s.Buffer(make([]byte, 64<<10), MaxMessage)
-	for s.Scan() {
-		var r wire.LocalRequest
-		if json.Unmarshal(s.Bytes(), &r) != nil {
-			continue
-		}
-		f.mu.Lock()
-		f.asked = append(f.asked, r)
-		f.mu.Unlock()
-		res := wire.LocalResponse{OK: true, Result: json.RawMessage("{}")}
-		if f.answer != nil {
-			res = f.answer(r)
-		}
-		res.Type, res.ID = wire.FrameResponse, r.ID
-		f.push(res)
-	}
+	return c, nil
 }
 
-// push writes a frame to every app connected.
-func (f *fakeDoor) push(frame any) {
-	data, _ := json.Marshal(frame)
-	f.mu.Lock()
-	conns := append([]net.Conn(nil), f.conns...)
-	f.mu.Unlock()
-	for _, c := range conns {
-		_, _ = c.Write(append(data, '\n'))
-	}
-}
-
-// pushACP pushes one agent message of a session, as the door does what the station relays.
+// pushACP pushes one agent message of a session, as the station relays it to its door.
 func (f *fakeDoor) pushACP(session string, seq int64, msg any) {
 	raw, _ := json.Marshal(msg)
-	f.push(wire.ACPFrame{Type: wire.FrameACP, Messages: []wire.ACPItem{{SessionID: session, Seq: seq, Message: raw}}})
+	_ = f.server().PostACP(context.Background(), wire.ACPBatch{Messages: []wire.ACPItem{{SessionID: session, Seq: seq, Message: raw}}})
 }
 
-// requests are what the door was asked, of one action.
-func (f *fakeDoor) requests(action string) []wire.LocalRequest {
+// requests are the door's actions the station was asked, of one action.
+func (f *fakeDoor) requests(action string) []wire.Command {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []wire.LocalRequest
-	for _, r := range f.asked {
-		if r.Action == action {
-			out = append(out, r)
+	var out []wire.Command
+	for _, c := range f.asked {
+		if c.Action == action {
+			out = append(out, c)
 		}
 	}
 	return out
@@ -114,9 +165,7 @@ func (fd fakeDoors) Dial(_ context.Context, name string) (io.ReadWriteCloser, er
 	if d == nil {
 		return nil, errors.New("no such door")
 	}
-	client, server := net.Pipe()
-	go d.serve(server)
-	return client, nil
+	return d.dial()
 }
 
 // fullHub is a stand-in for the hub that keeps every ACP message it gets, answers each with answer, and lists stations.
@@ -250,22 +299,24 @@ const appleSession = "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84"
 func str(s string) *string { return &s }
 
 // appleDoor is a presence station's door with one driven session and one background session.
-func appleDoor() *fakeDoor {
+func appleDoor(t *testing.T) *fakeDoor {
 	driven := wire.Session{SessionID: appleSession, ShortID: str("8b0c6f2e"), Name: "apple-4b19", Kind: "driven", Cwd: "/here/webapp",
 		StartedAt: "2026-12-05T09:14:01Z", Status: "idle", StatusSince: "2026-12-05T09:21:13Z", State: "idle", Clones: []wire.Clone{},
 		Driven: &wire.Driven{Agent: "claude-code", Runner: "acp", Model: str("claude-opus-5-5"), Mode: "default",
 			Modes: []wire.Mode{{ID: "default", Name: "Default"}, {ID: "plan", Name: "Plan"}}}}
 	background := wire.Session{SessionID: "d1228030-0bba-43b2-b263-4ed5e947cc88", Name: "apple-a1f3", Kind: "background", Cwd: "/here"}
 	return &fakeDoor{
+		t:     t,
 		hello: wire.Hello{Type: wire.FrameHello, Protocol: wire.LocalProtocol, Name: "apple", Boundary: wire.PresenceOnly, TokenPrefix: "Apple123"},
 		snap:  wire.Snapshot{Sessions: []wire.Session{driven, background}},
 	}
 }
 
 // connectedDoor is a connected station's door with one driven session, whose token's prefix is prefix.
-func connectedDoor(name, prefix, session string) *fakeDoor {
+func connectedDoor(t *testing.T, name, prefix, session string) *fakeDoor {
 	s := wire.Session{SessionID: session, Name: name + "-1", Kind: "driven", Cwd: "/here", Driven: &wire.Driven{Agent: "claude-code"}}
 	return &fakeDoor{
+		t:     t,
 		hello: wire.Hello{Type: wire.FrameHello, Protocol: wire.LocalProtocol, Name: name, Boundary: wire.Connected, TokenPrefix: prefix},
 		snap:  wire.Snapshot{Sessions: []wire.Session{s}},
 	}
@@ -297,7 +348,7 @@ func TestListAddsThisMachinesSessions(t *testing.T) {
 	h.stations = func(w http.ResponseWriter) {
 		_, _ = w.Write([]byte(`{"stations":[{"tokenPrefix":"Pers0nal","boundary":"connected"},{"tokenPrefix":"Apple123","boundary":"presence"}]}`))
 	}
-	doors := fakeDoors{"apple": appleDoor(), "personal": connectedDoor("personal", "Pers0nal", "p1"), "other": connectedDoor("other", "Other999", "o1")}
+	doors := fakeDoors{"apple": appleDoor(t), "personal": connectedDoor(t, "personal", "Pers0nal", "p1"), "other": connectedDoor(t, "other", "Other999", "o1")}
 	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: doors})
 	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)
 	got := listIDs(t, s.next())
@@ -320,7 +371,7 @@ func TestListAddsThisMachinesSessions(t *testing.T) {
 // When the hub's stations can't be read, a connected station's door is taken to be on the hub, and a presence station's still shows.
 func TestListLeavesConnectedStationsToTheHubWhenItsStationsAreUnknown(t *testing.T) {
 	h := newFullHub(t, hubLists)
-	doors := fakeDoors{"apple": appleDoor(), "personal": connectedDoor("personal", "Pers0nal", "p1")}
+	doors := fakeDoors{"apple": appleDoor(t), "personal": connectedDoor(t, "personal", "Pers0nal", "p1")}
 	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: doors})
 	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)
 	got := listIDs(t, s.next())
@@ -332,7 +383,7 @@ func TestListLeavesConnectedStationsToTheHubWhenItsStationsAreUnknown(t *testing
 // A door that closes at once (it doesn't let spanwire acp in) leaves only the hub's sessions, without waiting for it.
 func TestListWithoutADoorThatRefuses(t *testing.T) {
 	h := newFullHub(t, hubLists)
-	refusing := appleDoor()
+	refusing := appleDoor(t)
 	refusing.refuse = true
 	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": refusing}})
 	began := time.Now()
@@ -351,7 +402,7 @@ func TestListKeepsTheHubsRefusal(t *testing.T) {
 	h := newFullHub(t, func(msg map[string]any) any {
 		return map[string]any{"jsonrpc": "2.0", "id": msg["id"], "error": map[string]any{"code": -32000, "message": "no"}}
 	})
-	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": appleDoor()}})
+	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": appleDoor(t)}})
 	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)
 	if m := s.next(); m["error"] == nil {
 		t.Fatalf("%v", m)
@@ -362,7 +413,7 @@ func TestListKeepsTheHubsRefusal(t *testing.T) {
 func listed(t *testing.T) (*session, *fakeDoor, *fullHub) {
 	t.Helper()
 	h := newFullHub(t, hubLists)
-	d := appleDoor()
+	d := appleDoor(t)
 	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": d}})
 	s.send(`{"jsonrpc":"2.0","id":"list","method":"session/list","params":{}}`)
 	s.next()
@@ -387,19 +438,19 @@ func textOf(t *testing.T, m map[string]any) string {
 	return m["params"].(map[string]any)["update"].(map[string]any)["content"].(map[string]any)["text"].(string)
 }
 
-// session/load sends a local session's history from its door, oldest page first, answers its modes, then carries what the door pushes
-// after the history; what the history held already isn't sent twice. Nothing of it reaches the hub.
+// session/load goes to the door, which sends the history, oldest page first, answers the modes, then carries what the session says after
+// the history; what the history held already isn't sent twice. Nothing of it reaches the hub.
 func TestLoadSendsTheHistoryThenTheSessionLive(t *testing.T) {
 	s, d, h := listed(t)
-	d.answer = func(r wire.LocalRequest) wire.LocalResponse {
+	d.answer = func(c wire.Command) wire.Result {
 		var a wire.HistoryArgs
-		_ = json.Unmarshal(r.Args, &a)
+		_ = json.Unmarshal(c.Args, &a)
 		seq := int64(5)
 		page := wire.HistoryPage{Entries: []wire.HistoryEntry{{Update: mustJSON(textUpdate("agent_message_chunk", "newer"))}}, Before: str("c1"), Seq: &seq}
 		if a.Before != nil {
 			page = wire.HistoryPage{Entries: []wire.HistoryEntry{{Update: mustJSON(textUpdate("user_message_chunk", "older"))}}}
 		}
-		return wire.LocalResponse{OK: true, Result: mustJSON(page)}
+		return wire.Ok(page)
 	}
 	s.send(`{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"` + appleID + `","cwd":"/here","mcpServers":[]}}`)
 	if got := textOf(t, s.next()); got != "older" {
@@ -413,7 +464,7 @@ func TestLoadSendsTheHistoryThenTheSessionLive(t *testing.T) {
 	if answer["id"] != float64(2) || modes["currentModeId"] != "default" || len(modes["availableModes"].([]any)) != 2 {
 		t.Fatalf("%v", answer)
 	}
-	if r := d.requests(wire.ActionHistory); len(r) != 2 || !strings.Contains(string(r[0].Args), `"limit":100`) {
+	if r := d.requests(wire.ActionHistory); len(r) != 2 || !strings.Contains(string(r[0].Args), `"sessionId":"`+appleSession+`"`) {
 		t.Fatalf("%v", r)
 	}
 	d.pushACP(appleSession, 5, agentUpdate(appleSession, textUpdate("agent_message_chunk", "in the history")))
@@ -434,7 +485,7 @@ func mustJSON(v any) json.RawMessage {
 // A history the door refuses is the load's error.
 func TestLoadRefusedByTheDoor(t *testing.T) {
 	s, d, _ := listed(t)
-	d.answer = func(wire.LocalRequest) wire.LocalResponse { return wire.LocalResponse{Error: "refused: no history"} }
+	d.answer = func(wire.Command) wire.Result { return wire.Fail("refused: no history") }
 	s.send(`{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"` + appleID + `"}}`)
 	m := s.next()
 	if m["error"].(map[string]any)["message"] != "refused: no history" {
@@ -442,8 +493,8 @@ func TestLoadRefusedByTheDoor(t *testing.T) {
 	}
 }
 
-// session/prompt goes to the door as the hub's would, an acp with a session/prompt of Spanwire's own id; the turn ends when the agent
-// answers that prompt, and the station's echo of the prompt isn't shown again.
+// session/prompt goes to the door as the client wrote it, and on through the door's acp under an id of the door's; the turn ends when the
+// agent answers that prompt, and the station's echo of the prompt isn't shown again.
 func TestPromptRunsATurnThroughTheDoor(t *testing.T) {
 	s, d, h := listed(t)
 	s.send(`{"jsonrpc":"2.0","id":3,"method":"session/resume","params":{"sessionId":"` + appleID + `","cwd":"/here"}}`)
@@ -488,14 +539,14 @@ func TestPromptRunsATurnThroughTheDoor(t *testing.T) {
 // A prompt the door refuses (its filter, a stopped station) is the client's error at once; one the agent fails ends with its error.
 func TestPromptRefused(t *testing.T) {
 	s, d, _ := listed(t)
-	d.answer = func(wire.LocalRequest) wire.LocalResponse {
-		return wire.LocalResponse{Error: "refused: slash commands are off"}
-	}
+	d.answer = func(wire.Command) wire.Result { return wire.Fail("refused: slash commands are off") }
 	s.send(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"` + appleID + `","prompt":[{"type":"text","text":"/clear"}]}}`)
 	if m := s.next(); m["error"].(map[string]any)["message"] != "refused: slash commands are off" {
 		t.Fatalf("%v", m)
 	}
+	d.mu.Lock()
 	d.answer = nil
+	d.mu.Unlock()
 	s.send(`{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"` + appleID + `","prompt":[{"type":"text","text":"hi"}]}}`)
 	eventually(t, func() bool { return len(d.requests(wire.ActionACP)) == 2 })
 	var args struct {
@@ -516,12 +567,11 @@ func TestPermissionIsAskedAndAnsweredThroughTheDoor(t *testing.T) {
 	s, d, h := listed(t)
 	s.send(`{"jsonrpc":"2.0","id":3,"method":"session/resume","params":{"sessionId":"` + appleID + `"}}`)
 	s.next()
-	ask := map[string]any{"jsonrpc": "2.0", "id": 7, "method": "session/request_permission", "params": map[string]any{
+	ask := map[string]any{"jsonrpc": "2.0", "id": "1:7", "method": "session/request_permission", "params": map[string]any{
 		"sessionId": appleSession, "toolCall": map[string]any{"toolCallId": "t1", "title": "git push"},
 		"options": []any{map[string]any{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"}},
 	}}
 	d.pushACP(appleSession, 1, ask)
-	d.pushACP(appleSession, 1, ask) // pushed again (a replay): asked once
 	m := s.next()
 	params := m["params"].(map[string]any)
 	own, _ := m["id"].(string)
@@ -542,7 +592,7 @@ func TestPermissionIsAskedAndAnsweredThroughTheDoor(t *testing.T) {
 		} `json:"message"`
 	}
 	_ = json.Unmarshal(d.requests(wire.ActionACP)[0].Args, &args)
-	if string(args.Message.ID) != "7" || args.Message.Result.Outcome.OptionID != "allow-once" {
+	if string(args.Message.ID) != `"1:7"` || args.Message.Result.Outcome.OptionID != "allow-once" {
 		t.Fatalf("%s", d.requests(wire.ActionACP)[0].Args)
 	}
 	if strings.Contains(h.received(), "allow-once") || strings.Contains(h.received(), ownLocal) {
@@ -555,7 +605,7 @@ func TestPermissionCancelledStaysOpen(t *testing.T) {
 	s, d, _ := listed(t)
 	s.send(`{"jsonrpc":"2.0","id":3,"method":"session/resume","params":{"sessionId":"` + appleID + `"}}`)
 	s.next()
-	d.pushACP(appleSession, 1, map[string]any{"jsonrpc": "2.0", "id": 8, "method": "session/request_permission", "params": map[string]any{"sessionId": appleSession}})
+	d.pushACP(appleSession, 1, map[string]any{"jsonrpc": "2.0", "id": "1:8", "method": "session/request_permission", "params": map[string]any{"sessionId": appleSession}})
 	own := s.next()["id"].(string)
 	s.send(`{"jsonrpc":"2.0","id":"` + own + `","result":{"outcome":{"outcome":"cancelled"}}}`)
 	s.send(`{"jsonrpc":"2.0","id":9,"method":"session/set_mode","params":{"sessionId":"` + appleID + `","modeId":"plan"}}`)
@@ -567,8 +617,7 @@ func TestPermissionCancelledStaysOpen(t *testing.T) {
 	}
 }
 
-// session/cancel, session/set_mode and session/close go to the door; a turn still open ends cancelled on a close; session/delete isn't
-// offered for a local session.
+// session/cancel, session/close and session/delete go to the door: its acp, stop and remove.
 func TestCancelModeAndCloseGoToTheDoor(t *testing.T) {
 	s, d, h := listed(t)
 	s.send(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"` + appleID + `","prompt":[{"type":"text","text":"hi"}]}}`)
@@ -579,18 +628,14 @@ func TestCancelModeAndCloseGoToTheDoor(t *testing.T) {
 		t.Fatalf("%s", d.requests(wire.ActionACP)[1].Args)
 	}
 	s.send(`{"jsonrpc":"2.0","id":5,"method":"session/close","params":{"sessionId":"` + appleID + `"}}`)
-	first, second := s.next(), s.next()
-	if first["id"] == float64(5) {
-		first, second = second, first
-	}
-	if first["id"] != float64(4) || first["result"].(map[string]any)["stopReason"] != "cancelled" || second["id"] != float64(5) {
-		t.Fatalf("%v %v", first, second)
+	if m := s.next(); m["id"] != float64(5) || m["result"] == nil {
+		t.Fatalf("%v", m)
 	}
 	if r := d.requests(wire.ActionStop); len(r) != 1 || !strings.Contains(string(r[0].Args), appleSession) {
 		t.Fatalf("%v", r)
 	}
 	s.send(`{"jsonrpc":"2.0","id":6,"method":"session/delete","params":{"sessionId":"` + appleID + `"}}`)
-	if m := s.next(); m["error"] == nil || !strings.Contains(m["error"].(map[string]any)["message"].(string), "session/delete") {
+	if m := s.next(); m["id"] != float64(6) || m["result"] == nil || len(d.requests(wire.ActionRemove)) != 1 {
 		t.Fatalf("%v", m)
 	}
 	if strings.Contains(h.received(), appleSession) {
@@ -622,6 +667,7 @@ func TestADoorThatClosesEndsItsTurns(t *testing.T) {
 		_ = c.Close()
 	}
 	d.mu.Unlock()
+	// the door's own end of it ends too, as when the station stops
 	if m := s.next(); m["id"] != float64(4) || m["result"].(map[string]any)["stopReason"] != "cancelled" {
 		t.Fatalf("%v", m)
 	}
@@ -700,7 +746,7 @@ func TestListWhileTheHubIsAway(t *testing.T) {
 	defer h.Close()
 	never := make(chan time.Time)
 	waiting := make(chan struct{}, 1)
-	o := Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": appleDoor()},
+	o := Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": appleDoor(t)},
 		after: func(time.Duration) <-chan time.Time {
 			waiting <- struct{}{}
 			return never
@@ -718,27 +764,26 @@ func TestListWhileTheHubIsAway(t *testing.T) {
 // A request to a door that closes before it answers, or after it closed, gets errDoorClosed; one whose context ends gets that.
 func TestDoorRequestsEndWithTheDoor(t *testing.T) {
 	client, server := net.Pipe()
+	r := bufio.NewReader(server)
 	d := newDoor("apple", client, nil, DoorTimeout)
+	_, _ = r.ReadString('\n') // initialize
 	got := make(chan error, 1)
 	go func() {
-		_, err := d.request(context.Background(), wire.ActionStop, map[string]any{})
+		_, err := d.call(context.Background(), "session/close", map[string]any{})
 		got <- err
 	}()
 	// The request is written, then the door goes away without answering.
-	_, _ = bufio.NewReader(server).ReadString('\n')
+	_, _ = r.ReadString('\n')
 	_ = server.Close()
 	if err := <-got; !errors.Is(err, errDoorClosed) {
 		t.Fatal(err)
 	}
 	<-d.closed
-	if _, err := d.request(context.Background(), wire.ActionStop, map[string]any{}); !errors.Is(err, errDoorClosed) {
+	if _, err := d.call(context.Background(), "session/close", map[string]any{}); !errors.Is(err, errDoorClosed) {
 		t.Fatal(err)
 	}
-	if h, snap := d.state(); h != nil || snap != nil {
-		t.Fatal(h, snap)
-	}
-	if _, ok := d.session("x"); ok {
-		t.Fatal("a door that said nothing has no sessions")
+	if h := d.state(); h != nil {
+		t.Fatal(h)
 	}
 
 	client, server = net.Pipe()
@@ -748,11 +793,11 @@ func TestDoorRequestsEndWithTheDoor(t *testing.T) {
 	go func() { _, _ = io.Copy(io.Discard, server) }()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := d.request(ctx, wire.ActionStop, map[string]any{}); !errors.Is(err, context.Canceled) {
+	if _, err := d.call(ctx, "session/close", map[string]any{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if _, err := d.request(context.Background(), wire.ActionStop, func() {}); err == nil {
-		t.Fatal("args that aren't JSON were sent")
+	if _, err := d.call(context.Background(), "session/close", func() {}); err == nil {
+		t.Fatal("params that aren't JSON were sent")
 	}
 }
 
@@ -818,18 +863,21 @@ func TestMessagesOfASessionKeepTheirOrder(t *testing.T) {
 // A door that doesn't answer in time is the client's error, not a request left open.
 func TestASilentDoorIsAnError(t *testing.T) {
 	h := newFullHub(t, hubLists)
-	d := appleDoor()
+	d := appleDoor(t)
 	release := make(chan struct{})
+	d.server() // opened first, so it closes after release
 	t.Cleanup(func() { close(release) })
-	d.answer = func(wire.LocalRequest) wire.LocalResponse {
-		<-release
-		return wire.LocalResponse{OK: true}
+	d.answer = func(c wire.Command) wire.Result {
+		if c.Action == wire.ActionHistory {
+			<-release
+		}
+		return wire.Ok(nil)
 	}
 	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": d}, DoorTimeout: 100 * time.Millisecond})
 	s.send(`{"jsonrpc":"2.0","id":"list","method":"session/list","params":{}}`)
 	s.next()
 	s.send(`{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"` + appleID + `"}}`)
-	if m := s.next(); m["id"] != float64(2) || !strings.Contains(m["error"].(map[string]any)["message"].(string), "didn't answer history") {
+	if m := s.next(); m["id"] != float64(2) || !strings.Contains(m["error"].(map[string]any)["message"].(string), "didn't answer session/load") {
 		t.Fatalf("%v", m)
 	}
 }
@@ -837,7 +885,7 @@ func TestASilentDoorIsAnError(t *testing.T) {
 // session/list's cwd filter holds for local sessions too.
 func TestListFiltersLocalSessionsByFolder(t *testing.T) {
 	h := newFullHub(t, hubLists)
-	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": appleDoor()}})
+	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": appleDoor(t)}})
 	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{"cwd":"/here/webapp"}}`)
 	if got := listIDs(t, s.next()); got[appleID] == nil {
 		t.Fatalf("%v", got)
@@ -848,12 +896,12 @@ func TestListFiltersLocalSessionsByFolder(t *testing.T) {
 	}
 }
 
-// A connected station's door below protocol 2 names no token prefix: it is taken to be on the hub rather than shown twice.
+// A door below local protocol 4 doesn't speak ACP: it is let go, and the hub's sessions show alone.
 func TestAnOldConnectedDoorIsLeftToTheHub(t *testing.T) {
 	h := newFullHub(t, hubLists)
 	h.stations = func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"stations":[]}`)) }
-	old := connectedDoor("old", "", "o1")
-	old.hello.Protocol = 1
+	old := connectedDoor(t, "old", "", "o1")
+	old.hello.Protocol, old.old = 3, true
 	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"old": old}})
 	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)
 	if got := listIDs(t, s.next()); len(got) != 1 || got["st1~h1"] == nil {
@@ -864,9 +912,9 @@ func TestAnOldConnectedDoorIsLeftToTheHub(t *testing.T) {
 // Doors that say nothing are waited for together, and two lists at once dial a door once.
 func TestDoorsAreWaitedForTogetherAndDialledOnce(t *testing.T) {
 	h := newFullHub(t, hubLists)
-	a, b := appleDoor(), appleDoor()
+	a, b := appleDoor(t), appleDoor(t)
 	a.silent, b.silent = true, true
-	apple := appleDoor()
+	apple := appleDoor(t)
 	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"a": a, "b": b, "apple": apple}})
 	began := time.Now()
 	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)

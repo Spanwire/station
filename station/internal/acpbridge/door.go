@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -51,108 +53,109 @@ func (d SocketDoors) Dial(ctx context.Context, name string) (io.ReadWriteCloser,
 	return dialer.DialContext(ctx, "unix", filepath.Join(string(d), name+".sock"))
 }
 
-// DoorWait is how long a list waits for a door that was just dialled to say its sessions; a door that says nothing in that time is left
+// DoorWait is how long a list waits for a door that was just dialled to answer initialize; a door that says nothing in that time is left
 // out of that list.
 const DoorWait = 2 * time.Second
 
 // DoorTimeout is how long a request to a door, or a dial, may take by default before the client hears it failed.
 const DoorTimeout = 30 * time.Second
 
-// prefixProtocol is the first door protocol whose hello names the station's token prefix (Spanwire ADR 0076).
-const prefixProtocol = 2
-
 // errDoorClosed is what a request to a door gets when the door went away before it answered.
 var errDoorClosed = errors.New("the station's local door closed")
 
-// door is one connection to a station's local door: what it said last (hello, sessions), and its requests' answers by id.
+// acpProtocol is the first door protocol that speaks ACP (Spanwire #393, station ADR 0030); a door below it is left out.
+const acpProtocol = 4
+
+// door is one ACP connection to a station's local door, the station one ACP agent for its machine: what it said of itself in
+// initialize, and its answers to the bridge's requests by id. Its requests and notifications go to onMessage as they come.
 type door struct {
 	name string
 	rw   io.ReadWriteCloser
-	// onACP gets the driven sessions' messages the door pushes, in the order it pushes them.
-	onACP func(d *door, items []wire.ACPItem)
-	// timeout bounds each request.
+	// onMessage gets the door's requests and notifications (the agent's messages of the sessions this connection follows), in order.
+	onMessage func(d *door, m acp.Message)
+	// timeout bounds a request that isn't a turn, and each write.
 	timeout time.Duration
 
 	wmu sync.Mutex
 
 	mu      sync.Mutex
 	hello   *wire.Hello
-	snap    *wire.Snapshot
-	pending map[string]chan wire.LocalResponse
+	pending map[string]func(acp.Message, error)
 	seq     int
 
-	ready  chan struct{} // closed once the door said its sessions
+	ready  chan struct{} // closed once the door answered initialize
 	closed chan struct{} // closed once the connection ended
 }
 
-func newDoor(name string, rw io.ReadWriteCloser, onACP func(*door, []wire.ACPItem), timeout time.Duration) *door {
-	d := &door{name: name, rw: rw, onACP: onACP, timeout: timeout, pending: map[string]chan wire.LocalResponse{}, ready: make(chan struct{}), closed: make(chan struct{})}
+func newDoor(name string, rw io.ReadWriteCloser, onMessage func(*door, acp.Message), timeout time.Duration) *door {
+	d := &door{name: name, rw: rw, onMessage: onMessage, timeout: timeout, pending: map[string]func(acp.Message, error){},
+		ready: make(chan struct{}), closed: make(chan struct{})}
 	go d.read()
+	go d.initialize()
 	return d
 }
 
-// read takes the door's frames until the connection ends; then every request still waiting gets errDoorClosed.
+// initialize asks the door what station it is; a door that doesn't speak ACP, or refuses, is let go.
+func (d *door) initialize() {
+	ctx, cancel := context.WithTimeout(context.Background(), d.timeout)
+	defer cancel()
+	res, err := d.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{},
+		"clientInfo": map[string]any{"name": "spanwire-acp"}})
+	var r struct {
+		Meta struct {
+			Protocol    int           `json:"spanwire.app/protocol"`
+			Name        string        `json:"spanwire.app/name"`
+			Boundary    wire.Boundary `json:"spanwire.app/boundary"`
+			TokenPrefix string        `json:"spanwire.app/tokenPrefix"`
+		} `json:"_meta"`
+	}
+	if err != nil || json.Unmarshal(res, &r) != nil || r.Meta.Protocol < acpProtocol {
+		_ = d.rw.Close()
+		return
+	}
+	d.mu.Lock()
+	d.hello = &wire.Hello{Protocol: r.Meta.Protocol, Name: r.Meta.Name, Boundary: r.Meta.Boundary, TokenPrefix: r.Meta.TokenPrefix}
+	d.mu.Unlock()
+	close(d.ready)
+}
+
+// read takes the door's messages until the connection ends; then every request still waiting gets errDoorClosed. A door that greets
+// with a frame of local protocol 3 doesn't speak ACP: it is let go.
 func (d *door) read() {
 	defer d.end()
 	s := bufio.NewScanner(d.rw)
 	s.Buffer(make([]byte, 64<<10), MaxMessage)
 	for s.Scan() {
-		var head struct {
-			Type string `json:"type"`
+		m, err := acp.Parse(s.Bytes())
+		if err != nil {
+			var head struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(s.Bytes(), &head) == nil && head.Type != "" {
+				return
+			}
+			continue
 		}
-		if json.Unmarshal(s.Bytes(), &head) == nil {
-			d.frame(head.Type, s.Bytes())
+		if m.IsResponse() {
+			d.answer(m)
+			continue
 		}
-	}
-}
-
-// frame takes one frame of the door's.
-func (d *door) frame(kind string, line []byte) {
-	switch kind {
-	case wire.FrameHello:
-		var h wire.Hello
-		if json.Unmarshal(line, &h) == nil {
-			d.mu.Lock()
-			d.hello = &h
-			d.mu.Unlock()
-		}
-	case wire.FrameSessions:
-		var f wire.SessionsFrame
-		if json.Unmarshal(line, &f) == nil {
-			d.sessions(f.Snapshot)
-		}
-	case wire.FrameACP:
-		var f wire.ACPFrame
-		if json.Unmarshal(line, &f) == nil && d.onACP != nil {
-			d.onACP(d, f.Messages)
-		}
-	case wire.FrameResponse:
-		var r wire.LocalResponse
-		if json.Unmarshal(line, &r) == nil {
-			d.response(r)
+		if d.onMessage != nil {
+			d.onMessage(d, m)
 		}
 	}
 }
 
-// sessions keeps the door's session list; the first one makes the door ready.
-func (d *door) sessions(snap wire.Snapshot) {
+// answer hands a response to the request waiting on it.
+func (d *door) answer(m acp.Message) {
+	var id string
+	_ = json.Unmarshal(m.ID, &id)
 	d.mu.Lock()
-	first := d.snap == nil
-	d.snap = &snap
+	fn := d.pending[id]
+	delete(d.pending, id)
 	d.mu.Unlock()
-	if first {
-		close(d.ready)
-	}
-}
-
-// response hands a response to the request waiting on it.
-func (d *door) response(r wire.LocalResponse) {
-	d.mu.Lock()
-	ch := d.pending[r.ID]
-	delete(d.pending, r.ID)
-	d.mu.Unlock()
-	if ch != nil {
-		ch <- r
+	if fn != nil {
+		fn(m, nil)
 	}
 }
 
@@ -161,11 +164,12 @@ func (d *door) end() {
 	d.mu.Lock()
 	// Under the lock, so that no request joins pending after this.
 	close(d.closed)
-	for id, ch := range d.pending {
-		close(ch)
-		delete(d.pending, id)
-	}
+	waiting := d.pending
+	d.pending = map[string]func(acp.Message, error){}
 	d.mu.Unlock()
+	for _, fn := range waiting {
+		fn(acp.Message{}, errDoorClosed)
+	}
 }
 
 // gone says whether the connection ended.
@@ -178,7 +182,7 @@ func (d *door) gone() bool {
 	}
 }
 
-// waitReady waits until the door said its sessions, it closed, or wait passed; it says whether the door is ready.
+// waitReady waits until the door answered initialize, it closed, or wait passed; it says whether the door is ready.
 func (d *door) waitReady(ctx context.Context, wait time.Duration) bool {
 	t := time.NewTimer(wait)
 	defer t.Stop()
@@ -192,77 +196,100 @@ func (d *door) waitReady(ctx context.Context, wait time.Duration) bool {
 	return false
 }
 
-// state is what the door said last: its hello and its sessions; nil until it said both.
-func (d *door) state() (*wire.Hello, *wire.Snapshot) {
+// state is what the door said of its station in initialize; nil until it did.
+func (d *door) state() *wire.Hello {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.hello == nil || d.snap == nil {
-		return nil, nil
-	}
-	return d.hello, d.snap
+	return d.hello
 }
 
-// session is the door's session id as its last list has it.
-func (d *door) session(id string) (wire.Session, bool) {
-	_, snap := d.state()
-	if snap == nil {
-		return wire.Session{}, false
+// send writes a message to the door. A request goes under an id of the bridge's, and done gets its answer, or why there is none: the door
+// closed, or (bounded) it didn't answer in time. A notification or a response is only written.
+func (d *door) send(m acp.Message, bounded bool, done func(acp.Message, error)) error {
+	if done == nil {
+		return d.write(m)
 	}
-	for _, s := range snap.Sessions {
-		if s.SessionID == id {
-			return s, true
-		}
-	}
-	return wire.Session{}, false
-}
-
-// request carries out one of the door's actions and answers its result, or the door's refusal as an error; a door that doesn't answer
-// within its timeout is an error too.
-func (d *door) request(ctx context.Context, action string, args any) (json.RawMessage, error) {
-	ctx, cancel := context.WithTimeout(ctx, d.timeout)
-	defer cancel()
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return nil, err
-	}
-	ch := make(chan wire.LocalResponse, 1)
 	d.mu.Lock()
 	if d.gone() {
 		d.mu.Unlock()
-		return nil, errDoorClosed
+		return errDoorClosed
 	}
 	d.seq++
 	id := fmt.Sprintf("spanwire-acp-%d", d.seq)
-	d.pending[id] = ch
+	var once sync.Once
+	finish := func(r acp.Message, err error) { once.Do(func() { done(r, err) }) }
+	d.pending[id] = finish
 	d.mu.Unlock()
-	if err := d.write(wire.LocalRequest{Type: wire.FrameRequest, ID: id, Action: action, Args: raw}); err != nil {
+	m.ID = json.RawMessage(strconv.Quote(id))
+	if err := d.write(m); err != nil {
 		d.mu.Lock()
 		delete(d.pending, id)
 		d.mu.Unlock()
+		return err
+	}
+	if bounded {
+		time.AfterFunc(d.timeout, func() {
+			d.mu.Lock()
+			_, open := d.pending[id]
+			delete(d.pending, id)
+			d.mu.Unlock()
+			if open {
+				finish(acp.Message{}, fmt.Errorf("the station %s didn't answer %s within %v", d.name, m.Method, d.timeout))
+			}
+		})
+	}
+	return nil
+}
+
+// call is a request of the bridge's own to the door: its result, or the door's refusal as an error.
+func (d *door) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	m, err := acp.NewRequest(json.RawMessage(`""`), method, params)
+	if err != nil {
+		return nil, err
+	}
+	type answer struct {
+		m   acp.Message
+		err error
+	}
+	ch := make(chan answer, 1)
+	if err := d.send(m, true, func(r acp.Message, err error) { ch <- answer{r, err} }); err != nil {
 		return nil, err
 	}
 	select {
-	case r, ok := <-ch:
-		if !ok {
-			return nil, errDoorClosed
+	case a := <-ch:
+		if a.err != nil {
+			return nil, a.err
 		}
-		if !r.OK {
-			return nil, errors.New(r.Error)
+		if a.m.Error != nil {
+			return nil, errors.New(a.m.Error.Message)
 		}
-		return r.Result, nil
+		return a.m.Result, nil
 	case <-ctx.Done():
-		d.mu.Lock()
-		delete(d.pending, id)
-		d.mu.Unlock()
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("the station %s didn't answer %s within %v", d.name, action, d.timeout)
-		}
 		return nil, ctx.Err()
 	}
 }
 
-func (d *door) write(frame any) error {
-	data, err := json.Marshal(frame)
+// list is the door's session/list, in the folder cwd when it is set.
+func (d *door) list(ctx context.Context, cwd string) ([]map[string]any, error) {
+	params := map[string]any{}
+	if cwd != "" {
+		params["cwd"] = cwd
+	}
+	raw, err := d.call(ctx, "session/list", params)
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, err
+	}
+	return r.Sessions, nil
+}
+
+func (d *door) write(m acp.Message) error {
+	data, err := m.Marshal()
 	if err != nil {
 		return err
 	}
