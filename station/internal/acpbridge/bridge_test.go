@@ -197,7 +197,10 @@ func TestHubClosingAnswersOpenRequests(t *testing.T) {
 	t.Cleanup(s.Close)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	t.Cleanup(func() { _ = inW.Close(); _ = outR.Close() })
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+	})
 	go func() {
 		_ = Run(context.Background(), inR, outW, Options{Hub: s.URL, Token: token, RetryAfter: time.Hour})
 	}()
@@ -340,7 +343,10 @@ func TestReconnectEndsOnARefusedToken(t *testing.T) {
 			}
 		}))
 		var waits []time.Duration
-		after := func(d time.Duration) <-chan time.Time { waits = append(waits, d); return time.After(time.Millisecond) }
+		after := func(d time.Duration) <-chan time.Time {
+			waits = append(waits, d)
+			return time.After(time.Millisecond)
+		}
 		inR, inW := io.Pipe()
 		err := Run(context.Background(), inR, io.Discard, Options{Hub: s.URL, Token: token, RetryAfter: time.Second, after: after})
 		_ = inW.Close()
@@ -388,7 +394,10 @@ func TestALinkStillReplayingPassesAnswersOn(t *testing.T) {
 			second <- msg
 			if msg["method"] == "initialize" {
 				// The replay isn't done until the test has sent what comes meanwhile.
-				go func() { <-release; send(r.Context(), c, answerTo(msg)) }()
+				go func() {
+					<-release
+					send(r.Context(), c, answerTo(msg))
+				}()
 				continue
 			}
 			send(r.Context(), c, answerTo(msg))
@@ -397,7 +406,10 @@ func TestALinkStillReplayingPassesAnswersOn(t *testing.T) {
 	t.Cleanup(s.Close)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	t.Cleanup(func() { _ = inW.Close(); _ = outR.Close() })
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+	})
 	go func() {
 		_ = Run(context.Background(), inR, outW, Options{Hub: s.URL, Token: token, RetryAfter: time.Millisecond})
 	}()
