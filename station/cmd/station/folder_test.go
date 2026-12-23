@@ -56,9 +56,17 @@ func TestFolderCommands(t *testing.T) {
 	if out, _ := run("list", "--name", "work"); out != start+"\n" {
 		t.Fatalf("after remove: %q", out)
 	}
-	for _, args := range [][]string{{"remove", start, "--name", "work"}, {"add", filepath.Join(start, "missing"), "--name", "work"},
-		{"add", "--name", "other"}, {"list", "--bogus"}, {"move"}, {}} {
-		if _, err := run(args...); err == nil || strings.Contains(err.Error(), "\n") {
+	bad := [][]string{
+		{"remove", start, "--name", "work"},
+		{"add", filepath.Join(start, "missing"), "--name", "work"},
+		{"add", "--name", "other"},
+		{"list", "--bogus"},
+		{"move"},
+		{},
+	}
+	for _, args := range bad {
+		_, err := run(args...)
+		if err == nil || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%v: %v, want an error on one line", args, err)
 		}
 	}

@@ -63,7 +63,7 @@ func TestAddRoot(t *testing.T) {
 	if err != nil || covered != "" || dir != repo {
 		t.Fatalf("added %q covered %q: %v", dir, covered, err)
 	}
-	if want := []string{start, repo}; !reflect.DeepEqual(roots, want) {
+	if !reflect.DeepEqual(roots, []string{start, repo}) {
 		t.Fatalf("roots %v", roots)
 	}
 	after := fileFields(t, path)

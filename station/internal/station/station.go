@@ -91,9 +91,7 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 		ap = held
 	}
 	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, Folders{Path: cfgPath, Name: name}, log)
-	if cfgPath != "" {
-		go watchRoots(ctx, cfgPath, home(cfg), cfg.Roots, d.SetRoots, log)
-	}
+	followRoots(ctx, cfg, cfgPath, d, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
 	// a /clear from Remote Control or the terminal only rewrites the process's session file (ADR 0016)
 	l.Watch = func(ctx context.Context, notify func(fresh bool)) error {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/driver"
 )
 
 // Folders is what the running station needs to follow its folders (roots) as the person changes them on the
@@ -32,6 +33,13 @@ func addCommand(name string) string {
 // RootsPoll is how often the station reads its configuration file again when no file event came: the safety net
 // for a missed one.
 var RootsPoll = 30 * time.Second
+
+// followRoots keeps d's roots those of the configuration file at path, while ctx lasts; nothing without a file.
+func followRoots(ctx context.Context, cfg config.Config, path string, d *driver.Driver, log *slog.Logger) {
+	if path != "" {
+		go watchRoots(ctx, path, home(cfg), cfg.Roots, d.SetRoots, log)
+	}
+}
 
 // watchRoots calls set with the roots of the configuration file at path whenever they change, until ctx is done.
 // It watches the file's folder (station folder add replaces the file, so a watch on the file itself would end) and

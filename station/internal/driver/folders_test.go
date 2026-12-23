@@ -61,7 +61,8 @@ func TestSetRootsHoldsForNewStarts(t *testing.T) {
 		t.Fatal("the same folders asked for a snapshot")
 	}
 	st := f.d.Station()
-	if want := []string{f.root, other}; !reflect.DeepEqual(st.Roots, want) || !reflect.DeepEqual(st.Limits.Roots, want) {
+	want := []string{f.root, other}
+	if !reflect.DeepEqual(st.Roots, want) || !reflect.DeepEqual(st.Limits.Roots, want) {
 		t.Fatalf("snapshot roots %v limits %v", st.Roots, st.Limits.Roots)
 	}
 	res, err := startIn(f.d, other)
@@ -137,25 +138,35 @@ func TestOutsideFolderApproval(t *testing.T) {
 			if !slices.Equal(asked, []string{other}) {
 				t.Fatalf("asked %v", asked)
 			}
-			if c.started {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if e, _ := f.d.entry(res.SessionID); e.Folder != other {
-					t.Fatalf("started in %s", e.Folder)
-				}
-				return
-			}
-			if !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("got %v, want %q", err, c.want)
-			}
+			checkOutsideStart(t, f, res, err, other, c.started, c.want)
 		})
 	}
 	// a folder that does not exist is never asked for
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) {
-		o.OutsideFolder = func(context.Context, string) (bool, error) { t.Fatal("asked for a missing folder"); return false, nil }
+		o.OutsideFolder = func(context.Context, string) (bool, error) {
+			t.Error("asked for a missing folder")
+			return false, nil
+		}
 	})
 	if _, err := startIn(f.d, filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("started in a missing folder")
+	}
+}
+
+// checkOutsideStart checks a start outside the folders: started in folder, or refused with want.
+func checkOutsideStart(t *testing.T, f *fixture, res wire.StartResult, err error, folder string, started bool, want string) {
+	t.Helper()
+	if !started {
+		if !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("got %v, want %q", err, want)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := f.d.entry(res.SessionID)
+	if e.Folder != folder {
+		t.Fatalf("started in %s", e.Folder)
 	}
 }
