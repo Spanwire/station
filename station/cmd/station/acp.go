@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -43,4 +44,13 @@ func envOr(name, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// asStation lets the binary answer as spanwire as well (Spanwire ADR 0078): `spanwire station <command>` is `station <command>`, and
+// `spanwire acp` is `station acp`.
+func asStation(args []string) []string {
+	if len(args) > 2 && filepath.Base(args[0]) == "spanwire" && args[1] == "station" {
+		return append([]string{args[0]}, args[2:]...)
+	}
+	return args
 }

@@ -129,9 +129,9 @@ func TestRunLeavesOtherAnswersAlone(t *testing.T) {
 func TestRunRefusesWithoutAPersonsToken(t *testing.T) {
 	h := hub(t, func(map[string]any) any { return nil })
 	for _, c := range []struct{ token, want string }{
-		{"", "no token"},
-		{"sw_AgentTokenNotReal", "an agent's token"},
-		{"swp_Revoked", "refused the token"},
+		{token: "", want: "no token"},
+		{token: "sw_AgentTokenNotReal", want: "an agent's token"},
+		{token: "swp_Revoked", want: "refused the token"},
 	} {
 		err := Run(context.Background(), strings.NewReader(""), io.Discard, Options{Hub: h.URL, Token: c.token})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
