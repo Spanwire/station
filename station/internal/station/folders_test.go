@@ -169,9 +169,17 @@ func TestFollowerFollowsTheApprovals(t *testing.T) {
 	got := make(chan []string, 4)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := &follower{f: x.f, current: func() []string { return []string{x.sub, x.repo} }, set: func(r []string) { got <- r }, log: slog.New(slog.DiscardHandler), logged: map[string]bool{}}
+	// The first reload, which runs once the watch is set up, asks for the current roots: from then on only the watch
+	// (RootsPoll is far longer than the wait below) can bring the change.
+	reloaded := make(chan struct{})
+	var first sync.Once
+	current := func() []string {
+		first.Do(func() { close(reloaded) })
+		return []string{x.sub, x.repo}
+	}
+	w := &follower{f: x.f, current: current, set: func(r []string) { got <- r }, log: slog.New(slog.DiscardHandler), logged: map[string]bool{}}
 	go w.run(ctx)
-	time.Sleep(100 * time.Millisecond) // the watch is set up
+	<-reloaded
 	if err := config.RemoveFolder(x.f.Path, x.f.Home, x.f.DataDir, x.start); err != nil {
 		t.Fatal(err)
 	}
