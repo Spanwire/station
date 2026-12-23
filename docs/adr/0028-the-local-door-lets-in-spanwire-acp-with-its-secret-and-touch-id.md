@@ -10,7 +10,7 @@ decision-makers: Marcel Bruckner
 
 `spanwire acp` (Spanwire ADR 0078) is the ACP agent a person's client (Zed, JetBrains, a terminal client) starts on stdio. From Spanwire/spanwire#392 it also reads this machine's stations over their local doors, so that the sessions of `presence` and `local` stations show in the client, marked local, and never reach the hub.
 
-The door lets in only Spanwire's signed app today (ADR 0017): a peer whose code signature carries Spanwire's Team ID and the app's identifier. `spanwire acp` is the station's binary, not the app, so the door closes on it. Letting it in by its signature alone would let in anything that can start it, and the person's own agents can: they run as the same OS user and have a shell.
+This amends ADR 0017, which says only the person's signed Spanwire app gets through the door and that the person's own agents, running as the same user, can't steer sessions through it. The door lets in only Spanwire's signed app today (ADR 0017): a peer whose code signature carries Spanwire's Team ID and the app's identifier. `spanwire acp` is the station's binary, not the app, so the door closes on it. Letting it in by its signature alone would let in anything that can start it, and the person's own agents can: they run as the same OS user and have a shell.
 
 Spanwire ADR 0078 already decided the baseline (Marcel, 2026-12-22): the door is for the station's person's own OS user, as with ssh-agent; it also requires a secret from a file only that user can read (mode 0600), which `spanwire acp` reads; a driven session's environment never carries the door's address or secret; what a person points at their own door is their responsibility; sessions under a separate OS user are a later step.
 
@@ -53,6 +53,7 @@ Why not the others:
 - Good, because the secret keeps the door closed to other users and to anything that doesn't know it even where Touch ID can't be asked.
 - Good, because it reuses the station's Touch ID dialog and the door's way of closing a peer.
 - Bad, because the person confirms each time their client starts `spanwire acp`, and on a Mac without Touch ID (a Mac mini without a Magic Keyboard with Touch ID) local sessions don't show in the client at all.
+- Bad, because a prompt on every attach is frequent (clients start their agent per window or project), and frequent prompts teach a habitual tap. An agent of the same user can run `spanwire acp` itself and count on that tap: the argument ADR 0025 makes against dialogs the person didn't start themselves. Naming the asking process and its parent in the dialog helps the person notice, but it is no cure; the full answer is sessions under a separate OS user (ADR 0078's later step). Ways to soften it, for the decision: remember a confirmed client process for its lifetime, or only ask when the parent isn't a known client app (which brings back option 4's weakness).
 - Bad, because an agent that is already attached through a client the person confirmed is that client: ACP gives a client's agent no way to tell who typed a prompt. The separation is between processes, not inside a confirmed one.
 - Bad, because a new door protocol, and the secret frame, must be tested like the rest of the door.
 
@@ -63,4 +64,4 @@ The door's tests check that a peer without the secret, with a wrong one, or refu
 ## More Information
 
 - Spanwire/spanwire ADR 0078 ("Who may use the local door") is the baseline this builds on; Spanwire/spanwire#392 is the step that needs it; ADR 0017 is the door; ADR 0024 the Touch ID dialog.
-- Until this is decided, `spanwire acp` reads doors and shows their sessions (Spanwire/spanwire#392's first part), but a released door lets in only the signed app, so on a real station the client sees no local sessions yet.
+- Until this is decided, `spanwire acp` reads doors and shows their sessions (Spanwire/spanwire#392's first part), but a released door lets in nobody today: released builds carry no Team ID or app identifier, so the door closes every peer, and the client sees no local sessions yet.

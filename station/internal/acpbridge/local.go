@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +53,10 @@ type locals struct {
 	// asked are the permission requests asked of the client for a local session, by the bridge's own id.
 	asked map[string]asked
 	seq   int
+	// queues keep each session's messages from the client in order.
+	queues queues
+	// dialing is held while doors are dialled, so two lists don't dial one door twice.
+	dialing sync.Mutex
 }
 
 // followed is a local session the client follows: its door's messages for it reach the client.
@@ -74,6 +77,8 @@ type followed struct {
 
 // asked is a permission request asked of the client: whose and its id at the agent.
 type asked struct {
+	// local is the session's local ACP id, whose queue the answer joins.
+	local   string
 	door    *door
 	session string
 	id      json.RawMessage
@@ -107,28 +112,6 @@ type clientMessage struct {
 	} `json:"params"`
 	Result json.RawMessage `json:"result"`
 	Error  json.RawMessage `json:"error"`
-}
-
-// take says whether line is the locals' to handle, and handles it: a message that names a local session, or the client's answer to a
-// permission request of one. Nothing it takes reaches the hub.
-func (ls *locals) take(ctx context.Context, line []byte) bool {
-	var m clientMessage
-	if json.Unmarshal(line, &m) != nil {
-		return false
-	}
-	if m.Method == "" {
-		id := strings.Trim(string(m.ID), `"`)
-		if !strings.HasPrefix(id, ownLocal) {
-			return false
-		}
-		go ls.answered(ctx, id, m)
-		return true
-	}
-	if !strings.HasPrefix(m.Params.SessionID, LocalPrefix) {
-		return false
-	}
-	go ls.handle(ctx, m)
-	return true
 }
 
 // handle carries out one request or notification of the client for a local session, and answers it.
@@ -394,7 +377,7 @@ func (ls *locals) ask(f *followed, m agentMessage) [][]byte {
 	f.asked[string(m.ID)] = true
 	ls.seq++
 	own := fmt.Sprintf("%s%d", ownLocal, ls.seq)
-	ls.asked[own] = asked{door: f.door, session: f.session, id: m.ID}
+	ls.asked[own] = asked{local: f.id, door: f.door, session: f.session, id: m.ID}
 	params := map[string]any{"sessionId": f.id, "toolCall": m.Params.ToolCall, "options": m.Params.Options}
 	data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": own, "method": "session/request_permission", "params": params})
 	return [][]byte{data}
@@ -463,181 +446,6 @@ func (ls *locals) doorGone(d *door) {
 		ls.drop(id)
 	}
 }
-
-// connect dials every door not connected yet and waits for each to say its sessions; a door that is gone is let go.
-func (ls *locals) connect(ctx context.Context) []*door {
-	doors := ls.b.o.Doors
-	var all []*door
-	for _, name := range doors.List() {
-		ls.mu.Lock()
-		d := ls.doors[name]
-		ls.mu.Unlock()
-		if d == nil || d.gone() {
-			rw, err := doors.Dial(ctx, name)
-			if err != nil {
-				continue
-			}
-			d = newDoor(name, rw, ls.fromDoor)
-			ls.mu.Lock()
-			ls.doors[name] = d
-			ls.mu.Unlock()
-			go func() {
-				<-d.closed
-				ls.doorGone(d)
-			}()
-		}
-		all = append(all, d)
-	}
-	var ready []*door
-	for _, d := range all {
-		if d.waitReady(ctx, DoorWait) {
-			ready = append(ready, d)
-		}
-	}
-	return ready
-}
-
-// close ends every door's connection.
-func (ls *locals) close() {
-	ls.mu.Lock()
-	defer ls.mu.Unlock()
-	for _, d := range ls.doors {
-		_ = d.rw.Close()
-	}
-}
-
-// list answers the client's session/list: the hub's sessions (hub, the hub's answer; nil while the hub can't be reached) and this
-// machine's doors' driven sessions, marked local. A connected station the hub shows already is left out here, so each session shows once.
-func (ls *locals) list(ctx context.Context, id json.RawMessage, hub []byte) {
-	var whole map[string]any
-	if hub == nil || json.Unmarshal(hub, &whole) != nil {
-		whole = map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessions": []any{}}}
-	}
-	result, ok := whole["result"].(map[string]any)
-	if !ok {
-		// The hub refused the list: its refusal stands.
-		ls.b.write(hub)
-		return
-	}
-	sessions, _ := result["sessions"].([]any)
-	doors := ls.connect(ctx)
-	var onHub map[string]wire.Boundary
-	if hub != nil && needsHub(doors) {
-		onHub = ls.hubStations(ctx)
-	}
-	for _, d := range doors {
-		h, snap := d.state()
-		if h == nil || shownByHub(*h, hub != nil, onHub) {
-			continue
-		}
-		for _, s := range snap.Sessions {
-			if s.Kind == "driven" && s.Driven != nil {
-				sessions = append(sessions, ls.info(d.name, *h, s))
-			}
-		}
-	}
-	result["sessions"] = sessions
-	data, err := json.Marshal(whole)
-	if err != nil {
-		ls.b.write(hub)
-		return
-	}
-	ls.b.write(data)
-}
-
-// needsHub says whether any door is a connected station's, which the hub may show already.
-func needsHub(doors []*door) bool {
-	for _, d := range doors {
-		if h, _ := d.state(); h != nil && h.Boundary == wire.Connected {
-			return true
-		}
-	}
-	return false
-}
-
-// shownByHub says whether a door's sessions come from the hub already: a connected station the hub lists by its token's prefix (Spanwire
-// ADR 0076). When the hub's stations couldn't be read (onHub nil) but its list could, a connected station is taken to be there; a presence
-// or local station's sessions never are.
-func shownByHub(h wire.Hello, hubListed bool, onHub map[string]wire.Boundary) bool {
-	if h.Boundary != wire.Connected || !hubListed {
-		return false
-	}
-	if onHub == nil {
-		return true
-	}
-	b, ok := onHub[h.TokenPrefix]
-	return ok && h.TokenPrefix != "" && b == wire.Connected
-}
-
-// hubStations are the person's stations on the hub, by token prefix, with their boundary; nil when the hub doesn't answer.
-func (ls *locals) hubStations(ctx context.Context) map[string]wire.Boundary {
-	ctx, cancel := context.WithTimeout(ctx, stationsWait)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(ls.b.o.Hub, "/")+StationsPath, nil)
-	if err != nil {
-		return nil
-	}
-	req.Header.Set("Authorization", "Bearer "+ls.b.o.Token)
-	client := ls.b.o.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer res.Body.Close()
-	var body struct {
-		Stations []struct {
-			TokenPrefix string        `json:"tokenPrefix"`
-			Boundary    wire.Boundary `json:"boundary"`
-		} `json:"stations"`
-	}
-	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&body) != nil {
-		return nil
-	}
-	out := make(map[string]wire.Boundary, len(body.Stations))
-	for _, s := range body.Stations {
-		out[s.TokenPrefix] = s.Boundary
-	}
-	return out
-}
-
-// info is a door's session as an entry of session/list: marked local, its station named in the title as the hub's are.
-func (ls *locals) info(doorName string, h wire.Hello, s wire.Session) map[string]any {
-	title := s.SessionID
-	for _, t := range []*string{s.Title, strPtr(s.Name), s.FirstRequest, s.ShortID} {
-		if t != nil && *t != "" {
-			title = *t
-			break
-		}
-	}
-	updated := s.StatusSince
-	if updated == "" {
-		updated = s.StartedAt
-	}
-	cwd := s.Cwd
-	if cwd == "" || !ls.b.o.Exists(cwd) {
-		cwd = ls.b.o.Home
-	}
-	return map[string]any{
-		"sessionId": LocalID(doorName, s.SessionID),
-		"cwd":       cwd,
-		"title":     fmt.Sprintf("%s · %s (this machine)", title, h.Name),
-		"updatedAt": updated,
-		"_meta": map[string]any{
-			MetaLocal:              true,
-			MetaBoundary:           h.Boundary,
-			"spanwire.app/station": h.Name,
-			"spanwire.app/state":   s.State,
-			"spanwire.app/stopped": s.Status == "stopped",
-			"spanwire.app/model":   s.Model,
-			"spanwire.app/folder":  s.Cwd,
-		},
-	}
-}
-
-func strPtr(s string) *string { return &s }
 
 // update is a session/update notification for the client.
 func update(id string, u json.RawMessage) []byte {

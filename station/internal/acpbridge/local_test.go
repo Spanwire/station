@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -28,6 +29,8 @@ type fakeDoor struct {
 	answer func(r wire.LocalRequest) wire.LocalResponse
 	// refuse closes every connection at once, as a door closes a peer it doesn't let in.
 	refuse bool
+	// silent says nothing first, as a door that hangs.
+	silent bool
 
 	mu    sync.Mutex
 	asked []wire.LocalRequest
@@ -42,8 +45,10 @@ func (f *fakeDoor) serve(c net.Conn) {
 	f.mu.Lock()
 	f.conns = append(f.conns, c)
 	f.mu.Unlock()
-	f.push(f.hello)
-	f.push(wire.SessionsFrame{Type: wire.FrameSessions, Snapshot: f.snap})
+	if !f.silent {
+		f.push(f.hello)
+		f.push(wire.SessionsFrame{Type: wire.FrameSessions, Snapshot: f.snap})
+	}
 	s := bufio.NewScanner(c)
 	s.Buffer(make([]byte, 64<<10), MaxMessage)
 	for s.Scan() {
@@ -713,7 +718,7 @@ func TestListWhileTheHubIsAway(t *testing.T) {
 // A request to a door that closes before it answers, or after it closed, gets errDoorClosed; one whose context ends gets that.
 func TestDoorRequestsEndWithTheDoor(t *testing.T) {
 	client, server := net.Pipe()
-	d := newDoor("apple", client, nil)
+	d := newDoor("apple", client, nil, DoorTimeout)
 	got := make(chan error, 1)
 	go func() {
 		_, err := d.request(context.Background(), wire.ActionStop, map[string]any{})
@@ -738,7 +743,7 @@ func TestDoorRequestsEndWithTheDoor(t *testing.T) {
 
 	client, server = net.Pipe()
 	defer server.Close()
-	d = newDoor("apple", client, nil)
+	d = newDoor("apple", client, nil, DoorTimeout)
 	defer client.Close()
 	go func() { _, _ = io.Copy(io.Discard, server) }()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -748,5 +753,121 @@ func TestDoorRequestsEndWithTheDoor(t *testing.T) {
 	}
 	if _, err := d.request(context.Background(), wire.ActionStop, func() {}); err == nil {
 		t.Fatal("args that aren't JSON were sent")
+	}
+}
+
+// A line that names a local session but can't be read for sure as one message for it is refused to the client, never sent to the hub:
+// a type that doesn't fit, a batch, a second spelling of sessionId. A hub session's prompt that merely mentions local~ still goes there.
+func TestLinesThatCantBeReadForSureAreRefused(t *testing.T) {
+	s, d, h := listed(t)
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/set_mode","params":{"sessionId":"` + appleID + `","modeId":5}}`)
+	if m := s.next(); m["id"] != float64(1) || m["error"].(map[string]any)["message"] != refusedLine {
+		t.Fatalf("%v", m)
+	}
+	s.send(`[{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"` + appleID + `","prompt":[{"type":"text","text":"secret"}]}}]`)
+	if m := s.next(); m["id"] != nil || m["error"].(map[string]any)["message"] != refusedLine {
+		t.Fatalf("%v", m)
+	}
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"` + appleID + `","SessionID":"st1~h1","prompt":[{"type":"text","text":"secret"}]}}`)
+	if m := s.next(); m["id"] != float64(3) || m["error"].(map[string]any)["message"] != refusedLine {
+		t.Fatalf("%v", m)
+	}
+	s.send(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"st1~h1","prompt":[{"type":"text","text":"about local~ ids"}]}}`)
+	if m := s.next(); m["id"] != float64(4) || m["result"] == nil {
+		t.Fatalf("%v", m)
+	}
+	if got := h.received(); strings.Contains(got, "secret") || strings.Contains(got, `"sessionId":"local~`) {
+		t.Fatalf("the hub got a local line: %s", got)
+	}
+	if len(d.requests(wire.ActionACP)) != 0 {
+		t.Fatalf("the door got a refused line: %v", d.requests(wire.ActionACP))
+	}
+}
+
+// A session's messages reach its door in the order the client sent them: a cancel never overtakes its prompt.
+func TestMessagesOfASessionKeepTheirOrder(t *testing.T) {
+	s, d, _ := listed(t)
+	const n = 20
+	for i := 0; i < n; i++ {
+		s.send(`{"jsonrpc":"2.0","id":` + fmt.Sprint(100+i) + `,"method":"session/prompt","params":{"sessionId":"` + appleID + `","prompt":[{"type":"text","text":"hi"}]}}`)
+		s.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"` + appleID + `"}}`)
+	}
+	eventually(t, func() bool { return len(d.requests(wire.ActionACP)) == 2*n })
+	for i, r := range d.requests(wire.ActionACP) {
+		want := "session/prompt"
+		if i%2 == 1 {
+			want = "session/cancel"
+		}
+		if !strings.Contains(string(r.Args), `"`+want+`"`) {
+			t.Fatalf("%d: %s, want %s", i, r.Args, want)
+		}
+	}
+}
+
+// A door that doesn't answer in time is the client's error, not a request left open.
+func TestASilentDoorIsAnError(t *testing.T) {
+	h := newFullHub(t, hubLists)
+	d := appleDoor()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	d.answer = func(wire.LocalRequest) wire.LocalResponse {
+		<-release
+		return wire.LocalResponse{OK: true}
+	}
+	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": d}, DoorTimeout: 100 * time.Millisecond})
+	s.send(`{"jsonrpc":"2.0","id":"list","method":"session/list","params":{}}`)
+	s.next()
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"` + appleID + `"}}`)
+	if m := s.next(); m["id"] != float64(2) || !strings.Contains(m["error"].(map[string]any)["message"].(string), "didn't answer history") {
+		t.Fatalf("%v", m)
+	}
+}
+
+// session/list's cwd filter holds for local sessions too.
+func TestListFiltersLocalSessionsByFolder(t *testing.T) {
+	h := newFullHub(t, hubLists)
+	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"apple": appleDoor()}})
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{"cwd":"/here/webapp"}}`)
+	if got := listIDs(t, s.next()); got[appleID] == nil {
+		t.Fatalf("%v", got)
+	}
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"session/list","params":{"cwd":"/elsewhere"}}`)
+	if got := listIDs(t, s.next()); got[appleID] != nil {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A connected station's door below protocol 2 names no token prefix: it is taken to be on the hub rather than shown twice.
+func TestAnOldConnectedDoorIsLeftToTheHub(t *testing.T) {
+	h := newFullHub(t, hubLists)
+	h.stations = func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"stations":[]}`)) }
+	old := connectedDoor("old", "", "o1")
+	old.hello.Protocol = 1
+	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"old": old}})
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)
+	if got := listIDs(t, s.next()); len(got) != 1 || got["st1~h1"] == nil {
+		t.Fatalf("%v", got)
+	}
+}
+
+// Doors that say nothing are waited for together, and two lists at once dial a door once.
+func TestDoorsAreWaitedForTogetherAndDialledOnce(t *testing.T) {
+	h := newFullHub(t, hubLists)
+	a, b := appleDoor(), appleDoor()
+	a.silent, b.silent = true, true
+	apple := appleDoor()
+	s := start(t, Options{Hub: h.URL, Token: token, Home: "/home/you", Exists: here, Doors: fakeDoors{"a": a, "b": b, "apple": apple}})
+	began := time.Now()
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"session/list","params":{}}`)
+	s.next()
+	s.next()
+	if took := time.Since(began); took >= 2*DoorWait {
+		t.Fatalf("took %v", took)
+	}
+	apple.mu.Lock()
+	defer apple.mu.Unlock()
+	if len(apple.conns) != 1 {
+		t.Fatalf("dialled %d times", len(apple.conns))
 	}
 }
