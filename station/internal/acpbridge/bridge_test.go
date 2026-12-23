@@ -551,3 +551,14 @@ func TestBackoffGrowsAcrossDrops(t *testing.T) {
 		t.Errorf("after a link that held: wait %v, next %v", wait, next)
 	}
 }
+
+// TestJitterStaysWithinRetryMax: a wait with its jitter never goes past RetryMax, the longest wait the docs promise, nor below half of it.
+func TestJitterStaysWithinRetryMax(t *testing.T) {
+	for _, d := range []time.Duration{time.Second, RetryMax / 2, RetryMax} {
+		for range 1000 {
+			if w := jitter(d); w > RetryMax || w < d/2 {
+				t.Fatalf("jitter(%v) = %v, want within [%v, %v]", d, w, d/2, RetryMax)
+			}
+		}
+	}
+}
