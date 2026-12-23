@@ -16,20 +16,17 @@ func TestACPCmdTakesTheToken(t *testing.T) {
 	}
 	t.Setenv("SPANWIRE_TOKEN", "")
 	t.Setenv("SPANWIRE_HUB", "http://127.0.0.1:1")
-	for _, c := range []struct {
-		args []string
-		want string
-	}{
-		{args: nil, want: "no token"},
-		{args: []string{"--token-file", agentToken}, want: "an agent's token"},
-		{args: []string{"--token-file", filepath.Join(dir, "missing")}, want: "the token file"},
-		{args: []string{"--nope"}, want: "not defined"},
-	} {
-		err := acpCmd(c.args, strings.NewReader(""), &strings.Builder{})
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%v: %v, want %q", c.args, err, c.want)
+	refused := func(want string, args ...string) {
+		t.Helper()
+		err := acpCmd(args, strings.NewReader(""), &strings.Builder{})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v, want %q", args, err, want)
 		}
 	}
+	refused("no token")
+	refused("an agent's token", "--token-file", agentToken)
+	refused("the token file", "--token-file", filepath.Join(dir, "missing"))
+	refused("not defined", "--nope")
 }
 
 func TestEnvOr(t *testing.T) {

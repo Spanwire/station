@@ -100,14 +100,14 @@ func TestResolveConfigDir(t *testing.T) {
 
 // The binary answers as spanwire too (Spanwire ADR 0078): `spanwire station <command>` is `station <command>`, and the rest is unchanged.
 func TestAsStation(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{in: "/usr/bin/spanwire station status", want: "/usr/bin/spanwire status"},
-		{in: "/usr/bin/spanwire acp", want: "/usr/bin/spanwire acp"},
-		{in: "/usr/bin/station station status", want: "/usr/bin/station station status"},
-		{in: "spanwire station", want: "spanwire station"},
-	} {
-		if got := strings.Join(asStation(strings.Fields(c.in)), " "); got != c.want {
-			t.Errorf("%v: %v", c.in, got)
+	answers := func(in, want string) {
+		t.Helper()
+		if got := strings.Join(asStation(strings.Fields(in)), " "); got != want {
+			t.Errorf("%v: %v", in, got)
 		}
 	}
+	answers("/usr/bin/spanwire station status", "/usr/bin/spanwire status")
+	answers("/usr/bin/spanwire acp", "/usr/bin/spanwire acp")
+	answers("/usr/bin/station station status", "/usr/bin/station station status")
+	answers("spanwire station", "spanwire station")
 }

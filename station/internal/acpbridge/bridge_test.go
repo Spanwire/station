@@ -128,16 +128,16 @@ func TestRunLeavesOtherAnswersAlone(t *testing.T) {
 // Without a token, with an agent's, or with one the hub refuses, the bridge says what to do instead of connecting.
 func TestRunRefusesWithoutAPersonsToken(t *testing.T) {
 	h := hub(t, func(map[string]any) any { return nil })
-	for _, c := range []struct{ token, want string }{
-		{token: "", want: "no token"},
-		{token: "sw_AgentTokenNotReal", want: "an agent's token"},
-		{token: "swp_Revoked", want: "refused the token"},
-	} {
-		err := Run(context.Background(), strings.NewReader(""), io.Discard, Options{Hub: h.URL, Token: c.token})
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%q: %v", c.token, err)
+	refused := func(token, want string) {
+		t.Helper()
+		err := Run(context.Background(), strings.NewReader(""), io.Discard, Options{Hub: h.URL, Token: token})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", token, err)
 		}
 	}
+	refused("", "no token")
+	refused("sw_AgentTokenNotReal", "an agent's token")
+	refused("swp_Revoked", "refused the token")
 }
 
 // The hub's address becomes its ACP endpoint's WebSocket address; anything but http(s) is refused.
