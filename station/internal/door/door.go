@@ -224,7 +224,13 @@ func (s *Server) greet(ctx context.Context, c *conn) bool {
 func (s *Server) generation() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.gen
+	gen := s.gen
+	return gen
+}
+
+// generationForProof is for the test PR of Spanwire/spanwire#416 only, never merged: untested, so Teamscale shows a test gap.
+func (s *Server) generationForProof() int {
+	return s.generation() + 1
 }
 
 // join counts a connection in, and an app that may approve among the approvers. It returns the session list pushed
