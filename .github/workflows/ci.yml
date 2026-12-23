@@ -86,22 +86,25 @@ jobs:
     env:
       TEAMSCALE_ACCESS_KEY: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
     steps:
-      - if: needs.unit-tests.result == 'success'
+      - id: unit
+        if: needs.unit-tests.result == 'success'
         uses: actions/cache/restore@v4
         with:
           path: station/coverage.out
           key: coverage-unit-${{ github.run_id }}-${{ github.run_attempt }}
           fail-on-cache-miss: true
-      - if: needs.macos-door.result == 'success'
+      - id: macos
+        if: ${{ !cancelled() && needs.macos-door.result == 'success' }}
         uses: actions/cache/restore@v4
         with:
           path: station/coverage-macos.out
           key: coverage-macos-${{ github.run_id }}-${{ github.run_attempt }}
           enableCrossOsArchive: true
           fail-on-cache-miss: true
+      # Each upload only after its own restore: a cache miss fails the job and is the first error in its log.
       # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale never sees.
       - name: Upload Unit Tests
-        if: ${{ !cancelled() && env.TEAMSCALE_ACCESS_KEY != '' && needs.unit-tests.result == 'success' }}
+        if: ${{ !cancelled() && env.TEAMSCALE_ACCESS_KEY != '' && steps.unit.outcome == 'success' }}
         uses: cqse/teamscale-upload-action@dfded2cf52aeef4c12bc25442b773a24bf58533e # v2.11.2
         with:
           server: https://teamscale.marceltov.de/
@@ -114,7 +117,7 @@ jobs:
           revision: ${{ github.event.pull_request.head.sha || github.sha }}
           message: Unit Tests coverage from ${{ github.workflow }} run ${{ github.run_id }}
       - name: Upload Door on macOS
-        if: ${{ !cancelled() && env.TEAMSCALE_ACCESS_KEY != '' && needs.macos-door.result == 'success' }}
+        if: ${{ !cancelled() && env.TEAMSCALE_ACCESS_KEY != '' && steps.macos.outcome == 'success' }}
         uses: cqse/teamscale-upload-action@dfded2cf52aeef4c12bc25442b773a24bf58533e # v2.11.2
         with:
           server: https://teamscale.marceltov.de/
