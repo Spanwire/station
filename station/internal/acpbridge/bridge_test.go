@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -156,5 +158,17 @@ func TestEndpoint(t *testing.T) {
 		if _, err := Endpoint(bad); err == nil {
 			t.Errorf("%q taken", bad)
 		}
+	}
+}
+
+// The default check says whether a folder exists here: a folder does, a file or a missing path doesn't.
+func TestExists(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(dir) || exists(file) || exists(filepath.Join(dir, "missing")) {
+		t.Errorf("dir %v, file %v, missing %v", exists(dir), exists(file), exists(filepath.Join(dir, "missing")))
 	}
 }
