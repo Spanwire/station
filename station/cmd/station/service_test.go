@@ -99,6 +99,10 @@ type installFixture struct {
 
 func newInstallFixture(t *testing.T) installFixture {
 	t.Helper()
+	asRoot, inside := root, inSession
+	root = func() bool { return false }      // the data dir under HOME, never a shared /var/lib
+	inSession = func() bool { return false } // the tests may run in a session a station started
+	t.Cleanup(func() { root, inSession = asRoot, inside })
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("STATION_TOKEN", "sta_0123456789abcdef")

@@ -130,7 +130,8 @@ func main() {
 	}
 }
 
-func root() bool { return os.Geteuid() == 0 }
+// root says whether the station runs as root; a variable so tests run as a user wherever they run.
+var root = func() bool { return os.Geteuid() == 0 }
 
 func home() string {
 	h, err := os.UserHomeDir()
@@ -312,10 +313,14 @@ func install(args []string, out io.Writer) error {
 	if old, err := config.Load(*cfgPath, home()); err == nil && old.Approve && !cfg.Approve {
 		fmt.Fprintln(out, "warning: approve was on and is now off: named sessions get their agents' tokens and send without asking you. Install again with --approve to keep it.")
 	}
+	approved, err := installApproved(*name, *cfgPath, cfg)
+	if err != nil {
+		return err
+	}
 	if err := config.Save(*cfgPath, cfg); err != nil {
 		return err
 	}
-	if err := config.WriteApproved(cfg.DataDir, cfg.Roots); err != nil { // installing is the person's approval
+	if err := config.WriteApproved(cfg.DataDir, approved); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "saved %s (readable only by you)\n", *cfgPath)
