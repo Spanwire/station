@@ -106,9 +106,10 @@ func setup(t *testing.T, script fakeagent.Script, allowBypass bool, opts ...func
 	_ = os.MkdirAll(f.root, 0o755)
 	exe, _ := os.Executable()
 	sc, _ := json.Marshal(script)
-	runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{f.root}, AllowBypass: allowBypass,
+	live := agent.NewRoots([]string{f.root}) // shared with the driver, as the station does: SetRoots reaches the runner
+	runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{f.root}, LiveRoots: live, AllowBypass: allowBypass,
 		Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log, fakeagent.EnvScript + "=" + string(sc)}}, f.sp)
-	o := Options{Registry: f.reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{f.root},
+	o := Options{Registry: f.reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{f.root}, LiveRoots: live,
 		AllowBypass: allowBypass, History: streamjson.TranscriptHistory(base), Spawner: f.sp, Post: f.post, Tokens: f.tokens}
 	for _, opt := range opts {
 		opt(&o)

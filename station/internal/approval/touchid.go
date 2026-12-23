@@ -23,3 +23,16 @@ func (TouchID) Approve(ctx context.Context, r Request) (bool, error) {
 	}
 	return touchID(ctx, reason)
 }
+
+// DeviceOwner asks the device's owner in the system's dialog: Touch ID, or else the login password, so a Mac without
+// Touch ID can answer too. Unavailable where there is no such dialog (not macOS, no screen to show it on) and for a
+// reason the dialog wouldn't show in full.
+type DeviceOwner struct{}
+
+func (DeviceOwner) Approve(ctx context.Context, r Request) (bool, error) {
+	reason := r.Reason()
+	if len([]rune(reason)) > MaxReason {
+		return false, fmt.Errorf("%w: too long for the dialog", ErrUnavailable)
+	}
+	return deviceOwner(ctx, reason)
+}
