@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -118,10 +119,18 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	if err != nil {
 		return err
 	}
+	l.ready = true
 	lines := make(chan []byte)
 	read := make(chan error, 1)
 	go func() { read <- readLines(ctx, in, lines) }()
+	return b.carry(ctx, l, lines, read)
+}
+
+// carry runs the bridge on its first link until in ends: a link that ends is dialled again, and lines that come while none is ready are
+// refused.
+func (b *bridge) carry(ctx context.Context, l *link, lines <-chan []byte, read <-chan error) error {
 	redialed := make(chan dialed, 1)
+	backoff := b.o.RetryAfter
 	for {
 		var msgs <-chan []byte
 		var ended <-chan error
@@ -130,12 +139,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 		}
 		select {
 		case line := <-lines:
-			if l != nil && b.send(ctx, l, line) != nil {
-				l.close()
-			}
-			if l == nil {
-				b.refuse(line)
-			}
+			b.fromClient(ctx, l, line)
 		case err := <-read:
 			if l != nil {
 				_ = l.c.Close(websocket.StatusNormalClosure, "")
@@ -145,15 +149,42 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 			b.fromHub(ctx, l, data)
 		case <-ended:
 			b.answerOpen()
+			var wait time.Duration
+			wait, backoff = b.next(l, backoff)
 			l = nil
-			go func() { redialed <- b.redial(ctx) }()
+			go func() { redialed <- b.redial(ctx, wait, backoff) }()
 		case d := <-redialed:
 			if d.err != nil {
 				return d.err
 			}
-			l = d.l
+			l, backoff = d.l, d.backoff
 			b.replay(ctx, l)
 		}
+	}
+}
+
+// next is how long to wait before dialling again after l ended, and the backoff after that: it grows across drops, so a hub that keeps
+// failing isn't dialled once a second by every client, and starts over only after a link that held for RetryMax.
+func (b *bridge) next(l *link, backoff time.Duration) (time.Duration, time.Duration) {
+	if time.Since(l.opened) >= RetryMax {
+		backoff = b.o.RetryAfter
+	}
+	return jitter(backoff), min(2*backoff, RetryMax)
+}
+
+// jitter spreads a wait over half to one and a half of it, so the clients a hub deploy drops don't all come back at once.
+func jitter(d time.Duration) time.Duration {
+	return d/2 + rand.N(d)
+}
+
+// fromClient carries one of the client's lines to the hub, or refuses it while no link is ready.
+func (b *bridge) fromClient(ctx context.Context, l *link, line []byte) {
+	if l == nil || !l.ready {
+		b.refuse(line)
+		return
+	}
+	if b.send(ctx, l, line) != nil {
+		l.close()
 	}
 }
 
@@ -176,6 +207,9 @@ func readLines(ctx context.Context, in io.Reader, lines chan<- []byte) error {
 
 // link is one WebSocket connection to the hub: what it reads arrives on msgs, and ended closes when it is gone.
 type link struct {
+	opened time.Time
+	// ready is false while a new link replays the client's initialize and sessions: what the client sends meanwhile is refused.
+	ready  bool
 	c      *websocket.Conn
 	msgs   chan []byte
 	ended  chan error
@@ -185,8 +219,9 @@ type link struct {
 func (l *link) close() { l.c.CloseNow() }
 
 type dialed struct {
-	l   *link
-	err error
+	l       *link
+	err     error
+	backoff time.Duration
 }
 
 // dial opens a link; a token the hub refuses is an error of its own, which redial doesn't retry.
@@ -206,7 +241,7 @@ func (b *bridge) dial(ctx context.Context) (*link, error) {
 	}
 	c.SetReadLimit(MaxMessage)
 	lctx, cancel := context.WithCancel(ctx)
-	l := &link{c: c, msgs: make(chan []byte), ended: make(chan error, 1), cancel: cancel}
+	l := &link{opened: time.Now(), c: c, msgs: make(chan []byte), ended: make(chan error, 1), cancel: cancel}
 	go l.read(lctx)
 	go keepAlive(lctx, c, b.o.PingEvery)
 	return l, nil
@@ -236,9 +271,8 @@ func (e refusedError) Error() string { return string(e) }
 
 func refused(msg string) error { return refusedError(msg) }
 
-// redial dials until a link opens, waiting twice as long after each failure up to RetryMax; a refused token ends it.
-func (b *bridge) redial(ctx context.Context) dialed {
-	wait := b.o.RetryAfter
+// redial waits, then dials until a link opens, the backoff doubling after each failure up to RetryMax; a refused token ends it.
+func (b *bridge) redial(ctx context.Context, wait, backoff time.Duration) dialed {
 	for {
 		select {
 		case <-ctx.Done():
@@ -248,9 +282,9 @@ func (b *bridge) redial(ctx context.Context) dialed {
 		l, err := b.dial(ctx)
 		var r refusedError
 		if err == nil || errors.As(err, &r) {
-			return dialed{l: l, err: err}
+			return dialed{l: l, err: err, backoff: backoff}
 		}
-		wait = min(2*wait, RetryMax)
+		wait, backoff = jitter(backoff), min(2*backoff, RetryMax)
 	}
 }
 
@@ -369,7 +403,7 @@ func (b *bridge) fromHub(ctx context.Context, l *link, data []byte) {
 		return
 	}
 	if e.Method == "" && strings.HasPrefix(strings.Trim(string(e.ID), `"`), ownID) {
-		b.ownAnswer(ctx, l, strings.Trim(string(e.ID), `"`))
+		b.ownAnswer(ctx, l, strings.Trim(string(e.ID), `"`), len(e.Error) > 0)
 		return
 	}
 	if e.Method == "session/update" && e.Params.Update.SessionUpdate == "session_info_update" {
@@ -405,11 +439,10 @@ func (b *bridge) answered(e envelope, data []byte) []byte {
 
 // replay sends the client's initialize again on a new link; its answer resumes the sessions (ownAnswer).
 func (b *bridge) replay(ctx context.Context, l *link) {
-	if b.initialize == nil {
-		return
-	}
 	var whole map[string]any
-	if json.Unmarshal(b.initialize, &whole) != nil {
+	if b.initialize == nil || json.Unmarshal(b.initialize, &whole) != nil {
+		// Nothing to replay: the client hadn't initialized yet.
+		l.ready = true
 		return
 	}
 	whole["id"] = ownID + "initialize"
@@ -417,22 +450,35 @@ func (b *bridge) replay(ctx context.Context, l *link) {
 }
 
 // ownAnswer takes the answer to one of the bridge's own requests: after initialize the sessions are resumed, after a resume the client
-// learns that what happened meanwhile is missing.
-func (b *bridge) ownAnswer(ctx context.Context, l *link, id string) {
-	if id != ownID+"initialize" {
-		if s, ok := b.resuming[id]; ok {
-			delete(b.resuming, id)
+// learns that what happened meanwhile is missing, and a session the hub refused to resume is let go. The link is ready once all answered.
+func (b *bridge) ownAnswer(ctx context.Context, l *link, id string, failed bool) {
+	if id == ownID+"initialize" {
+		b.resumeAll(ctx, l)
+	} else if s, ok := b.resuming[id]; ok {
+		delete(b.resuming, id)
+		if failed {
+			// Gone, or no longer the person's: the client hears so when it next uses it.
+			delete(b.sessions, s)
+		} else {
 			b.missed(s)
 		}
-		return
 	}
+	if len(b.resuming) == 0 {
+		l.ready = true
+	}
+}
+
+// resumeAll resumes every session the client opened, a started new thread under its new~ id; one never prompted is gone, which the
+// client hears once.
+func (b *bridge) resumeAll(ctx context.Context, l *link) {
 	b.resuming = map[string]string{}
 	for s, k := range b.sessions {
 		target, meta := s, map[string]any{}
 		if strings.HasPrefix(s, "new~") {
 			if k.started == "" {
-				// A thread never prompted lived only in the hub's connection: it is gone, and the client hears so.
+				// A thread never prompted lived only in the hub's connection.
 				b.missed(s)
+				delete(b.sessions, s)
 				continue
 			}
 			target, meta = k.started, map[string]any{MetaAs: s}
