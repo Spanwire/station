@@ -190,7 +190,7 @@ func (d *Driver) Station() *wire.DrivenStation {
 	defer d.mu.Unlock()
 	set, lim := d.current(), d.limits()
 	return &wire.DrivenStation{AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
-		StopIdleAfterMinutes: set.StopIdleAfterMinutes, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
+		StopIdleAfterMinutes: set.StopIdleAfterMinutes, DefaultRemoteControl: set.DefaultRemoteControl, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
 		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}}
 }
 

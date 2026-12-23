@@ -241,7 +241,7 @@ func TestSettings(t *testing.T) {
 	if !r.OK || len(fd.got) != 1 || fd.got[0].AllowSlashCommands == nil || *fd.got[0].AllowSlashCommands {
 		t.Fatalf("%s, driver got %+v", resultJSON(t, r), fd.got)
 	}
-	if !sameJSON(string(resultOf(t, r)), `{"allowSlashCommands":false,"allowBypass":false,"defaultMode":"default","roots":["/srv"],"stopIdleAfterMinutes":0}`) {
+	if !sameJSON(string(resultOf(t, r)), `{"allowSlashCommands":false,"allowBypass":false,"defaultMode":"default","roots":["/srv"],"stopIdleAfterMinutes":0,"defaultRemoteControl":false}`) {
 		t.Fatalf("%s", resultJSON(t, r))
 	}
 	cmd.Args = json.RawMessage(`{"roots":"not a list"}`)
@@ -278,5 +278,36 @@ func TestWakeByKeyGoesToTheDriver(t *testing.T) {
 	}
 	if len(fake.Calls) != 0 {
 		t.Fatalf("ran %v", fake.Calls)
+	}
+}
+
+type switchDriven struct {
+	got []wire.RemoteControlArgs
+	Driven
+}
+
+func (f *switchDriven) Has(string) bool { return true }
+
+func (f *switchDriven) SetRemoteControl(_ context.Context, a wire.RemoteControlArgs) (wire.RemoteControlResult, error) {
+	f.got = append(f.got, a)
+	return wire.RemoteControlResult{RemoteControl: a.RemoteControl}, nil
+}
+
+// remote_control goes to the driver for a driven session, and its answer is the result (Spanwire #293).
+func TestRemoteControlAction(t *testing.T) {
+	cmd := wire.Command{ID: "1", Action: wire.ActionRemoteControl, Args: json.RawMessage(`{"sessionId":"` + drivenID + `","remoteControl":true}`)}
+	if r := newActions(&runtest.Fake{}).Do(context.Background(), cmd); r.OK {
+		t.Fatalf("without a driver: %+v", r)
+	}
+	fd := &switchDriven{}
+	a := newActions(&runtest.Fake{})
+	a.Driven = fd
+	r := a.Do(context.Background(), cmd)
+	if !r.OK || len(fd.got) != 1 || !fd.got[0].RemoteControl || !sameJSON(string(resultOf(t, r)), `{"remoteControl":true}`) {
+		t.Fatalf("%s, driver got %+v", resultJSON(t, r), fd.got)
+	}
+	cmd.Args = json.RawMessage(`{"sessionId":"../x","remoteControl":true}`)
+	if r := a.Do(context.Background(), cmd); r.OK || len(fd.got) != 1 {
+		t.Fatalf("a bad session id reached the driver: %+v", r)
 	}
 }

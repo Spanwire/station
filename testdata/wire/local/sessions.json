@@ -14,6 +14,7 @@
       "runnerReason": "",
       "roots": ["/home/you/projects"],
       "stopIdleAfterMinutes": 60,
+      "defaultRemoteControl": false,
       "limits": {
         "allowSlashCommands": true,
         "allowBypass": false,
@@ -79,7 +80,8 @@
           }
         ],
         "lastSeq": 14,
-        "stoppedReason": ""
+        "stoppedReason": "",
+        "remoteControl": true
       },
       {
         "sessionId": "c2f81e4a-9d63-4b07-a5e1-7f0b3c8d2e19",
@@ -106,7 +108,8 @@
         "usage": null,
         "subagents": [],
         "lastSeq": 0,
-        "stoppedReason": "the agent exited (code 1)"
+        "stoppedReason": "the agent exited (code 1)",
+        "remoteControl": false
       },
       {
         "sessionId": "d1228030-0bba-43b2-b263-4ed5e947cc88",

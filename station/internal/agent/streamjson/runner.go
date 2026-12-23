@@ -140,6 +140,14 @@ func (s *session) greet(init []byte, remoteControl bool) error {
 	return nil
 }
 
+// SetRemoteControl writes Claude Code the control request that switches Remote Control; it takes it at any time.
+func (s *session) SetRemoteControl(_ context.Context, on bool) error {
+	return s.Proc.Write(s.tr.RemoteControl(on))
+}
+
+// RemoteControlByPrompt is false: stream-json switches with a control request, not a prompt.
+func (s *session) RemoteControlByPrompt() bool { return false }
+
 // mcp is a session's Spanwire MCP server, nil without one or with NoMCP.
 func (r *runner) mcp(m *wire.SessionMCP) *claude.MCP {
 	if m == nil || r.cfg.NoMCP {

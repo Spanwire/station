@@ -137,6 +137,9 @@ func settled(cur wire.StationSettings, a wire.SettingsArgs, lim wire.StationSett
 	add(setRoots(&next, a.Roots, lim.Roots))
 	add(setDefaultMode(&next, a.DefaultMode))
 	add(setIdle(&next, a.StopIdleAfterMinutes))
+	if a.DefaultRemoteControl != nil {
+		next.DefaultRemoteControl = *a.DefaultRemoteControl
+	}
 	if next.DefaultMode == agent.BypassMode && !next.AllowBypass {
 		next.DefaultMode = agent.DefaultMode
 	}
