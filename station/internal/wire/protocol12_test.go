@@ -178,7 +178,7 @@ func TestProtocol4Snapshot(t *testing.T) {
 	roundTrip(t, "snapshot-driven.json", &s)
 	d := s.Sessions[0]
 	if s.Station.DrivenStation == nil || s.Station.Runner != "acp" || len(s.Station.Roots) != 1 || d.Driven == nil || d.Kind != "driven" ||
-		string(d.Requests[0].ID) != "7" || d.Usage.Size != 200000 || len(d.Modes) != 4 || d.LastSeq != 0 || s.Sessions[2].Driven != nil {
+		string(d.Requests[0].ID) != `"8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84:1:7"` || d.Usage.Size != 200000 || len(d.Modes) != 4 || d.LastSeq != 0 || s.Sessions[2].Driven != nil {
 		t.Fatalf("snapshot %+v", s)
 	}
 	var old3 Snapshot

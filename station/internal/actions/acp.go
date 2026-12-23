@@ -34,7 +34,9 @@ const (
 
 // acpDriven is what ACP needs of the driver beyond the commands.
 type acpDriven interface {
-	Running(sessionID string) bool
+	// Deliver is Send that says whether the message was kept for a stopped session's resume rather than given to
+	// a running agent, which answers it itself.
+	Deliver(ctx context.Context, sessionID string, raw json.RawMessage) (kept bool, err error)
 	Flush(ctx context.Context, sessionID string)
 }
 
@@ -85,22 +87,23 @@ func (a *Actions) acpRequest(ctx context.Context, m acp.Message, sessionID strin
 		return a.sessionEnd(ctx, m, sessionID)
 	case agent.MethodPrompt, agent.MethodSetMode, agent.MethodSetConfigOption:
 		// A running agent answers these itself; a stopped session takes a prompt by resuming, and keeps a mode or a
-		// model for its resume, which the station answers.
-		running := a.running(sessionID)
-		if err := a.Driven.Send(ctx, sessionID, raw); err != nil {
+		// model for its resume, which the station answers. What the driver did decides, not whether the session ran
+		// before: its process may end or resume meanwhile.
+		kept, err := a.deliver(ctx, sessionID, raw)
+		if err != nil || !kept {
 			return nil, err
-		}
-		if running || m.Method == agent.MethodPrompt {
-			return nil, nil
 		}
 		return answer(m, json.RawMessage("{}")), nil
 	}
 	return nil, fmt.Errorf("%w: %s is not a method this station takes", agent.ErrRefused, m.Method)
 }
 
-func (a *Actions) running(sessionID string) bool {
-	d, ok := a.Driven.(acpDriven)
-	return ok && d.Running(sessionID)
+// deliver passes a message on and says whether it was kept; a driver without Deliver keeps nothing.
+func (a *Actions) deliver(ctx context.Context, sessionID string, raw json.RawMessage) (bool, error) {
+	if d, ok := a.Driven.(acpDriven); ok {
+		return d.Deliver(ctx, sessionID, raw)
+	}
+	return false, a.Driven.Send(ctx, sessionID, raw)
 }
 
 // sessionNew starts a driven session: session/new's folder, Spanwire's MCP server and the start's fields in _meta.
