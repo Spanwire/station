@@ -268,7 +268,7 @@ func (d *door) write(frame any) error {
 	}
 	d.wmu.Lock()
 	defer d.wmu.Unlock()
-	if c, ok := d.rw.(interface{ SetWriteDeadline(time.Time) error }); ok {
+	if c, ok := d.rw.(interface{ SetWriteDeadline(t time.Time) error }); ok {
 		// A door that stops reading fails the write instead of holding it.
 		_ = c.SetWriteDeadline(time.Now().Add(d.timeout))
 	}

@@ -19,8 +19,9 @@ const refusedLine = "refused: spanwire acp takes one JSON-RPC message per line, 
 // taken before it.
 func (ls *locals) take(ctx context.Context, line []byte) bool {
 	var whole map[string]any
-	if json.Unmarshal(line, &whole) != nil {
-		// Not one JSON object (a batch, a fragment): it can't be read for sure, so it goes nowhere.
+	if json.Unmarshal(line, &whole) != nil || duplicateKey(line) {
+		// Not one JSON object (a batch, a fragment), or one with a key twice, which Go reads as its last and JavaScript may not: it
+		// can't be read for sure, so it goes nowhere.
 		ls.refuse(line)
 		return true
 	}
@@ -60,6 +61,54 @@ func (ls *locals) refuse(line []byte) {
 		// A batch: JSON-RPC answers one it can't take with a single error, its id null.
 		ls.b.write(errorAnswer(json.RawMessage("null"), refusedLine))
 	}
+}
+
+// duplicateKey says whether an object anywhere in line has a key twice, or line doesn't read as JSON at all.
+func duplicateKey(line []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.UseNumber()
+	return dupIn(dec)
+}
+
+// dupIn reads the next value from dec and says whether an object in it has a key twice; a read error counts as one.
+func dupIn(dec *json.Decoder) bool {
+	t, err := dec.Token()
+	if err != nil {
+		return true
+	}
+	switch t {
+	case json.Delim('{'):
+		return dupInObject(dec)
+	case json.Delim('['):
+		return dupInArray(dec)
+	}
+	return false
+}
+
+// dupInObject reads the rest of an object whose '{' dec has read.
+func dupInObject(dec *json.Decoder) bool {
+	seen := map[string]bool{}
+	for dec.More() {
+		k, err := dec.Token()
+		key, _ := k.(string)
+		if err != nil || seen[key] || dupIn(dec) {
+			return true
+		}
+		seen[key] = true
+	}
+	_, err := dec.Token()
+	return err != nil
+}
+
+// dupInArray reads the rest of an array whose '[' dec has read.
+func dupInArray(dec *json.Decoder) bool {
+	for dec.More() {
+		if dupIn(dec) {
+			return true
+		}
+	}
+	_, err := dec.Token()
+	return err != nil
 }
 
 // exactSessionID is params.sessionId as a JavaScript reader takes it: that key, spelt so, as a string; "" otherwise.
