@@ -3,6 +3,7 @@ package connectors
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -106,13 +107,8 @@ func mergeValue(a, b any) any {
 	}
 	if ma, ok := ja.(map[string]any); ok {
 		if mb, ok := jb.(map[string]any); ok {
-			out := make(map[string]any, len(ma)+len(mb))
-			for k, v := range ma {
-				out[k] = v
-			}
-			for k, v := range mb {
-				out[k] = v
-			}
+			out := maps.Clone(ma)
+			maps.Copy(out, mb)
 			return out
 		}
 	}
