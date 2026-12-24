@@ -224,12 +224,39 @@ func install(args []string, out io.Writer) error {
 	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath, out); err != nil {
 		return err
 	}
-	claudePath, err := resolveClaude(*claudeCmd, exec.LookPath)
+	if err := claudeSetup(&cfg, *claudeCmd, *claudeConfigDir, out); err != nil {
+		return err
+	}
+	findTools(&cfg, out)
+	cfg = cfg.WithDefaults(home())
+	if err := cfg.ValidateExceptToken(); err != nil {
+		return err
+	}
+	if err := reachChecks(cfg, dir, out); err != nil {
+		return err
+	}
+	paired, err := tokenOrPair(&cfg, *name, *want, out)
+	if err != nil {
+		return err
+	}
+	if err := saveInstall(*name, *cfgPath, cfg, paired, out); err != nil {
+		return err
+	}
+
+	firstContact(cfg, out)
+
+	return startServices(*name, *cfgPath, cfg, out)
+}
+
+// claudeSetup finds the Claude Code this station runs and its configuration folder, and puts its folder on the
+// station's PATH.
+func claudeSetup(cfg *config.Config, claudeCmd, claudeConfigDir string, out io.Writer) error {
+	claudePath, err := resolveClaude(claudeCmd, exec.LookPath)
 	if err != nil {
 		return err
 	}
 	cfg.Claude = claudePath
-	if cfg.ClaudeConfigDir, err = resolveConfigDir(*claudeConfigDir, cfg.Home); err != nil {
+	if cfg.ClaudeConfigDir, err = resolveConfigDir(claudeConfigDir, cfg.Home); err != nil {
 		return err
 	}
 	if info, err := os.Stat(cfg.ClaudeConfigDir); err != nil || !info.IsDir() {
@@ -238,51 +265,64 @@ func install(args []string, out io.Writer) error {
 	if !strings.Contains(":"+cfg.Path+":", ":"+filepath.Dir(claudePath)+":") {
 		cfg.Path = filepath.Dir(claudePath) + ":" + cfg.Path
 	}
-	for _, c := range []struct {
+	return nil
+}
+
+// findTools notes where git, gh and tmux are; one that is missing is only reported.
+func findTools(cfg *config.Config, out io.Writer) {
+	tools := []struct {
 		field *string
 		name  string
-	}{{&cfg.Git, "git"}, {&cfg.Gh, "gh"}, {&cfg.Tmux, "tmux"}} {
-		if p, err := exec.LookPath(c.name); err == nil {
-			*c.field = p
-		} else {
+	}{{&cfg.Git, "git"}, {&cfg.Gh, "gh"}, {&cfg.Tmux, "tmux"}}
+	for _, c := range tools {
+		p, err := exec.LookPath(c.name)
+		if err != nil {
 			fmt.Fprintf(out, "note: %s is not on PATH; the station reports what needs it as unknown until it is installed\n", c.name)
+			continue
 		}
+		*c.field = p
 	}
-	cfg = cfg.WithDefaults(home())
-	if err := cfg.ValidateExceptToken(); err != nil {
-		return err
-	}
+}
+
+// reachChecks warns when Claude Code doesn't trust the start folder yet, and allows plain http only to a Spanwire
+// on the local network, with a warning.
+func reachChecks(cfg config.Config, dir string, out io.Writer) error {
 	if !trusted(claude.GlobalConfigFile(cfg.Home, cfg.ClaudeConfigDir), dir) {
 		fmt.Fprintf(out, "note: Claude Code does not trust %s yet. Run `claude` there once and accept the trust prompt, or starting sessions fails.\n", dir)
 	}
-	if cfg.Unencrypted() {
-		if err := config.ResolveLocal(cfg.URL); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "warning: %s is plain http: the station token travels unencrypted on your network. Switch to https as soon as you can.\n", cfg.URL)
+	if !cfg.Unencrypted() {
+		return nil
 	}
-	paired, err := tokenOrPair(&cfg, *name, *want, out)
-	if err != nil {
+	if err := config.ResolveLocal(cfg.URL); err != nil {
 		return err
 	}
-	if old, err := config.Load(*cfgPath, home()); err == nil && old.Approve && !cfg.Approve {
+	fmt.Fprintf(out, "warning: %s is plain http: the station token travels unencrypted on your network. Switch to https as soon as you can.\n", cfg.URL)
+	return nil
+}
+
+// saveInstall writes the configuration and its approved folders; a token just paired for is dropped, and said so,
+// when the folders can't be approved.
+func saveInstall(name, cfgPath string, cfg config.Config, paired bool, out io.Writer) error {
+	if old, err := config.Load(cfgPath, home()); err == nil && old.Approve && !cfg.Approve {
 		fmt.Fprintln(out, "warning: approve was on and is now off: named sessions get their agents' tokens and send without asking you. Install again with --approve to keep it.")
 	}
-	approved, err := installApproved(*name, *cfgPath, cfg)
+	approved, err := installApproved(name, cfgPath, cfg)
 	if err != nil {
 		return dropped(paired, err)
 	}
-	if err := config.Save(*cfgPath, cfg); err != nil {
+	if err := config.Save(cfgPath, cfg); err != nil {
 		return err
 	}
 	if err := config.WriteApproved(cfg.DataDir, approved); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "saved %s (readable only by you)\n", *cfgPath)
+	fmt.Fprintf(out, "saved %s (readable only by you)\n", cfgPath)
+	return nil
+}
 
-	firstContact(cfg, out)
-
-	sp, err := spec(*name, *cfgPath, cfg)
+// startServices installs and starts the service for driven sessions and the station's own.
+func startServices(name, cfgPath string, cfg config.Config, out io.Writer) error {
+	sp, err := spec(name, cfgPath, cfg)
 	if err != nil {
 		return err
 	}
@@ -291,11 +331,11 @@ func install(args []string, out io.Writer) error {
 	if err := installService(sessions); err != nil {
 		return fmt.Errorf("installing the service for driven sessions: %w", err)
 	}
-	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.SessionsName(*name), serviceStatus(sessions))
+	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.SessionsName(name), serviceStatus(sessions))
 	if err := installService(sp); err != nil {
 		return fmt.Errorf("installing the service: %w", err)
 	}
-	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.Name(*name), serviceStatus(sp))
+	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.Name(name), serviceStatus(sp))
 	if !root() && isLinux() {
 		fmt.Fprintf(out, "note: so it keeps running after you log out: sudo loginctl enable-linger %s\n", os.Getenv("USER"))
 	}
