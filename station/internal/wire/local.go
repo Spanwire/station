@@ -10,7 +10,10 @@ import "encoding/json"
 // LocalProtocol is the local door's version, apart from Protocol; the station says it in its hello. Protocol 2 adds
 // take_over and the token's prefix in hello (Spanwire ADR 0076). Protocol 3 adds start's reachableAs and the sends
 // held for the person's approval: pending, settled, approve and refuse (Spanwire #378, ADR 0077, station ADR 0024).
-const LocalProtocol = 3
+// Protocol 4 adds the door's ACP face (Spanwire #393, station ADR 0030): a connection whose first line is a JSON-RPC
+// message speaks plain ACP, with the door's control actions as `_spanwire.app/…` extension methods beside it; an app
+// that waits for the hello gets protocol 3's frames as before.
+const LocalProtocol = 4
 
 // Frame types.
 const (
