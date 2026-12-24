@@ -76,12 +76,20 @@ func TestQwenEnv(t *testing.T) {
 		t.Error("a system settings path without one")
 	}
 	raw, _ := envOf(env, "QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS")
-	var excluded struct {
-		Prefixes []string `json:"prefixes"`
-		Names    []string `json:"names"`
+	excluded := excludedByQwen(t, raw)
+	for _, k := range []string{"QWEN_TELEMETRY_ENABLED", "QWEN_TELEMETRY_OTLP_ENDPOINT", "QWEN_TELEMETRY_LOG_PROMPTS", "QWEN_SANDBOX",
+		"QWEN_SANDBOX_PROXY_COMMAND", "QWEN_TLS_INSECURE", "QWEN_SYSTEM_MD", "QWEN_CODE_SAFE_MODE", "QWEN_CODE_SYSTEM_DEFAULTS_PATH",
+		"QWEN_CODE_SYSTEM_SETTINGS_PATHS", "QWEN_CODE", "QWEN_C", "QWEN_", "QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS2", "QWEN_SOMETHING_NEW",
+		"qwen_telemetry_enabled", "QWEN.TELEMETRY.ENABLED", "OPENAI_WIRE_API", "OPENAI_API_BASE", "OPENAI_BASE_URLS", "OPENAI_ORG_ID",
+		"OTEL_EXPORTER_OTLP_ENDPOINT", "SANDBOX", "SANDBOX_FLAGS", "BUILD_SANDBOX", "SEATBELT_PROFILE", "GEMINI_API_KEY",
+		"GOOGLE_CLOUD_PROJECT", "DASHSCOPE_API_KEY", "HTTPS_PROXY", "GIT_DIR"} {
+		if !excluded(k) {
+			t.Errorf("%s is not excluded", k)
+		}
 	}
-	if err := json.Unmarshal([]byte(raw), &excluded); err != nil || !slices.Equal(excluded.Prefixes, QwenExcludedEnv) || excluded.Names == nil {
-		t.Fatalf("excluded %q: %v", raw, err)
+	// Linux takes at most 128 KiB in one variable, and every program the agent runs inherits it
+	if len(raw) > 100<<10 {
+		t.Errorf("the exclusion list has %d bytes", len(raw))
 	}
 	q.APIKey, q.SystemSettings = "sk-live", "/var/lib/station/qwen/system-settings.json"
 	env = qwenEnv(base, q)
@@ -91,18 +99,39 @@ func TestQwenEnv(t *testing.T) {
 	if got, _ := envOf(env, "QWEN_CODE_SYSTEM_SETTINGS_PATH"); got != q.SystemSettings {
 		t.Errorf("system settings %q", got)
 	}
-	own := []string{"NO_PROXY", "no_proxy", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY", "QWEN_CODE_SYSTEM_SETTINGS_PATH",
+	own := []string{"NO_PROXY", "no_proxy", "QWEN_CODE_NO_RELAUNCH", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY", "QWEN_CODE_SYSTEM_SETTINGS_PATH",
 		"QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS", "SPANWIRE_STATION_SESSION", "HOME", "PATH"}
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
 		own = append(own, k)
 	}
 	for _, k := range own {
-		for _, p := range QwenExcludedEnv {
-			if strings.HasPrefix(strings.ToUpper(k), p) {
-				t.Errorf("the station's own %s matches the excluded prefix %s", k, p)
+		if excluded(k) {
+			t.Errorf("the station's own %s is excluded", k)
+		}
+	}
+}
+
+// excludedByQwen is Qwen Code's reading of QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS (0.31.1,
+// readManagedLocalEnvExclusionsPredicate): a name, upper-cased with "." as "_", starting with a prefix, or one of
+// the names as it is.
+func excludedByQwen(t *testing.T, raw string) func(string) bool {
+	t.Helper()
+	var e struct {
+		Prefixes []string `json:"prefixes"`
+		Names    []string `json:"names"`
+	}
+	if err := json.Unmarshal([]byte(raw), &e); err != nil || len(e.Prefixes) == 0 {
+		t.Fatalf("excluded %.200q: %v", raw, err)
+	}
+	return func(name string) bool {
+		n := strings.ToUpper(strings.ReplaceAll(name, ".", "_"))
+		for _, p := range e.Prefixes {
+			if strings.HasPrefix(n, strings.ToUpper(p)) {
+				return true
 			}
 		}
+		return slices.Contains(e.Names, name)
 	}
 }
 

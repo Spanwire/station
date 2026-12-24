@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,24 +65,72 @@ const QwenMinVersion = "0.31.1"
 // QwenArgs are Qwen Code's flags: ACP on stdio, the model server's OpenAI-compatible API, the mode that asks for
 // every edit and command until the station sets the session's own (settle), and safe mode, in which neither the
 // project's .qwen/settings.json nor ~/.qwen/settings.json can allow a tool without asking, and project instructions
-// (QWEN.md), skills, extensions and their MCP servers and hooks are not loaded (ADR 0035).
-var QwenArgs = []string{"--acp", "--auth-type", "openai", "--approval-mode", "default", "--safe-mode"}
+// (QWEN.md), skills, extensions and their MCP servers and hooks are not loaded; no telemetry, no prompts in it, and
+// no whole-CLI sandbox, whatever a settings file or the environment says (ADR 0035).
+var QwenArgs = []string{"--acp", "--auth-type", "openai", "--approval-mode", "default", "--safe-mode",
+	"--telemetry=false", "--telemetry-log-prompts=false", "--sandbox=false"}
 
 // QwenExcludedEnv are the variables a project's .env or .qwen/.env may not set for Qwen Code and the programs it
 // runs, by prefix (Qwen Code's QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS, which a project can't set): proxies, which would
-// route the model traffic elsewhere, and what changes how git, shells, interpreters, Node and TLS behave, since a
-// read-only command such as git status runs without asking. Qwen Code itself already refuses the loader variables
-// (NODE_OPTIONS, LD_PRELOAD, DYLD_*, BASH_ENV, ZDOTDIR) and some others; a variable named in neither list can still
-// be set by a project (ADR 0035). The station's own OPENAI_BASE_URL, OPENAI_MODEL and OPENAI_API_KEY are set, so a
-// project can't change them, and NO_PROXY and no_proxy are not in the list: excluded, the station's own would go too.
+// route the model traffic elsewhere; what changes how git, shells, interpreters, Node and TLS behave, since a
+// read-only command such as git status runs without asking; telemetry (OTEL_), which could send prompts to another
+// host; the whole-CLI sandbox (SANDBOX, SEATBELT_, BUILD_SANDBOX), whose proxy command is a program; and the other
+// model providers' settings. Every QWEN_ and OPENAI_ name is excluded too, but for the station's own
+// (QwenKeptEnv): see qwenExclusions. Qwen Code itself already refuses the loader variables (NODE_OPTIONS,
+// LD_PRELOAD, DYLD_*, BASH_ENV, ZDOTDIR) and some others; a variable named in neither list can still be set by a
+// project (ADR 0035). NO_PROXY and no_proxy are not in the list: Qwen Code removes an excluded variable from its own
+// environment, so the station's own would go too.
 var QwenExcludedEnv = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "GIT_", "PERL", "RUBY", "PYTHON", "ENV",
-	"PROMPT_COMMAND", "LD_", "DYLD_", "NODE_", "BASH_", "SSL_", "CURL_", "REQUESTS_", "OPENAI_API_BASE", "OPENAI_ORG", "OPENAI_PROJECT", "QWEN_CODE_SAFE_MODE", "QWEN_HOME"}
+	"PROMPT_COMMAND", "LD_", "DYLD_", "NODE_", "BASH_", "SSL_", "CURL_", "REQUESTS_", "OTEL_", "SANDBOX", "BUILD_SANDBOX",
+	"SEATBELT_", "GEMINI_", "GOOGLE_", "DASHSCOPE_"}
+
+// QwenKeptEnv are the QWEN_ and OPENAI_ variables the station sets itself, which the exclusion must leave: Qwen Code
+// removes an excluded variable from its own environment, and reads these again when it reloads its settings.
+// QWEN_CODE_NO_RELAUNCH keeps Qwen Code from starting itself again as a child process, which it would tell by this
+// variable: scrubbed, the child never answers.
+var QwenKeptEnv = map[string][]string{
+	"QWEN_":   {"QWEN_CODE_NO_RELAUNCH", "QWEN_CODE_SYSTEM_SETTINGS_PATH", "QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS"},
+	"OPENAI_": {"OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY"},
+}
+
+// envAlphabet are the characters of the variable names Qwen Code reads (it compares them upper-cased, "." as "_").
+const envAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+
+// qwenExclusions are QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS' prefixes and names: QwenExcludedEnv, and every name of
+// each family in QwenKeptEnv but the kept ones. A prefix list can't leave out a name, so it covers the family with
+// the prefixes that branch off the kept names' (all of QWEN_ but QWEN_C… and QWEN_M…, then all of QWEN_C but
+// QWEN_CO…, and so on), and the kept names' own shorter prefixes as names: whatever a later Qwen Code adds is
+// excluded as well.
+func qwenExclusions() (prefixes, names []string) {
+	prefixes = append(prefixes, QwenExcludedEnv...)
+	for _, family := range slices.Sorted(maps.Keys(QwenKeptEnv)) {
+		kept := QwenKeptEnv[family]
+		branches := map[string]bool{family: true} // the kept names and every prefix of them, from the family on
+		for _, k := range kept {
+			for i := len(family); i <= len(k); i++ {
+				branches[k[:i]] = true
+			}
+		}
+		for _, b := range slices.Sorted(maps.Keys(branches)) {
+			for _, c := range envAlphabet {
+				if !branches[b+string(c)] {
+					prefixes = append(prefixes, b+string(c))
+				}
+			}
+			if !slices.Contains(kept, b) {
+				names = append(names, b)
+			}
+		}
+	}
+	return prefixes, names
+}
 
 // QwenSystemSettings are the settings the station gives Qwen Code above the person's own (system scope): no usage
-// statistics to Qwen Code's makers, and no updating itself while a session runs.
+// statistics to Qwen Code's makers, no telemetry and no prompts in it, and no updating itself while a session runs.
 var QwenSystemSettings = map[string]any{
-	"privacy": map[string]any{"usageStatisticsEnabled": false},
-	"general": map[string]any{"enableAutoUpdate": false},
+	"privacy":   map[string]any{"usageStatisticsEnabled": false},
+	"general":   map[string]any{"enableAutoUpdate": false},
+	"telemetry": map[string]any{"enabled": false, "logPrompts": false},
 }
 
 // CheckQwen runs `qwen --version` and refuses a Qwen Code older than QwenMinVersion, or one whose version it can't
@@ -125,9 +175,10 @@ func qwenEnv(env []string, q Qwen) []string {
 	if key == "" {
 		key = "none" // Qwen Code's openai auth wants one; a server without keys ignores it
 	}
-	excluded, _ := json.Marshal(map[string][]string{"prefixes": QwenExcludedEnv, "names": {}})
+	prefixes, names := qwenExclusions()
+	excluded, _ := json.Marshal(map[string][]string{"prefixes": prefixes, "names": names})
 	out := append(append([]string{}, env...), "OPENAI_BASE_URL="+q.BaseURL, "OPENAI_MODEL="+q.Model, "OPENAI_API_KEY="+key,
-		"NO_PROXY=*", "no_proxy=*", "QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS="+string(excluded))
+		"NO_PROXY=*", "no_proxy=*", "QWEN_CODE_NO_RELAUNCH=true", "QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS="+string(excluded))
 	if q.SystemSettings != "" {
 		out = append(out, "QWEN_CODE_SYSTEM_SETTINGS_PATH="+q.SystemSettings)
 	}
