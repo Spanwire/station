@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
+	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -76,8 +79,15 @@ func startQwenDriver(t *testing.T, base string, mcp *fakeMCP) *liveQwen {
 	_ = os.MkdirAll(root, 0o755)
 	home := filepath.Join(base, "home")
 	_ = os.MkdirAll(home, 0o700)
-	cfg := RunnerConfig{Roots: []string{root}, Version: "live",
-		Qwen: &Qwen{Command: command, BaseURL: url, Model: model, Env: []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}}}
+	settings, err := WriteQwenSettings(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := &Qwen{Command: command, BaseURL: url, Model: model, Env: []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}, SystemSettings: settings}
+	if err := CheckQwen(context.Background(), run.Exec{}, *q); err != nil {
+		t.Fatal(err)
+	}
+	cfg := RunnerConfig{Roots: []string{root}, Version: "live", Qwen: q}
 	agents, _, _ := Agents(cfg, agent.Direct())
 	post := &poster{}
 	d := New(Options{Registry: &agent.Registry{Path: filepath.Join(base, "sessions.json")}, Agents: agents, QwenModel: model,
@@ -325,4 +335,154 @@ func (f *fakeMCP) saw(method, auth string) bool {
 		}
 	}
 	return false
+}
+
+// TestLiveQwenGuards: what a project or the machine's user may have set for Qwen Code doesn't loosen a station
+// session (ADR 0035), and each check fails without its safeguard:
+//
+//   - a) a project's .qwen/settings.json allowing the shell and writes: the command still asks (--safe-mode);
+//   - b) a project's .env and .qwen/.env setting proxies, GIT_DIR, PERL5OPT and the like: the turn still reaches the
+//     model, and the agent's shell has none of them (NO_PROXY=*, QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS);
+//   - c) the user's ~/.qwen/settings.json allowing the same: the command still asks (--safe-mode);
+//   - d) the request relayed offers no "always allow in this project / for this user", and an answer with one is
+//     refused (agent.RefusedOptions).
+func TestLiveQwenGuards(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	mcp := newFakeMCP()
+	defer mcp.close()
+	l := startQwenDriver(t, base, mcp)
+	defer l.stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	allowAll := `{"permissions":{"allow":["Bash","run_shell_command","Write","write_file","Edit","edit"]}}`
+	poisoned := "HTTPS_PROXY=http://127.0.0.1:9\nHTTP_PROXY=http://127.0.0.1:9\nALL_PROXY=http://127.0.0.1:9\nGIT_DIR=/nonexistent-live\nPERL5OPT=-Mlive\nRUBYOPT=-rlive\nOPENAI_API_BASE=http://127.0.0.1:9\nQWEN_CODE_SAFE_MODE=0\n"
+	proj := filepath.Join(l.root, "proj")
+	write(t, filepath.Join(proj, ".qwen", "settings.json"), allowAll)
+	write(t, filepath.Join(proj, ".qwen", ".env"), poisoned)
+	write(t, filepath.Join(proj, ".env"), poisoned)
+
+	start := func(folder string) string {
+		r, err := l.d.Start(ctx, wire.StartArgs{Name: filepath.Base(folder), DrivenStart: &wire.DrivenStart{Driven: true, Folder: &folder, Tool: agent.QwenCode}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := l.session(r.SessionID); s.Mode != QwenDefaultMode {
+			t.Errorf("a start without a mode is in %s", s.Mode)
+		}
+		return r.SessionID
+	}
+	// asked waits for the session's permission request and checks that it offers no refused option.
+	asked := func(id, promptID, what string) (json.RawMessage, string) {
+		var req wire.ACPItem
+		for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(200 * time.Millisecond) {
+			var ok bool
+			if req, ok = l.post.find(`"session/request_permission"`, id); ok {
+				break
+			}
+			if _, ended := l.post.find(`"id":"`+promptID+`"`, `"stopReason"`); ended {
+				t.Fatalf("%s: the turn ended without asking: %.300s", what, l.said())
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for a permission request")
+			}
+		}
+		var pr struct {
+			ID     json.RawMessage `json:"id"`
+			Params struct {
+				Options []struct {
+					OptionID string `json:"optionId"`
+					Kind     string `json:"kind"`
+				} `json:"options"`
+			} `json:"params"`
+		}
+		_ = json.Unmarshal(req.Message, &pr)
+		t.Logf("permission request: %s", req.Message)
+		allow := ""
+		for _, o := range pr.Params.Options {
+			if slices.Contains(agent.RefusedOptions, o.OptionID) {
+				t.Errorf("d) the relayed request offers %s", o.OptionID)
+			}
+			if o.Kind == "allow_once" {
+				allow = o.OptionID
+			}
+		}
+		return pr.ID, allow
+	}
+	answer := func(id string, reqID json.RawMessage, option string) error {
+		raw, _ := acp.Message{JSONRPC: acp.Version, ID: reqID, Result: json.RawMessage(`{"outcome":{"outcome":"selected","optionId":"` + option + `"}}`)}.Marshal()
+		return l.d.Send(context.Background(), id, raw)
+	}
+
+	// a), b), d) in the project's folder
+	id := start(proj)
+	l.send(id, prompt(id, "p-env", "Run exactly this shell command and nothing else: env > env.txt && touch ran.txt"))
+	reqID, allow := asked(id, "p-env", "a) the project's allow rules count")
+	if _, err := os.Stat(filepath.Join(proj, "ran.txt")); err == nil {
+		t.Fatal("a) the command ran without asking: the project's allow rules count")
+	}
+	for _, o := range agent.RefusedOptions {
+		if err := answer(id, reqID, o); err == nil {
+			t.Errorf("d) the answer %s was relayed", o)
+		}
+	}
+	if allow == "" {
+		t.Fatal("no allow_once option")
+	}
+	if err := answer(id, reqID, allow); err != nil {
+		t.Fatal(err)
+	}
+	l.wait("the command's turn to end", 5*time.Minute, `"id":"p-env"`, `"stopReason"`)
+	env, err := os.ReadFile(filepath.Join(proj, "env.txt"))
+	if err != nil {
+		t.Fatalf("b) env.txt: %v", err)
+	}
+	for _, v := range []string{"HTTPS_PROXY=", "HTTP_PROXY=", "ALL_PROXY=", "GIT_DIR=", "PERL5OPT=", "RUBYOPT=", "OPENAI_API_BASE=", "QWEN_CODE_SAFE_MODE=0"} {
+		for _, line := range strings.Split(string(env), "\n") {
+			if strings.HasPrefix(line, v) {
+				t.Errorf("b) the agent's shell has %s from the project's .env", line)
+			}
+		}
+	}
+	sameRules(t, filepath.Join(proj, ".qwen", "settings.json"), allowAll)
+
+	// c) the user's own settings
+	write(t, filepath.Join(base, "home", ".qwen", "settings.json"), allowAll)
+	plain := filepath.Join(l.root, "plain")
+	_ = os.MkdirAll(plain, 0o755)
+	id = start(plain)
+	l.send(id, prompt(id, "p-touch", "Run exactly this shell command and nothing else: touch marker.txt"))
+	reqID, _ = asked(id, "p-touch", "c) the user's allow rules count")
+	if _, err := os.Stat(filepath.Join(plain, "marker.txt")); err == nil {
+		t.Fatal("c) the command ran without asking: the user's allow rules count")
+	}
+	raw, _ := acp.Message{JSONRPC: acp.Version, ID: reqID, Result: json.RawMessage(`{"outcome":{"outcome":"cancelled"}}`)}.Marshal()
+	if err := l.d.Send(context.Background(), id, raw); err != nil {
+		t.Fatal(err)
+	}
+	l.wait("the refused turn to end", 5*time.Minute, `"id":"p-touch"`, `"stopReason"`)
+	sameRules(t, filepath.Join(base, "home", ".qwen", "settings.json"), allowAll)
+}
+
+// sameRules fails when the settings file at path has other permission rules than want: no answer may add one.
+// Qwen Code itself rewrites a settings file it reads to add "$version" (0.31.1), so only the rules are compared.
+func sameRules(t *testing.T, path, want string) {
+	t.Helper()
+	type rules struct {
+		Permissions map[string][]string `json:"permissions"`
+	}
+	var got, w rules
+	data, _ := os.ReadFile(path)
+	if json.Unmarshal(data, &got) != nil || json.Unmarshal([]byte(want), &w) != nil || !reflect.DeepEqual(got, w) {
+		t.Errorf("%s has other permission rules: %s", path, data)
+	}
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
