@@ -27,6 +27,9 @@ const (
 	// Widen: a folder in the station's configuration that nobody approved yet (ADR 0025); Text is the folder,
 	// Station the station's name. Only Touch ID asks for it, as for Folder.
 	Widen Kind = "widen"
+	// Agent: a second agent for the station's sessions and the model server it sends their code to (ADR 0035); Text
+	// is the agent and the server, Station the station's name. Only Touch ID asks for it, as for Widen.
+	Agent Kind = "agent"
 )
 
 // Request is one thing to approve: everything of it that would leave.
@@ -81,6 +84,12 @@ func (r Request) Reason() string {
 		}
 	case Folder:
 		fmt.Fprintf(&b, "start a session in %s and add it to this station's folders", quote(r.Text))
+	case Agent:
+		station := "this station's"
+		if r.Station != "" {
+			station = "station " + escape(r.Station) + "'s"
+		}
+		fmt.Fprintf(&b, "let %s sessions run %s", station, quote(r.Text))
 	case Search:
 		fmt.Fprintf(&b, "search %s's messages for %s", escape(r.Agent), quote(r.Text))
 		keys := make([]string, 0, len(r.Filters))

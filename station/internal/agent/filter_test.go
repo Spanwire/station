@@ -208,3 +208,23 @@ func TestSlashCommandsOnlyWhenAllowed(t *testing.T) {
 		}
 	}
 }
+
+// Qwen Code's yolo counts as bypass (ADR 0035): refused without allowBypass, at start and in set_mode; its modes are
+// known before the session said which it offers.
+func TestQwenBypass(t *testing.T) {
+	if !IsBypass("yolo") || !IsBypass(BypassMode) || IsBypass("auto") {
+		t.Fatal("IsBypass")
+	}
+	f := Filter{Known: ModesOf(QwenCode)}
+	for mode, ok := range map[string]bool{"yolo": false, "auto-edit": true, "plan": true, "acceptEdits": false, BypassMode: false} {
+		if err := f.CheckMode(mode); (err == nil) != ok {
+			t.Errorf("%s: %v", mode, err)
+		}
+	}
+	if err := (Filter{AllowBypass: true, Known: ModesOf(QwenCode)}).CheckMode("yolo"); err != nil {
+		t.Error(err)
+	}
+	if ModesOf("") == nil || ModesOf(ClaudeCode)[0] != KnownModes[0] || ToolOf("") != ClaudeCode {
+		t.Error("Claude Code is the default")
+	}
+}

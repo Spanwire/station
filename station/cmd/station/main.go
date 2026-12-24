@@ -57,6 +57,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
         [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
         [--boundary connected|presence|local] [--approve]
+        [--qwen-code-url <model server> --qwen-code-model <model> [--qwen-code <command>]]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
   station uninstall [--name <name>] [--keep-config]
@@ -79,6 +80,12 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
   station folder remove <path> [--name <name>] [--config <file>]
   station folder list [--name <name>] [--config <file>]
         the station's approved folders, one absolute path per line
+  station agent qwen-code --url <model server> --model <model> [--command <qwen>] [--name <name>] [--config <file>]
+  station agent qwen-code --off [--name <name>] [--config <file>]
+  station agent list [--name <name>] [--config <file>]
+        let driven sessions run Qwen Code next to Claude Code, asking the OpenAI-compatible model server
+        at <model server> (its key, if it wants one, in QWEN_CODE_API_KEY), once you confirm it as for
+        folder add; the station offers it from its next start
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
   station acp [--url <spanwire url>] [--token-file <file>]
@@ -115,6 +122,8 @@ func main() {
 		err = sessionsCmd(args)
 	case "folder":
 		err = folderCmd(args, os.Stdout)
+	case "agent":
+		err = agentCmd(args, os.Stdout)
 	case "list":
 		err = listCmd(args, os.Stdout)
 	case "check":
@@ -182,6 +191,9 @@ func install(args []string, out io.Writer) error {
 	runnerFlag := fs.String("runner", "", "how driven sessions run Claude Code: acp or stream-json (default: acp when Node.js 22 or newer is installed, else stream-json)")
 	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
 	boundary := fs.String("boundary", "connected", "what reaches Spanwire: connected (everything), presence (only online and how many sessions need you; no commands) or local (nothing: no token, no --url); changed only by installing again")
+	qwenURL := fs.String("qwen-code-url", "", "let driven sessions run Qwen Code too, asking this OpenAI-compatible model server (its key, if any, in "+QwenKeyEnv+"); with --qwen-code-model")
+	qwenModel := fs.String("qwen-code-model", "", "the model Qwen Code asks the model server for")
+	qwenCmd := fs.String("qwen-code", "", "Qwen Code's command, a name on PATH or a path (default: qwen on PATH)")
 	approve := fs.Bool("approve", false, "macOS: keep the tokens of named sessions' agents in the station and ask you (Touch ID, or Spanwire's app) before a message or a search leaves; nothing leaves when nobody can answer")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	want := expectFlags(fs)
@@ -223,6 +235,11 @@ func install(args []string, out io.Writer) error {
 	}
 	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath, out); err != nil {
 		return err
+	}
+	if *qwenURL != "" || *qwenModel != "" || *qwenCmd != "" {
+		if cfg.QwenCode, err = qwenSetting(*qwenCmd, *qwenURL, *qwenModel, os.Getenv(QwenKeyEnv), exec.LookPath); err != nil {
+			return err
+		}
 	}
 	if err := claudeSetup(&cfg, *claudeCmd, *claudeConfigDir, out); err != nil {
 		return err

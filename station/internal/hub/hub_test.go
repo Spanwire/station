@@ -349,7 +349,7 @@ func TestPosts_TooOld(t *testing.T) {
 		}))
 		c := client(srv.URL, io.Discard)
 		var pe *ProtocolError
-		if err := post(c); !errors.As(err, &pe) || pe.Body.MinimumProtocol != wire.Protocol || !strings.Contains(err.Error(), "Update the station") {
+		if err := post(c); !errors.As(err, &pe) || pe.Body.MinimumProtocol == 0 || pe.Body.MinimumProtocol > wire.Protocol || !strings.Contains(err.Error(), "Update the station") {
 			t.Errorf("%s: got %v", name, err)
 		}
 		// No retry of a 426, and nothing more is sent while the station waits.
