@@ -90,9 +90,24 @@ type clientMessage struct {
 	Error  json.RawMessage `json:"error"`
 }
 
+// localMethods are the client's methods a session of this machine's station takes through `spanwire acp`; the client's answers to the
+// door's requests go by their id (answered).
+var localMethods = map[string]bool{
+	"session/load": true, "session/resume": true, "session/prompt": true, "session/cancel": true, "session/set_mode": true,
+	"session/set_config_option": true, "session/close": true,
+}
+
 // handle carries one message of the client for a local session to its door as it is, the session's id the door's own (Spanwire #393):
 // the door is an ACP agent, and its filter, roots and limits decide. A request's answer goes back to the client under its id.
 func (ls *locals) handle(m clientMessage, line []byte) {
+	if !localMethods[m.Method] {
+		// Nothing else goes to a door: not its control methods (take over, reload, settings), not delete, and not session/new, whose
+		// result would name the door's own id, which the hub would get next.
+		if len(m.ID) > 0 {
+			ls.b.write(errorAnswer(m.ID, fmt.Sprintf("refused: %s isn't offered for a session of this machine's station", m.Method)))
+		}
+		return
+	}
 	local := m.Params.SessionID
 	d, session, err := ls.find(local)
 	if err == nil {

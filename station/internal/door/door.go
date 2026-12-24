@@ -165,7 +165,10 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 		c.approves = true
 	}
 	defer s.leave(c)
-	sc, first := s.firstLine(uc)
+	sc, first, ok := s.firstLine(uc)
+	if !ok {
+		return
+	}
 	next := func() ([]byte, bool) {
 		for sc.Scan() {
 			if line := bytes.TrimSpace(sc.Bytes()); len(line) > 0 {
@@ -179,9 +182,13 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 		s.serveACP(ctx, c, first, next)
 		return
 	}
-	if !s.greet(ctx, c) {
-		return
+	if s.greet(ctx, c) {
+		s.serveOld(ctx, c, first, next)
 	}
+}
+
+// serveOld answers an app of local protocol 3: its requests, first among them first, each at once.
+func (s *Server) serveOld(ctx context.Context, c *conn, first []byte, next func() ([]byte, bool)) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for {
@@ -207,28 +214,35 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 }
 
 // firstLine waits up to ACPWait for the connection's first line, which says whether it speaks ACP; nil when none
-// came in that time (an app of local protocol 3 waits for the hello). The scanner goes on after it.
-func (s *Server) firstLine(uc *net.UnixConn) (*bufio.Scanner, []byte) {
+// began in that time (an app of local protocol 3 waits for the hello). A line begun must end within lineWait, or the
+// connection is closed (ok false), as it is when the line can't be read. The scanner goes on after it.
+func (s *Server) firstLine(uc *net.UnixConn) (sc *bufio.Scanner, first []byte, ok bool) {
 	wait := s.ACPWait
 	if wait == 0 {
 		wait = ACPWait
 	}
 	r := bufio.NewReaderSize(uc, 64<<10)
-	sc := bufio.NewScanner(r)
+	sc = bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), MaxFrame)
 	_ = uc.SetReadDeadline(time.Now().Add(wait))
-	_, err := r.Peek(1)
-	_ = uc.SetReadDeadline(time.Time{})
-	if err != nil {
-		return sc, nil
+	defer func() { _ = uc.SetReadDeadline(time.Time{}) }()
+	if _, err := r.Peek(1); err != nil {
+		return sc, nil, true
 	}
+	_ = uc.SetReadDeadline(time.Now().Add(lineWait * wait))
 	for sc.Scan() {
+		if sc.Err() != nil {
+			break // the scanner hands back a line cut off by the deadline; it isn't one
+		}
 		if line := bytes.TrimSpace(sc.Bytes()); len(line) > 0 {
-			return sc, append([]byte(nil), line...)
+			return sc, append([]byte(nil), line...), true
 		}
 	}
-	return sc, nil
+	return sc, nil, false
 }
+
+// lineWait is how many ACPWaits a first line, once begun, may take to end.
+const lineWait = 10
 
 // greet joins c and writes hello, the sessions and what is held, before any frame pushed to every app reaches it: c
 // is joined with its writes held, under the lock the held requests are shown and settled under, so it gets each
@@ -295,6 +309,10 @@ func (s *Server) join(c *conn, gen int) *wire.Snapshot {
 // leave counts a connection out; when the last app that could approve leaves, what only it could answer is refused.
 func (s *Server) leave(c *conn) {
 	s.mu.Lock()
+	if !s.conns[c] { // closed before it joined
+		s.mu.Unlock()
+		return
+	}
 	delete(s.conns, c)
 	gone := false
 	if c.approves {

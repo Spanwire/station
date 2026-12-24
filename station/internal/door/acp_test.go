@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -75,7 +77,10 @@ func sessions(context.Context) wire.Snapshot {
 
 func openACP(t *testing.T, f *station, opts ...func(*Server)) *Server {
 	t.Helper()
-	opts = append([]func(*Server){func(s *Server) { s.Sessions = sessions }}, opts...)
+	withSessions := func(s *Server) {
+		s.Sessions = sessions
+	}
+	opts = append([]func(*Server){withSessions}, opts...)
 	s, _ := open(t, verdict{}, f, io.Discard, opts...)
 	return s
 }
@@ -87,7 +92,8 @@ func dialACP(t *testing.T, s *Server) acpClient {
 	t.Helper()
 	c := acpClient{dial(t, s.Path)}
 	c.send(t, `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}`)
-	if m := c.frame(t); m["id"] != float64(0) || m["result"] == nil {
+	m := c.frame(t)
+	if m["id"] != float64(0) || m["result"] == nil {
 		t.Fatalf("initialize: %v", m)
 	}
 	return c
@@ -95,7 +101,8 @@ func dialACP(t *testing.T, s *Server) acpClient {
 
 func (c acpClient) send(t *testing.T, line string) {
 	t.Helper()
-	if _, err := c.c.Write([]byte(line + "\n")); err != nil {
+	_, err := c.c.Write([]byte(line + "\n"))
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -158,7 +165,8 @@ func TestACP_InitializeAndList(t *testing.T) {
 		t.Fatalf("list: %v", got)
 	}
 	got, _ = ac.call(t, `{"jsonrpc":"2.0","id":3,"method":"session/list","params":{"cwd":"/elsewhere"}}`)
-	if list, _ := got["result"].(map[string]any)["sessions"].([]any); len(list) != 0 {
+	list, _ = got["result"].(map[string]any)["sessions"].([]any)
+	if len(list) != 0 {
 		t.Fatalf("list in another folder: %v", got)
 	}
 }
@@ -167,10 +175,12 @@ func TestACP_InitializeAndList(t *testing.T) {
 func TestACP_OldAppStillGetsHello(t *testing.T) {
 	s := openACP(t, &station{})
 	app := dial(t, s.Path)
-	if f := app.frame(t); f["type"] != "hello" || f["protocol"] != float64(wire.LocalProtocol) {
+	f := app.frame(t)
+	if f["type"] != "hello" || f["protocol"] != float64(wire.LocalProtocol) {
 		t.Fatalf("hello: %v", f)
 	}
-	if f := app.frame(t); f["type"] != "sessions" {
+	f = app.frame(t)
+	if f["type"] != "sessions" {
 		t.Fatalf("sessions: %v", f)
 	}
 }
@@ -180,8 +190,10 @@ func TestACP_OldAppStillGetsHello(t *testing.T) {
 func TestACP_PromptAndItsAnswer(t *testing.T) {
 	f := &station{}
 	s := openACP(t, f)
-	a, b := dialACP(t, s), dialACP(t, s)
-	if got, _ := b.call(t, `{"jsonrpc":"2.0","id":1,"method":"session/resume","params":{"sessionId":"`+s1+`","cwd":"/home/you/webapp"}}`); got["error"] != nil {
+	a := dialACP(t, s)
+	b := dialACP(t, s)
+	got, _ := b.call(t, `{"jsonrpc":"2.0","id":1,"method":"session/resume","params":{"sessionId":"`+s1+`","cwd":"/home/you/webapp"}}`)
+	if got["error"] != nil {
 		t.Fatalf("resume: %v", got)
 	}
 	a.send(t, `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"`+s1+`","prompt":[{"type":"text","text":"hi"}]}}`)
@@ -203,15 +215,18 @@ func TestACP_PromptAndItsAnswer(t *testing.T) {
 		item(1, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+s1+`","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hi"}}}}`),
 		item(2, `{"jsonrpc":"2.0","id":"`+msg.ID+`","result":{"stopReason":"end_turn"}}`))
 	for _, c := range []acpClient{a, b} {
-		if u := c.frame(t); u["method"] != "session/update" {
+		u := c.frame(t)
+		if u["method"] != "session/update" {
 			t.Fatalf("update: %v", u)
 		}
 	}
-	if r := a.frame(t); r["id"] != float64(7) || r["result"].(map[string]any)["stopReason"] != "end_turn" {
+	r := a.frame(t)
+	if r["id"] != float64(7) || r["result"].(map[string]any)["stopReason"] != "end_turn" {
 		t.Fatalf("answer: %v", r)
 	}
 	// b got no answer: its next message is the answer to its own list
-	if got, before := b.call(t, `{"jsonrpc":"2.0","id":9,"method":"session/list"}`); got["result"] == nil || len(before) != 0 {
+	got, before := b.call(t, `{"jsonrpc":"2.0","id":9,"method":"session/list"}`)
+	if got["result"] == nil || len(before) != 0 {
 		t.Fatalf("b: %v after %v", got, before)
 	}
 }
@@ -241,13 +256,15 @@ func TestACP_Refusals(t *testing.T) {
 func TestACP_PermissionRequests(t *testing.T) {
 	f := &station{}
 	s := openACP(t, f)
-	a, b := dialACP(t, s), dialACP(t, s)
+	a := dialACP(t, s)
+	b := dialACP(t, s)
 	for _, c := range []acpClient{a, b} {
 		c.call(t, `{"jsonrpc":"2.0","id":1,"method":"session/resume","params":{"sessionId":"`+s1+`"}}`)
 	}
 	post(t, s, item(3, `{"jsonrpc":"2.0","id":"1:0","method":"session/request_permission","params":{"sessionId":"`+s1+`","options":[{"optionId":"allow","kind":"allow_once","name":"Allow"}],"toolCall":{"toolCallId":"t1"}}}`))
 	for _, c := range []acpClient{a, b} {
-		if r := c.frame(t); r["id"] != s1+":1:0" || r["method"] != "session/request_permission" {
+		r := c.frame(t)
+		if r["id"] != s1+":1:0" || r["method"] != "session/request_permission" {
 			t.Fatalf("request: %v", r)
 		}
 	}
@@ -265,7 +282,8 @@ func TestACP_PermissionRequests(t *testing.T) {
 	c := dialACP(t, s)
 	c.send(t, `{"jsonrpc":"2.0","id":"`+s1+`:1:1","result":{}}`)
 	c.call(t, `{"jsonrpc":"2.0","id":2,"method":"session/list"}`)
-	if n := len(f.commands(wire.ActionACP)); n != 1 {
+	n := len(f.commands(wire.ActionACP))
+	if n != 1 {
 		t.Fatalf("%d acp actions", n)
 	}
 }
@@ -302,7 +320,8 @@ func TestACP_LoadReplaysTheHistoryThenLive(t *testing.T) {
 		}
 		p := m["params"].(map[string]any)
 		text := p["update"].(map[string]any)["content"].(map[string]any)["text"].(string)
-		if meta, ok := p["_meta"].(map[string]any); ok && (meta[MetaLoad] != "L" || meta[MetaAt] == nil) {
+		meta, ok := p["_meta"].(map[string]any)
+		if ok && (meta[MetaLoad] != "L" || meta[MetaAt] == nil) {
 			t.Fatalf("replayed without the load's id: %v", m)
 		}
 		texts = append(texts, text)
@@ -313,7 +332,8 @@ func TestACP_LoadReplaysTheHistoryThenLive(t *testing.T) {
 	if got["id"] != "L" || got["result"].(map[string]any)["modes"].(map[string]any)["currentModeId"] != "auto" {
 		t.Fatalf("answer: %v", got)
 	}
-	if hs := f.commands(wire.ActionHistory); len(hs) != 2 || !strings.Contains(string(hs[1].Args), `"before":"c1"`) {
+	hs := f.commands(wire.ActionHistory)
+	if len(hs) != 2 || !strings.Contains(string(hs[1].Args), `"before":"c1"`) {
 		t.Fatalf("history: %v", hs)
 	}
 }
@@ -341,41 +361,120 @@ func TestACP_SessionNew(t *testing.T) {
 	refusedWith(t, got, "presence")
 	got, _ = c.call(t, `{"jsonrpc":"2.0","id":4,"method":"session/new","params":{"cwd":"/","mcpServers":[],"_meta":{"spanwire.app/agent":"codex"}}}`)
 	refusedWith(t, got, "codex")
-	if n := len(f.commands(wire.ActionStart)); n != 1 {
+	n := len(f.commands(wire.ActionStart))
+	if n != 1 {
 		t.Fatalf("%d starts", n)
 	}
 }
 
-// A mode is answered at once, and the session's own answer to it is not passed on again; close stops the session and
-// delete removes it, through the door's stop and remove.
-func TestACP_ModeCloseDelete(t *testing.T) {
+// ownID is the id the door passed the n-th acp action on with.
+func ownID(t *testing.T, f *station, n int) string {
+	t.Helper()
+	var sent []wire.Command
+	for len(sent) <= n {
+		sent = f.commands(wire.ActionACP)
+	}
+	var args wire.ACPArgs
+	_ = json.Unmarshal(sent[n].Args, &args)
+	var msg struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(args.Message, &msg)
+	return msg.ID
+}
+
+// A running session's agent answers a mode itself, and its refusal reaches the client; close stops the session through
+// the door's stop; delete isn't offered (method not found) and removes nothing.
+func TestACP_ModeCloseAndNoDelete(t *testing.T) {
 	f := &station{}
 	s := openACP(t, f)
+	c := dialACP(t, s)
+	c.send(t, `{"jsonrpc":"2.0","id":1,"method":"session/set_mode","params":{"sessionId":"`+s1+`","modeId":"plan"}}`)
+	post(t, s, item(1, `{"jsonrpc":"2.0","id":"`+ownID(t, f, 0)+`","error":{"code":-32602,"message":"no mode plan now"}}`))
+	got := c.frame(t)
+	e, _ := got["error"].(map[string]any)
+	if got["id"] != float64(1) || e["message"] != "no mode plan now" {
+		t.Fatalf("set_mode: %v", got)
+	}
+	got, before := c.call(t, `{"jsonrpc":"2.0","id":2,"method":"session/close","params":{"sessionId":"`+s1+`"}}`)
+	if got["result"] == nil || len(before) != 0 {
+		t.Fatalf("close: %v after %v", got, before)
+	}
+	got, _ = c.call(t, `{"jsonrpc":"2.0","id":3,"method":"session/delete","params":{"sessionId":"`+s1+`"}}`)
+	e, _ = got["error"].(map[string]any)
+	if e == nil || e["code"] != float64(-32601) {
+		t.Fatalf("delete: %v", got)
+	}
+	if len(f.commands(wire.ActionStop)) != 1 || len(f.commands(wire.ActionRemove)) != 0 {
+		t.Fatalf("got %v", f.got)
+	}
+	// the client follows the session no more
+	post(t, s, item(2, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+s1+`","update":{}}}`))
+	got, before = c.call(t, `{"jsonrpc":"2.0","id":4,"method":"session/list"}`)
+	if got["result"] == nil || len(before) != 0 {
+		t.Fatalf("after close: %v after %v", got, before)
+	}
+}
+
+// A stopped session keeps a mode for its resume and doesn't answer it: the door answers {} at once, and an answer
+// the agent gives later isn't passed on again.
+func TestACP_ModeOfAStoppedSession(t *testing.T) {
+	f := &station{}
+	s := openACP(t, f, func(s *Server) {
+		s.Sessions = func(context.Context) wire.Snapshot {
+			return wire.Snapshot{Sessions: []wire.Session{{SessionID: s1, Kind: "driven", Status: "stopped", Driven: &wire.Driven{}}}}
+		}
+	})
 	c := dialACP(t, s)
 	got, _ := c.call(t, `{"jsonrpc":"2.0","id":1,"method":"session/set_mode","params":{"sessionId":"`+s1+`","modeId":"plan"}}`)
 	if got["result"] == nil {
 		t.Fatalf("set_mode: %v", got)
 	}
-	var args wire.ACPArgs
-	_ = json.Unmarshal(f.commands(wire.ActionACP)[0].Args, &args)
-	var msg struct {
-		ID string `json:"id"`
+	post(t, s, item(1, `{"jsonrpc":"2.0","id":"`+ownID(t, f, 0)+`","result":{}}`))
+	got, before := c.call(t, `{"jsonrpc":"2.0","id":2,"method":"session/list"}`)
+	if got["result"] == nil || len(before) != 0 {
+		t.Fatalf("after: %v after %v", got, before)
 	}
-	_ = json.Unmarshal(args.Message, &msg)
-	post(t, s, item(1, `{"jsonrpc":"2.0","id":"`+msg.ID+`","result":{}}`))
-	if got, before := c.call(t, `{"jsonrpc":"2.0","id":2,"method":"session/close","params":{"sessionId":"`+s1+`"}}`); got["result"] == nil || len(before) != 0 {
-		t.Fatalf("close: %v after %v", got, before)
+}
+
+// A first line begun and never ended closes the connection, rather than holding it.
+func TestACP_HalfAFirstLineIsClosed(t *testing.T) {
+	s := openACP(t, &station{})
+	c := dial(t, s.Path)
+	if _, err := c.c.Write([]byte(`{"jsonrpc":"2.0",`)); err != nil {
+		t.Fatal(err)
 	}
-	if got, _ := c.call(t, `{"jsonrpc":"2.0","id":3,"method":"session/delete","params":{"sessionId":"`+s1+`"}}`); got["result"] == nil {
-		t.Fatalf("delete: %v", got)
+	began := time.Now()
+	line, err := c.r.ReadBytes('\n')
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("read %q, %v", line, err)
 	}
-	if len(f.commands(wire.ActionStop)) != 1 || len(f.commands(wire.ActionRemove)) != 1 {
-		t.Fatalf("got %v", f.got)
+	if took := time.Since(began); took > 3*time.Second {
+		t.Fatalf("closed after %v", took)
 	}
-	// the client follows the session no more
-	post(t, s, item(2, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+s1+`","update":{}}}`))
-	if got, before := c.call(t, `{"jsonrpc":"2.0","id":4,"method":"session/list"}`); got["result"] == nil || len(before) != 0 {
-		t.Fatalf("after close: %v after %v", got, before)
+}
+
+// The answer to a prompt that comes while a load of the same session runs ends the turn, though its seq is within
+// what the history covers: the history holds no answers.
+func TestACP_AnAnswerDuringALoad(t *testing.T) {
+	seq := int64(5)
+	f := &station{history: make(chan struct{}), page: wire.HistoryPage{Seq: &seq, Entries: []wire.HistoryEntry{}}}
+	s := openACP(t, f)
+	c := dialACP(t, s)
+	c.send(t, `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"`+s1+`","prompt":[{"type":"text","text":"hi"}]}}`)
+	own := ownID(t, f, 0)
+	c.send(t, `{"jsonrpc":"2.0","id":"L","method":"session/load","params":{"sessionId":"`+s1+`","cwd":"/","mcpServers":[]}}`)
+	for len(f.commands(wire.ActionHistory)) == 0 {
+	}
+	post(t, s, item(3, `{"jsonrpc":"2.0","id":"`+own+`","result":{"stopReason":"end_turn"}}`))
+	close(f.history)
+	got := map[any]bool{}
+	for len(got) < 2 {
+		m := c.frame(t)
+		got[m["id"]] = m["result"] != nil
+	}
+	if !got[float64(7)] || !got["L"] {
+		t.Fatalf("%v", got)
 	}
 }
 
@@ -398,7 +497,8 @@ func TestACP_ControlBesideACP(t *testing.T) {
 	got, _ = c.call(t, `{"jsonrpc":"2.0","id":4,"method":"_spanwire.app/approve","params":{"id":"p1"}}`)
 	refusedWith(t, got, "holds nothing")
 	s.SessionsChanged(wire.Snapshot{Sessions: []wire.Session{{SessionID: s1}}})
-	if m := c.frame(t); m["method"] != "_spanwire.app/sessions" || m["id"] != nil {
+	m := c.frame(t)
+	if m["method"] != "_spanwire.app/sessions" || m["id"] != nil {
 		t.Fatalf("sessions: %v", m)
 	}
 }
@@ -425,7 +525,8 @@ func TestACP_Fixtures(t *testing.T) {
 	ask := func(name string) []byte {
 		t.Helper()
 		line := fixture(t, "acp/"+name)
-		if _, err := c.c.Write(line); err != nil {
+		_, err := c.c.Write(line)
+		if err != nil {
 			t.Fatal(err)
 		}
 		got, err := c.r.ReadBytes('\n')
@@ -457,7 +558,8 @@ func TestACP_Fixtures(t *testing.T) {
 		return m
 	}())
 	sameJSON(t, got, fixture(t, "acp/refused.json"))
-	if got, _ := c.call(t, string(bytes.TrimSpace(fixture(t, "acp/settings.json")))); got["error"] != nil {
-		t.Fatalf("settings: %v", got)
+	settings, _ := c.call(t, string(bytes.TrimSpace(fixture(t, "acp/settings.json"))))
+	if settings["error"] != nil {
+		t.Fatalf("settings: %v", settings)
 	}
 }

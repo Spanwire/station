@@ -609,6 +609,14 @@ func TestPermissionCancelledStaysOpen(t *testing.T) {
 	own := s.next()["id"].(string)
 	s.send(`{"jsonrpc":"2.0","id":"` + own + `","result":{"outcome":{"outcome":"cancelled"}}}`)
 	s.send(`{"jsonrpc":"2.0","id":9,"method":"session/set_mode","params":{"sessionId":"` + appleID + `","modeId":"plan"}}`)
+	eventually(t, func() bool { return len(d.requests(wire.ActionACP)) == 1 })
+	var mode struct {
+		Message struct {
+			ID string `json:"id"`
+		} `json:"message"`
+	}
+	_ = json.Unmarshal(d.requests(wire.ActionACP)[0].Args, &mode)
+	d.pushACP(appleSession, 2, map[string]any{"jsonrpc": "2.0", "id": mode.Message.ID, "result": map[string]any{}})
 	if m := s.next(); m["id"] != float64(9) {
 		t.Fatalf("%v", m)
 	}
@@ -617,7 +625,7 @@ func TestPermissionCancelledStaysOpen(t *testing.T) {
 	}
 }
 
-// session/cancel, session/close and session/delete go to the door: its acp, stop and remove.
+// session/cancel and session/close go to the door: its acp and stop; session/delete isn't offered for a local session.
 func TestCancelModeAndCloseGoToTheDoor(t *testing.T) {
 	s, d, h := listed(t)
 	s.send(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"` + appleID + `","prompt":[{"type":"text","text":"hi"}]}}`)
@@ -635,7 +643,7 @@ func TestCancelModeAndCloseGoToTheDoor(t *testing.T) {
 		t.Fatalf("%v", r)
 	}
 	s.send(`{"jsonrpc":"2.0","id":6,"method":"session/delete","params":{"sessionId":"` + appleID + `"}}`)
-	if m := s.next(); m["id"] != float64(6) || m["result"] == nil || len(d.requests(wire.ActionRemove)) != 1 {
+	if m := s.next(); m["id"] != float64(6) || m["error"] == nil || len(d.requests(wire.ActionRemove)) != 0 {
 		t.Fatalf("%v", m)
 	}
 	if strings.Contains(h.received(), appleSession) {
@@ -928,5 +936,28 @@ func TestDoorsAreWaitedForTogetherAndDialledOnce(t *testing.T) {
 	defer apple.mu.Unlock()
 	if len(apple.conns) != 1 {
 		t.Fatalf("dialled %d times", len(apple.conns))
+	}
+}
+
+// Only the session methods a local session takes go to its door: the door's control methods, delete, and session/new with a local id are
+// refused to the client, and neither the door nor the hub gets anything of them.
+func TestOnlyTheSessionMethodsGoToADoor(t *testing.T) {
+	s, d, h := listed(t)
+	for i, method := range []string{"_spanwire.app/take_over", "_spanwire.app/reload", "_spanwire.app/settings", "session/delete", "session/new", "fs/read_text_file"} {
+		s.send(`{"jsonrpc":"2.0","id":` + fmt.Sprint(i+1) + `,"method":"` + method + `","params":{"sessionId":"` + appleID + `","cwd":"/here"}}`)
+		m := s.next()
+		e, _ := m["error"].(map[string]any)
+		if m["id"] != float64(i+1) || e == nil || !strings.Contains(e["message"].(string), method) {
+			t.Fatalf("%s: %v", method, m)
+		}
+	}
+	d.mu.Lock()
+	asked := len(d.asked)
+	d.mu.Unlock()
+	if asked != 0 {
+		t.Fatalf("the door got %d actions", asked)
+	}
+	if got := h.received(); strings.Contains(got, appleSession) || strings.Contains(got, "local~") || strings.Contains(got, "take_over") {
+		t.Fatalf("the hub got a local line: %s", got)
 	}
 }
