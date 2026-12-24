@@ -600,28 +600,37 @@ func TestPermissionIsAskedAndAnsweredThroughTheDoor(t *testing.T) {
 	}
 }
 
-// A permission the client cancels (no option chosen) isn't answered through the door: the person may still answer it in the app.
-func TestPermissionCancelledStaysOpen(t *testing.T) {
-	s, d, _ := listed(t)
+// A permission the client cancels (no option chosen) goes to the door, which passes it on when this client is the only one following the
+// session there; the door's own tests cover several.
+func TestPermissionCancelledGoesToTheDoor(t *testing.T) {
+	s, d, h := listed(t)
 	s.send(`{"jsonrpc":"2.0","id":3,"method":"session/resume","params":{"sessionId":"` + appleID + `"}}`)
 	s.next()
 	d.pushACP(appleSession, 1, map[string]any{"jsonrpc": "2.0", "id": "1:8", "method": "session/request_permission", "params": map[string]any{"sessionId": appleSession}})
 	own := s.next()["id"].(string)
 	s.send(`{"jsonrpc":"2.0","id":"` + own + `","result":{"outcome":{"outcome":"cancelled"}}}`)
-	s.send(`{"jsonrpc":"2.0","id":9,"method":"session/set_mode","params":{"sessionId":"` + appleID + `","modeId":"plan"}}`)
 	eventually(t, func() bool { return len(d.requests(wire.ActionACP)) == 1 })
-	var mode struct {
-		Message struct {
-			ID string `json:"id"`
-		} `json:"message"`
+	args := string(d.requests(wire.ActionACP)[0].Args)
+	if !strings.Contains(args, `cancelled`) || strings.Contains(args, own) {
+		t.Fatalf("%s", args)
 	}
-	_ = json.Unmarshal(d.requests(wire.ActionACP)[0].Args, &mode)
-	d.pushACP(appleSession, 2, map[string]any{"jsonrpc": "2.0", "id": mode.Message.ID, "result": map[string]any{}})
-	if m := s.next(); m["id"] != float64(9) {
-		t.Fatalf("%v", m)
+	if strings.Contains(h.received(), "cancelled") {
+		t.Fatalf("the hub got the answer: %s", h.received())
 	}
-	if r := d.requests(wire.ActionACP); len(r) != 1 || !strings.Contains(string(r[0].Args), "session/set_mode") {
-		t.Fatalf("%v", r)
+}
+
+// A client's error answer goes to the door as an error under the door's id.
+func TestPermissionErrorGoesToTheDoor(t *testing.T) {
+	s, d, _ := listed(t)
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"session/resume","params":{"sessionId":"` + appleID + `"}}`)
+	s.next()
+	d.pushACP(appleSession, 1, map[string]any{"jsonrpc": "2.0", "id": "1:8", "method": "session/request_permission", "params": map[string]any{"sessionId": appleSession}})
+	own := s.next()["id"].(string)
+	s.send(`{"jsonrpc":"2.0","id":"` + own + `","error":{"code":-32603,"message":"can't show it"}}`)
+	eventually(t, func() bool { return len(d.requests(wire.ActionACP)) == 1 })
+	args := string(d.requests(wire.ActionACP)[0].Args)
+	if !strings.Contains(args, `can't show it`) || strings.Contains(args, own) {
+		t.Fatalf("%s", args)
 	}
 }
 

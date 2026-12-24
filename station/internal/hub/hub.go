@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Spanwire/station/station/internal/wire"
@@ -38,7 +39,11 @@ type Client struct {
 	mu           sync.Mutex
 	blockedUntil time.Time           // set by a 426: no request before then
 	wakes        map[string]struct{} // a presence-only station's wakes it took and hasn't answered yet
+	up           atomic.Bool         // the command stream is open
 }
+
+// Up says whether the command stream to Spanwire is open now.
+func (c *Client) Up() bool { return c.up.Load() }
 
 // ErrUnauthorized is Spanwire refusing the token: unknown or revoked.
 var ErrUnauthorized = errors.New("Spanwire refused the station token (401): it is unknown or was revoked; install the station again with a new token")

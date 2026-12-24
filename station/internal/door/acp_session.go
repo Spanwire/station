@@ -275,11 +275,15 @@ func (s *Server) cancel(ctx context.Context, m acp.Message) {
 }
 
 // answered carries a client's answer to an agent's request to the session the request came from; the first answer wins
-// there.
+// there. A cancel or an error goes on only from the one client that could answer: one of several closing its prompt
+// doesn't decide for the others (ADR 0030).
 func (s *Server) answered(ctx context.Context, c *conn, m acp.Message) {
 	session, orig, ok := splitAsked(m.ID)
 	if !ok || !s.follows(c, session) {
 		s.log().Warn("local door: an answer to no request the door asked")
+		return
+	}
+	if declines(m) && !s.alone(c, session) {
 		return
 	}
 	m.ID = orig

@@ -68,6 +68,9 @@ type Server struct {
 	// ACPWait is how long a connection's first line is waited for before it is greeted as an app of local protocol
 	// 3; ACPWait (the constant) when zero.
 	ACPWait time.Duration
+	// HubUp says whether the station's stream to Spanwire is open, so that the hub's clients may answer a session's
+	// requests too; nil: the station has no hub.
+	HubUp func() bool
 
 	mu        sync.Mutex
 	conns     map[*conn]bool

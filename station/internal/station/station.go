@@ -88,6 +88,9 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 	p.Actions.Log = log
 	var d *driver.Driver
 	front, local := frontDoor(cfg, name, version, p, l, func() *wire.DrivenStation { return d.Station() }, held, log)
+	if front != nil && cfg.Bound() == wire.Connected {
+		front.HubUp = client.Up // the hub's clients may answer too (ADR 0030)
+	}
 	var ap approval.Approver
 	if held != nil {
 		ap = held
