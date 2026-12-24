@@ -38,6 +38,59 @@ const (
 	bgBashDone  = `{"type":"user","isSidechain":false,"origin":{"kind":"task-notification","producer":"session-task"},"timestamp":"2026-12-10T14:00:00.000Z","message":{"role":"user","content":"<task-notification>\n<task-id>bqrae81am</task-id>\n<tool-use-id>toolu_014PGK5R1xCbrFuLTc13tssD</tool-use-id>\n<status>completed</status>\n<summary>Background command \"Verify the PBS datastore\" completed (exit code 0)</summary>\n</task-notification>"}}`
 )
 
+// Claude Code 2.1.334 to 2.1.349: a job's end queued without an origin, only its command mode, and the queue's
+// own line, which is sometimes the only one that tells it.
+const (
+	bgMailAgentUse    = `{"type":"assistant","isSidechain":false,"timestamp":"2026-11-27T14:20:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01KWg6VKqkxJtPG73UQnHFUX","name":"Agent","input":{"description":"Extract MailFlow token API spec","prompt":"x","run_in_background":true}}]}}`
+	bgMailAgentResult = `{"type":"user","isSidechain":false,"timestamp":"2026-11-27T14:20:01.000Z","message":{"role":"user","content":[{"tool_use_id":"toolu_01KWg6VKqkxJtPG73UQnHFUX","type":"tool_result","content":[{"type":"text","text":"Async agent launched successfully.\nagentId: ac1b7bb3a0786a145"}]}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"ac1b7bb3a0786a145","description":"Extract MailFlow token API spec"}}`
+	bgKilledQueued    = `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-27T14:26:35.620Z","sessionId":"647c319c-2426-482d-ab33-cdd2a97b3a8f","content":"<task-notification>\n<task-id>ac1b7bb3a0786a145</task-id>\n<tool-use-id>toolu_01KWg6VKqkxJtPG73UQnHFUX</tool-use-id>\n<status>killed</status>\n<summary>Task \"Extract MailFlow token API spec\" was stopped by the user or by the app connected to this session. It is no longer running and no result will follow. Do not start it again unless the user asks.</summary>\n</task-notification>"}`
+	bgKilledAttached  = `{"parentUuid":"1ec4e229-5f6e-47ca-8a96-1d6aa7a996a7","isSidechain":false,"attachment":{"type":"queued_command","prompt":"<task-notification>\n<task-id>ac1b7bb3a0786a145</task-id>\n<tool-use-id>toolu_01KWg6VKqkxJtPG73UQnHFUX</tool-use-id>\n<status>killed</status>\n<summary>Task \"Extract MailFlow token API spec\" was stopped by the user or by the app connected to this session. It is no longer running and no result will follow. Do not start it again unless the user asks.</summary>\n</task-notification>","source_uuid":"bb6919af-9976-46ef-b028-98b594239c59","delivery_id":"ae325b20-d58d-4f05-b955-1ce0ff9ac2b3","commandMode":"task-notification","runId":"0mwz2qmxx-2aaf435f","timestamp":"2026-11-27T14:26:35.620Z"},"type":"attachment","uuid":"422641c8-1d0c-4e79-899a-7312bf01ced5","timestamp":"2026-11-27T14:26:35.620Z"}`
+	// A queued prompt of a person's is not a notification, whatever it quotes.
+	bgQueuedPrompt = `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-27T14:21:00.000Z","content":"what does <task-notification><task-id>ac1b7bb3a0786a145</task-id><status>killed</status></task-notification> mean?"}`
+)
+
+func TestJobsEndInOlderAndQueuedShapes(t *testing.T) {
+	since := at("2026-11-27T14:00:00Z")
+	for _, end := range []string{bgKilledQueued, bgKilledAttached} {
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		appendTo(t, path, lines(bgMailAgentUse, bgMailAgentResult, bgQueuedPrompt))
+		var s TaskScanner
+		if _, err := s.Starts(path); err != nil {
+			t.Fatal(err)
+		}
+		if got := jobIDs(s.Jobs(path, since, at("2026-11-27T14:25:00Z"))); !reflect.DeepEqual(got, []string{"ac1b7bb3a0786a145"}) {
+			t.Fatalf("launched: %v", got)
+		}
+		appendTo(t, path, lines(end))
+		if _, err := s.Starts(path); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Jobs(path, since, at("2026-11-27T14:27:00Z")); len(got) != 0 {
+			t.Errorf("after %.40s…: %v", end, got)
+		}
+	}
+}
+
+// A call interrupted before its result is forgotten at the person's next prompt.
+func TestCallsWithoutAResultAreDropped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	appendTo(t, path, lines(bgRequest, bgBashUse, bgAgentUse))
+	var s TaskScanner
+	if _, err := s.Starts(path); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(s.files[path].calls); n != 2 {
+		t.Fatalf("%d calls open", n)
+	}
+	appendTo(t, path, lines(`{"type":"user","isSidechain":false,"origin":{"kind":"human"},"timestamp":"2026-12-10T10:02:00.000Z","message":{"role":"user","content":"[Request interrupted by user]"}}`))
+	if _, err := s.Starts(path); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(s.files[path].calls); n != 0 {
+		t.Fatalf("%d calls still open", n)
+	}
+}
+
 func lines(ls ...string) string { return strings.Join(ls, "\n") + "\n" }
 
 func at(s string) time.Time {

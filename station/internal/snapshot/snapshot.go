@@ -111,67 +111,23 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 			missing = append(missing, source+": "+err.Error())
 		}
 
-		status, since, name := a.Status, a.StartedAt(), a.Name
-		var remote, pane string
-		if a.Running() {
-			sf, err := claude.ReadSessionFile(claude.SessionsDir(b.Claude.ConfigDir), a.Pid)
-			if err == nil && sf.SDK() {
-				// A session a program runs through the Agent SDK: another station on this machine drives it (it shares
-				// this Claude configuration folder) and reports it, and no station could take it over (#67).
-				continue
-			}
-			if err == nil {
-				status, since, remote, pane = sf.Status, sf.StatusSince(), sf.RemoteURL(), sf.Tmux
-				if name == "" {
-					name = sf.Name
-				}
-			} else { // a running session keeps its session file; a stopped background session has none
-				miss(wire.SourceSessions, err)
-			}
-			if status != "busy" && status != "idle" { // a status this station doesn't know: never judge it idle
-				miss(wire.SourceSessions, fmt.Errorf("session %s has the status %q, which this station does not know", a.SessionID, status))
-			}
+		live, ok := b.running(a, miss)
+		if !ok {
+			continue
 		}
+		status, since, name, remote, pane := live.status, live.since, live.name, live.remote, live.pane
 		if status != "busy" || !a.Running() {
 			status = "idle" // the wire knows busy and idle only; the state says unknown when the status was not one of them
 		}
 
 		path := claude.FindTranscript(b.Claude.ConfigDir, a.Cwd, a.SessionID)
-		tr, err := b.transcript(path, seen)
-		var trp *claude.Transcript
-		var started []claude.TaskStart
-		if err != nil {
-			miss(wire.SourceTranscripts, err)
-		} else {
-			trp = &tr
-			if !a.Running() && !tr.LastAt.IsZero() {
-				since = tr.LastAt // stopped: idle since its last word
-			}
-			if started, err = b.tasks.Starts(path); err != nil {
-				miss(wire.SourceTranscripts, err)
-			}
+		read := b.readOf(a, path, seen, now, miss)
+		trp, jobs := read.transcript, read.jobs
+		if trp != nil && !a.Running() && !trp.LastAt.IsZero() {
+			since = trp.LastAt // stopped: idle since its last word
 		}
+		found := b.clonesOf(ctx, a, read.started, procs, procsErr, miss)
 
-		var found []wire.Clone
-		if procsErr == nil {
-			var cloneFailures clones.Failures
-			found, cloneFailures = b.Clones.Find(ctx, clones.SessionRef{Pid: a.Pid, Cwd: a.Cwd, Started: started, Procs: procs})
-			for _, source := range []string{wire.SourceTasks, wire.SourceGh} {
-				if err := cloneFailures[source]; err != nil {
-					miss(source, err)
-				}
-			}
-		} else {
-			missing = append(missing, wire.SourceTasks+": "+procsErr.Error())
-		}
-		if found == nil {
-			found = []wire.Clone{}
-		}
-
-		var jobs []claude.Job
-		if trp != nil && a.Running() {
-			jobs = b.tasks.Jobs(path, a.StartedAt(), now)
-		}
 		st, reason := state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: !a.Running(), Transcript: trp, Clones: found, Missing: missing, Jobs: jobs}, now, doneAfter)
 		kind := a.Kind
 		if kind != "background" {
@@ -231,6 +187,78 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 // ofDriven reports whether a listed session's process is a driven session's, or under one (the ACP adapter runs
 // Claude Code as its child): after /clear it runs as another session until the station has gone on with that one
 // (ADR 0015), and is not shown twice meanwhile.
+// running is what a session file says about a running session, else what claude agents does. ok is false for a
+// session a program runs through the Agent SDK: another station on this machine drives it (it shares this Claude
+// configuration folder) and reports it, and no station could take it over (#67).
+type running struct {
+	status, name, remote, pane string
+	since                      time.Time
+}
+
+func (b *Builder) running(a claude.Agent, miss func(string, error)) (r running, ok bool) {
+	r = running{status: a.Status, since: a.StartedAt(), name: a.Name}
+	if !a.Running() {
+		return r, true
+	}
+	sf, err := claude.ReadSessionFile(claude.SessionsDir(b.Claude.ConfigDir), a.Pid)
+	switch {
+	case err == nil && sf.SDK():
+		return r, false
+	case err == nil:
+		r.status, r.since, r.remote, r.pane = sf.Status, sf.StatusSince(), sf.RemoteURL(), sf.Tmux
+		if r.name == "" {
+			r.name = sf.Name
+		}
+	default: // a running session keeps its session file; a stopped background session has none
+		miss(wire.SourceSessions, err)
+	}
+	if r.status != "busy" && r.status != "idle" { // a status this station doesn't know: never judge it idle
+		miss(wire.SourceSessions, fmt.Errorf("session %s has the status %q, which this station does not know", a.SessionID, r.status))
+	}
+	return r, true
+}
+
+// read is what a session's transcript says: nil transcript when it could not be read.
+type read struct {
+	transcript *claude.Transcript
+	started    []claude.TaskStart
+	jobs       []claude.Job // the background work a running session waits on (#29)
+}
+
+func (b *Builder) readOf(a claude.Agent, path string, seen map[string]cachedTranscript, now time.Time, miss func(string, error)) read {
+	tr, err := b.transcript(path, seen)
+	if err != nil {
+		miss(wire.SourceTranscripts, err)
+		return read{}
+	}
+	r := read{transcript: &tr}
+	if r.started, err = b.tasks.Starts(path); err != nil {
+		miss(wire.SourceTranscripts, err)
+	}
+	if a.Running() {
+		r.jobs = b.tasks.Jobs(path, a.StartedAt(), now)
+	}
+	return r
+}
+
+// clonesOf finds a session's clones; never nil.
+func (b *Builder) clonesOf(ctx context.Context, a claude.Agent, started []claude.TaskStart, procs proc.Table, procsErr error, miss func(string, error)) []wire.Clone {
+	if procsErr != nil {
+		miss(wire.SourceTasks, procsErr)
+		return []wire.Clone{}
+	}
+	found, failures := b.Clones.Find(ctx, clones.SessionRef{Pid: a.Pid, Cwd: a.Cwd, Started: started, Procs: procs})
+	for _, source := range []string{wire.SourceTasks, wire.SourceGh} {
+		if err := failures[source]; err != nil {
+			miss(source, err)
+		}
+	}
+	if found == nil {
+		found = []wire.Clone{}
+	}
+	return found
+}
+
 func ofDriven(a claude.Agent, driven []wire.Session, procs proc.Table) bool {
 	if a.Pid <= 0 {
 		return false

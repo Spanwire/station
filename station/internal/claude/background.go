@@ -34,8 +34,7 @@ const descriptionMax = 80
 
 var (
 	toolUseMarker      = []byte(`"tool_use"`)
-	toolUseResultKey   = []byte(`"toolUseResult"`)
-	notificationMarker = []byte(`<task-notification>`)
+	notificationMarker = []byte(notificationMarkerText)
 
 	notificationRe = regexp.MustCompile(`(?s)<task-notification>(.*?)</task-notification>`)
 	taskIDRe       = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
@@ -53,10 +52,13 @@ type jobLine struct {
 	} `json:"message"`
 	ToolUseResult json.RawMessage `json:"toolUseResult"`
 	Attachment    *struct {
-		Type   string          `json:"type"`
-		Prompt json.RawMessage `json:"prompt"`
-		Origin origin          `json:"origin"`
+		Type        string          `json:"type"`
+		Prompt      json.RawMessage `json:"prompt"`
+		Origin      origin          `json:"origin"`
+		CommandMode string          `json:"commandMode"` // "task-notification"; Claude Code before 2.1.350 writes no origin
 	} `json:"attachment"`
+	Operation string `json:"operation"` // queue-operation: "enqueue", "dequeue", "remove"
+	Content   string `json:"content"`   // queue-operation: the queued prompt
 }
 
 // origin says who wrote a line; only Claude Code's own task notifications end a job, not a person quoting one.
@@ -64,7 +66,10 @@ type origin struct {
 	Kind string `json:"kind"`
 }
 
-const notificationOrigin = "task-notification"
+const (
+	notificationOrigin     = "task-notification"
+	notificationMarkerText = "<task-notification>"
+)
 
 // toolUseResult holds the fields of Claude Code's toolUseResult that say a call started background work, or stopped it.
 type toolUseResult struct {
@@ -87,7 +92,7 @@ type call struct {
 // jobs reads the background work a line starts or ends. Only the main conversation counts: a subagent's own jobs
 // keep the subagent running, and the session waits on that as its job.
 func (st *scanned) jobs(line []byte) {
-	if !bytes.Contains(line, toolUseMarker) && !bytes.Contains(line, toolUseResultKey) && !bytes.Contains(line, notificationMarker) {
+	if !bytes.Contains(line, toolUseMarker) && !bytes.Contains(line, userMarker) && !bytes.Contains(line, notificationMarker) {
 		return
 	}
 	var e jobLine
@@ -101,10 +106,24 @@ func (st *scanned) jobs(line []byte) {
 		at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
 		st.answeredIn(e.Message.Content, e.ToolUseResult, at, e.Origin.Kind == notificationOrigin)
 	case "attachment": // a notification queued while Claude was busy reaches the conversation as an attachment
-		var text string
-		if e.Attachment != nil && e.Attachment.Type == "queued_command" && e.Attachment.Origin.Kind == notificationOrigin && json.Unmarshal(e.Attachment.Prompt, &text) == nil {
-			st.notified(text)
+		st.queuedIn(e)
+	case "queue-operation": // and is queued first, sometimes the only line that tells a job's end
+		if e.Operation == "enqueue" && strings.HasPrefix(strings.TrimSpace(e.Content), notificationMarkerText) {
+			st.notified(e.Content)
 		}
+	}
+}
+
+// queuedIn reads a queued command's attachment: a task notification, with an origin or (before 2.1.350) only its
+// command mode.
+func (st *scanned) queuedIn(e jobLine) {
+	a := e.Attachment
+	if a == nil || a.Type != "queued_command" || (a.Origin.Kind != notificationOrigin && a.CommandMode != notificationOrigin) {
+		return
+	}
+	var text string
+	if json.Unmarshal(a.Prompt, &text) == nil {
+		st.notified(text)
 	}
 }
 
@@ -130,6 +149,8 @@ func (st *scanned) answeredIn(content, result json.RawMessage, at time.Time, not
 	if json.Unmarshal(content, &text) == nil {
 		if notification {
 			st.notified(text)
+		} else {
+			st.calls = nil // a person's prompt: a call still without a result was interrupted and never gets one
 		}
 		return
 	}

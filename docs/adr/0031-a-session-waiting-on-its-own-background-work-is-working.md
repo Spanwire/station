@@ -21,7 +21,8 @@ A session can start work that goes on after its turn ends: a Bash command with `
 Chosen option: "Read it from the transcript". The transcript says it all, and the station reads it already, once, as it grows (`TaskScanner`).
 
 - A job starts with a tool call's result in the main conversation: `toolUseResult.backgroundTaskId` (Bash), `status: "async_launched"` with `agentId` (Agent), `taskId` of a Monitor (ends by itself after `timeoutMs` unless persistent) and `scheduledFor` of a ScheduleWakeup (ends at that time).
-- It ends with a `<task-notification>` that has a `<status>` (a monitor's events have none), written by Claude Code (origin `task-notification`) as a user line or a queued command, or with a TaskStop's result.
+- It ends with a `<task-notification>` that has a `<status>` (a monitor's events have none), or with a TaskStop's result. Claude Code writes the notification in one of three places, and any one of them ends the job: a user line with origin `task-notification`; a `queued_command` attachment with that origin or, before 2.1.350, only `commandMode: "task-notification"`; and the `queue-operation` line that enqueues it, which is sometimes the only one.
+- A tool call that never got its result (an interrupted one) is forgotten at the person's next prompt.
 - Only jobs started since the session's process started count: the others died with an earlier process. A stopped session has none.
 - An idle session with a job is **Working**, with the reason `waiting on its background command "…" for 12 min` (or agent, monitor; `wakes itself up in 25 min`; `; and 2 more jobs`). A question, a plan approval, a permission prompt and a failed source still come first; unsaved work, an open PR and Done come after.
 - Whether a reply alone should still be Needs you is not decided here.
@@ -31,6 +32,7 @@ Chosen option: "Read it from the transcript". The transcript says it all, and th
 - Good, because a session that waits on its own work no longer asks for its person, and the reason says what it waits on.
 - Good, because it needs nothing new on the wire: the state is `working`, as for a running turn.
 - Bad, because it depends on the shape of Claude Code's transcript: when a newer Claude Code writes it differently, background work goes unnoticed and the session shows as before. A job whose end the transcript never tells (a crash of the job's runner) keeps the session Working until its process ends.
+- Bad, because a Monitor without an end of its own (persistent, or without a timeout) keeps the session Working for as long as its process lives, as Claude Code does keep watching.
 - Neutral: recurring `CronCreate` schedules are not counted; they never end.
 
 ### Confirmation
