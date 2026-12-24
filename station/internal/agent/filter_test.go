@@ -228,3 +228,37 @@ func TestQwenBypass(t *testing.T) {
 		t.Error("Claude Code is the default")
 	}
 }
+
+// Qwen Code's "always allow in this project" and "for this user" would write allow rules into .qwen/settings.json:
+// taken out of the request that is relayed, and refused as an answer even where the request offered them (ADR 0035).
+func TestRefusedOptions(t *testing.T) {
+	req := msg(t, `{"jsonrpc":"2.0","id":44,"method":"session/request_permission","params":{"sessionId":"`+sid+`","toolCall":{"toolCallId":"t3","title":"rm x"},"options":[{"optionId":"proceed_always_project","name":"Always allow in this project","kind":"allow_always"},{"optionId":"proceed_once","name":"Allow once","kind":"allow_once"},{"optionId":"proceed_always_user","name":"Always allow for this user","kind":"allow_always"},{"optionId":"cancel","name":"Reject","kind":"reject_once"}]}}`)
+	stripped := WithoutRefusedOptions(req)
+	if got := permissionOptions(stripped); strings.Join(got, ",") != "proceed_once,cancel" {
+		t.Errorf("relayed options %v", got)
+	}
+	if !strings.Contains(string(stripped.Params), `"title":"rm x"`) {
+		t.Errorf("params lost: %s", stripped.Params)
+	}
+	answer := func(option string) acp.Message {
+		return msg(t, `{"jsonrpc":"2.0","id":44,"result":{"outcome":{"outcome":"selected","optionId":"`+option+`"}}}`)
+	}
+	for _, o := range RefusedOptions {
+		for _, open := range []pending{{"44": req}, {"44": stripped}} {
+			if _, err := (Filter{AllowBypass: true}).Inbound(answer(o), sid, open); !errors.Is(err, ErrRefused) {
+				t.Errorf("%s relayed: %v", o, err)
+			}
+		}
+	}
+	if _, err := (Filter{}).Inbound(answer("proceed_once"), sid, pending{"44": stripped}); err != nil {
+		t.Errorf("proceed_once refused: %v", err)
+	}
+	other := msg(t, prompt("hi"))
+	if string(WithoutRefusedOptions(other).Params) != string(other.Params) {
+		t.Error("a prompt changed")
+	}
+	plain := openRequests(t)["41"]
+	if string(WithoutRefusedOptions(plain).Params) != string(plain.Params) {
+		t.Error("a request without them changed")
+	}
+}

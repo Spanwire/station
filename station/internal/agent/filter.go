@@ -72,9 +72,14 @@ const QwenBypassMode = "yolo"
 func IsBypass(mode string) bool { return mode == BypassMode || mode == QwenBypassMode }
 
 // BypassOptions are the answers to leaving plan mode that switch the session to a mode that never asks (the
-// adapter's ExitPlanMode options, and Qwen Code's "proceed always", which leaves plan mode for yolo): refused like
-// the mode itself.
+// adapter's ExitPlanMode options): refused like the mode itself. Qwen Code's plan mode offers none.
 var BypassOptions = []string{"exit-plan-bypass", "exit-plan-clear-bypass"}
+
+// RefusedOptions are permission answers no client may give: Qwen Code's "always allow in this project" and "always
+// allow for this user" write allow rules into the project's or the user's .qwen/settings.json, which would loosen
+// every later session there, and the user's own terminal too. They are taken out of the request that is relayed
+// (WithoutRefusedOptions), so no page shows them, and refused as an answer.
+var RefusedOptions = []string{"proceed_always_project", "proceed_always_user"}
 
 // DefaultMode is the mode a driven session starts in when none is chosen.
 const DefaultMode = "auto"

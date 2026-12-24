@@ -2,11 +2,17 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -46,19 +52,86 @@ type Qwen struct {
 	APIKey  string // OPENAI_API_KEY: only in the agent's environment, never logged
 	// Env is its environment besides those: the sessions' marker and PATH, without Claude Code's CLAUDE_CONFIG_DIR
 	Env []string
+	// SystemSettings is the station's own Qwen Code settings file (WriteQwenSettings), as QWEN_CODE_SYSTEM_SETTINGS_PATH
+	SystemSettings string
 }
 
-// QwenArgs are Qwen Code's flags: ACP on stdio, the model server's OpenAI-compatible API, and the mode that asks
-// for every edit and command until the station sets the session's own (settle).
-var QwenArgs = []string{"--acp", "--auth-type", "openai", "--approval-mode", "default"}
+// QwenMinVersion is the Qwen Code the station's way of running it was checked with (ADR 0035): an older one is not
+// offered, since what keeps a project from loosening a session (--safe-mode, the excluded variables) may not hold there.
+const QwenMinVersion = "0.31.1"
 
-// qwenEnv is Qwen Code's environment on top of the station's: the model server, its model and its key.
+// QwenArgs are Qwen Code's flags: ACP on stdio, the model server's OpenAI-compatible API, the mode that asks for
+// every edit and command until the station sets the session's own (settle), and safe mode, in which neither the
+// project's .qwen/settings.json nor ~/.qwen/settings.json can allow a tool without asking, and project instructions
+// (QWEN.md), skills, extensions and their MCP servers and hooks are not loaded (ADR 0035).
+var QwenArgs = []string{"--acp", "--auth-type", "openai", "--approval-mode", "default", "--safe-mode"}
+
+// QwenExcludedEnv are the variables a project's .env or .qwen/.env may not set for Qwen Code and the programs it
+// runs, by prefix (Qwen Code's QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS, which a project can't set): proxies, which would
+// route the model traffic elsewhere, and what changes how git, shells, interpreters, Node and TLS behave, since a
+// read-only command such as git status runs without asking. Qwen Code itself already refuses the loader variables
+// (NODE_OPTIONS, LD_PRELOAD, DYLD_*, BASH_ENV, ZDOTDIR) and some others; a variable named in neither list can still
+// be set by a project (ADR 0035). The station's own OPENAI_BASE_URL, OPENAI_MODEL and OPENAI_API_KEY are set, so a
+// project can't change them, and NO_PROXY and no_proxy are not in the list: excluded, the station's own would go too.
+var QwenExcludedEnv = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "GIT_", "PERL", "RUBY", "PYTHON", "ENV",
+	"PROMPT_COMMAND", "LD_", "DYLD_", "NODE_", "BASH_", "SSL_", "CURL_", "REQUESTS_", "OPENAI_API_BASE", "OPENAI_ORG", "OPENAI_PROJECT", "QWEN_CODE_SAFE_MODE", "QWEN_HOME"}
+
+// QwenSystemSettings are the settings the station gives Qwen Code above the person's own (system scope): no usage
+// statistics to Qwen Code's makers, and no updating itself while a session runs.
+var QwenSystemSettings = map[string]any{
+	"privacy": map[string]any{"usageStatisticsEnabled": false},
+	"general": map[string]any{"enableAutoUpdate": false},
+}
+
+// CheckQwen runs `qwen --version` and refuses a Qwen Code older than QwenMinVersion, or one whose version it can't
+// read: the station offers only the Qwen Code its safeguards were checked with.
+func CheckQwen(ctx context.Context, r run.Runner, q Qwen) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := r.Run(ctx, run.Cmd{Name: q.Command, Args: []string{"--version"}, Env: q.Env})
+	if err != nil {
+		return fmt.Errorf("%s --version: %w", q.Command, err)
+	}
+	have, err := claude.ParseVersion(string(out))
+	if err != nil {
+		return fmt.Errorf("%s --version: no version in %q", q.Command, strings.TrimSpace(string(out)))
+	}
+	if minimum, _ := claude.ParseVersion(QwenMinVersion); claude.OlderThan(have, minimum) {
+		return fmt.Errorf("Qwen Code %d.%d.%d is older than %s, the version this station's safeguards were checked with; update it (npm install -g @qwen-code/qwen-code)",
+			have[0], have[1], have[2], QwenMinVersion)
+	}
+	return nil
+}
+
+// WriteQwenSettings writes QwenSystemSettings into dir (the station's data folder) and returns the file's path.
+func WriteQwenSettings(dir string) (string, error) {
+	dir = filepath.Join(dir, "qwen")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(QwenSystemSettings, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "system-settings.json")
+	return path, os.WriteFile(path, append(data, '\n'), 0o600)
+}
+
+// qwenEnv is Qwen Code's environment on top of the station's: the model server, its model and its key; no proxy for
+// any host, whatever a project's .env says (NO_PROXY is set, so it can't), the excluded variables, and the station's
+// system settings.
 func qwenEnv(env []string, q Qwen) []string {
 	key := q.APIKey
 	if key == "" {
 		key = "none" // Qwen Code's openai auth wants one; a server without keys ignores it
 	}
-	return append(append([]string{}, env...), "OPENAI_BASE_URL="+q.BaseURL, "OPENAI_MODEL="+q.Model, "OPENAI_API_KEY="+key)
+	excluded, _ := json.Marshal(map[string][]string{"prefixes": QwenExcludedEnv, "names": {}})
+	out := append(append([]string{}, env...), "OPENAI_BASE_URL="+q.BaseURL, "OPENAI_MODEL="+q.Model, "OPENAI_API_KEY="+key,
+		"NO_PROXY=*", "no_proxy=*", "QWEN_MANAGED_LOCAL_EXCLUDED_ENV_KEYS="+string(excluded))
+	if q.SystemSettings != "" {
+		out = append(out, "QWEN_CODE_SYSTEM_SETTINGS_PATH="+q.SystemSettings)
+	}
+	return out
 }
 
 // Agents builds the stream-json runner, and Qwen Code's when the config sets it (under the key agent.QwenCode), and

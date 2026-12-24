@@ -22,6 +22,7 @@
           { "id": "auto", "name": "Auto" },
           { "id": "dontAsk", "name": "Don't ask" }
         ],
+        "defaultMode": "auto",
         "remoteControl": true,
         "connectors": true
       },
@@ -35,6 +36,7 @@
           { "id": "auto-edit", "name": "Auto edit" },
           { "id": "auto", "name": "Auto" }
         ],
+        "defaultMode": "default",
         "remoteControl": false,
         "connectors": false
       }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,10 +92,7 @@ func (d *Driver) checkStart(ctx context.Context, a wire.StartArgs) (folder, mode
 	filter.Known = agent.ModesOf(a.Tool)
 	mode = a.Mode
 	if mode == "" {
-		mode = set.DefaultMode
-		if !slices.Contains(filter.Known, mode) {
-			mode = "default" // an agent without the station's default mode starts in the one that asks for everything
-		}
+		mode = defaultModeOf(a.Tool, set.DefaultMode)
 	}
 	if err := filter.CheckMode(mode); err != nil {
 		return "", "", err
@@ -195,7 +191,7 @@ func (d *Driver) offeredIDs() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var ids []string
-	for _, o := range d.offers(true) {
+	for _, o := range d.offers(true, "") {
 		ids = append(ids, o.ID)
 	}
 	return ids

@@ -159,9 +159,11 @@ type DrivenAgent struct {
 	ID    string  `json:"id"`    // AgentClaudeCode or AgentQwenCode: MetaAgent's value
 	Name  string  `json:"name"`  // for a person: "Claude Code", "Qwen Code"
 	Model *string `json:"model"` // the model it runs, when the station sets it (Qwen Code's); null: the agent's own choice
-	// Modes are the permission modes a start may name, bypass ones only where the station allows them; the first
-	// is what a start without a mode gets when the station's defaultMode isn't one of them.
+	// Modes are the permission modes a start may name, bypass ones only where the station allows them.
 	Modes []Mode `json:"modes"`
+	// DefaultMode is what a start of it without a mode gets: the station's defaultMode for Claude Code, "default"
+	// (asks before every edit and command) for Qwen Code.
+	DefaultMode string `json:"defaultMode"`
 	// RemoteControl, Connectors: whether a session of it can have Remote Control, and a selection other than "all".
 	RemoteControl bool `json:"remoteControl"`
 	Connectors    bool `json:"connectors"`

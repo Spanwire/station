@@ -256,17 +256,30 @@ func (d *Driver) Station() *wire.DrivenStation {
 	set, lim := d.current(), d.limits()
 	return &wire.DrivenStation{Connectors: offer.Connectors, Plugins: offer.Plugins, AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
 		StopIdleAfterMinutes: set.StopIdleAfterMinutes, DefaultRemoteControl: set.DefaultRemoteControl, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
-		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}, Agents: d.offers(set.AllowBypass)}
+		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}, Agents: d.offers(set.AllowBypass, set.DefaultMode)}
 }
 
 // offers are the agents a driven session can run here (protocol 13): Claude Code, and Qwen Code when the station's
 // configuration sets it up. With d.mu held.
-func (d *Driver) offers(allowBypass bool) []wire.DrivenAgent {
-	out := []wire.DrivenAgent{{ID: agent.ClaudeCode, Name: "Claude Code", Modes: offeredModes(agent.KnownModes, allowBypass), RemoteControl: true, Connectors: true}}
+func (d *Driver) offers(allowBypass bool, defaultMode string) []wire.DrivenAgent {
+	out := []wire.DrivenAgent{{ID: agent.ClaudeCode, Name: "Claude Code", Modes: offeredModes(agent.KnownModes, allowBypass), DefaultMode: defaultModeOf(agent.ClaudeCode, defaultMode), RemoteControl: true, Connectors: true}}
 	if _, ok := d.o.Agents[agent.QwenCode]; ok {
-		out = append(out, wire.DrivenAgent{ID: agent.QwenCode, Name: "Qwen Code", Model: wire.Str(d.o.QwenModel), Modes: offeredModes(agent.QwenModes, allowBypass)})
+		out = append(out, wire.DrivenAgent{ID: agent.QwenCode, Name: "Qwen Code", Model: wire.Str(d.o.QwenModel), Modes: offeredModes(agent.QwenModes, allowBypass), DefaultMode: defaultModeOf(agent.QwenCode, defaultMode)})
 	}
 	return out
+}
+
+// QwenDefaultMode is the mode a Qwen Code session starts in when none is chosen, whatever the station's defaultMode:
+// the one that asks before every edit and command (Qwen Code's auto ran rm -rf and curl unasked, ADR 0035).
+const QwenDefaultMode = "default"
+
+// defaultModeOf is the mode a start of the agent tool without a mode gets; stationDefault is the station's
+// defaultMode, which is Claude Code's.
+func defaultModeOf(tool, stationDefault string) string {
+	if agent.ToolOf(tool) == agent.QwenCode {
+		return QwenDefaultMode
+	}
+	return stationDefault
 }
 
 // offeredModes are modes as the snapshot names them, without the ones that never ask unless bypass is allowed.

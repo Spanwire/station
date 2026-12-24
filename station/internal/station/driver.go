@@ -97,7 +97,17 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 		if cfg.Path != "" {
 			qenv = append(qenv, "PATH="+cfg.Path)
 		}
-		rc.Qwen = &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: qenv}
+		qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: qenv}
+		path, err := driver.WriteQwenSettings(cfg.DataDir)
+		if err == nil {
+			qc.SystemSettings = path
+			err = driver.CheckQwen(ctx, run.Exec{}, *qc)
+		}
+		if err != nil {
+			log.Warn("driven sessions: Qwen Code is not offered", "reason", err.Error())
+		} else {
+			rc.Qwen = qc
+		}
 	}
 	if exe, err := os.Executable(); err == nil {
 		rc.Settings = appstop.Settings(exe, stopDir)

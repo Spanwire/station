@@ -68,6 +68,9 @@ func (f Filter) permissionAnswer(req acp.Message, raw json.RawMessage) (any, err
 	case "cancelled":
 		return map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}, nil
 	case "selected":
+		if slices.Contains(RefusedOptions, r.Outcome.OptionID) {
+			return nil, refuse("the answer %q would write an allow rule into the agent's settings; a station never gives it", r.Outcome.OptionID)
+		}
 		if !slices.Contains(permissionOptions(req), r.Outcome.OptionID) {
 			return nil, refuse("the permission request offered no option %q", r.Outcome.OptionID)
 		}
@@ -146,4 +149,40 @@ func truncateRunes(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n])
+}
+
+// WithoutRefusedOptions is m with RefusedOptions taken out of a permission request's options; any other message, or
+// one without them, unchanged.
+func WithoutRefusedOptions(m acp.Message) acp.Message {
+	if m.Method != MethodRequestPermission || !m.IsRequest() {
+		return m
+	}
+	var p map[string]json.RawMessage
+	if json.Unmarshal(m.Params, &p) != nil {
+		return m
+	}
+	var options []json.RawMessage
+	if json.Unmarshal(p["options"], &options) != nil {
+		return m
+	}
+	kept := make([]json.RawMessage, 0, len(options))
+	for _, o := range options {
+		var id struct {
+			OptionID string `json:"optionId"`
+		}
+		if json.Unmarshal(o, &id) == nil && slices.Contains(RefusedOptions, id.OptionID) {
+			continue
+		}
+		kept = append(kept, o)
+	}
+	if len(kept) == len(options) {
+		return m
+	}
+	p["options"], _ = json.Marshal(kept)
+	data, err := json.Marshal(p)
+	if err != nil {
+		return m
+	}
+	m.Params = data
+	return m
 }

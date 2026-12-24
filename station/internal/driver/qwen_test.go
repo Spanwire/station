@@ -60,7 +60,7 @@ func TestQwenSession(t *testing.T) {
 	}
 	st := f.d.Station()
 	if len(st.Agents) != 2 || st.Agents[1].ID != agent.QwenCode || st.Agents[1].Model == nil || *st.Agents[1].Model != "qwen4-35b-a3b" ||
-		st.Agents[1].RemoteControl || st.Agents[1].Connectors || !st.Agents[0].RemoteControl {
+		st.Agents[1].RemoteControl || st.Agents[1].Connectors || !st.Agents[0].RemoteControl || st.Agents[1].DefaultMode != "default" || st.Agents[0].DefaultMode == "" {
 		t.Fatalf("agents %+v", st.Agents)
 	}
 	for _, m := range st.Agents[1].Modes {
@@ -128,7 +128,7 @@ func TestQwenStartChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := f.session(t, r.SessionID); s.Mode != agent.DefaultMode {
+	if s := f.session(t, r.SessionID); s.Mode != QwenDefaultMode {
 		t.Fatalf("mode %s", s.Mode)
 	}
 	// a Claude Code start is as before
