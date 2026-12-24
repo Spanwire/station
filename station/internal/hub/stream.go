@@ -215,21 +215,29 @@ func (c *Client) refuse(ctx context.Context, id, why string) {
 	}
 }
 
-// doorOnly says why cmd may come through the local door only ("refused: …"), or "" when the hub may send it. From
-// the hub a driven session is ACP's (protocol 12, ADR 0027): acp, history, replay and a driven start are the door's
-// until it speaks ACP (Spanwire #393), and approve and refuse are the person's on the machine. A background start
-// is the hub's.
+// hubActions are the commands the hub may send; any other comes through the local door only, so one added to the
+// door stays closed to the hub until it is named here.
+var hubActions = map[string]bool{
+	wire.ActionStart: true, wire.ActionStop: true, wire.ActionWake: true, wire.ActionCleanup: true,
+	wire.ActionKillTmux: true, wire.ActionRefresh: true, wire.ActionRemove: true, wire.ActionSettings: true,
+	wire.ActionTakeOver: true, wire.ActionReload: true,
+}
+
+// doorOnly says why the hub may not send cmd ("refused: …"), or "" when it may. From the hub a driven session is
+// ACP's (protocol 12, ADR 0027): acp, history, replay and a driven start are the door's, and approve and refuse
+// are the person's on the machine. A background start is the hub's. Only hubActions pass.
 func doorOnly(cmd wire.Command) string {
-	switch cmd.Action {
-	case wire.ActionACP, wire.ActionHistory, wire.ActionReplay, wire.ActionApprove, wire.ActionRefuse:
+	if !hubActions[cmd.Action] {
 		return fmt.Sprintf("refused: %s comes through the local door only; Spanwire speaks ACP to driven sessions", cmd.Action)
-	case wire.ActionStart:
-		var args struct {
-			Driven bool `json:"driven"`
-		}
-		if json.Unmarshal(cmd.Args, &args) == nil && args.Driven {
-			return "refused: a driven start comes from Spanwire as session/new, or through the local door"
-		}
+	}
+	if cmd.Action != wire.ActionStart {
+		return ""
+	}
+	var args struct {
+		Driven bool `json:"driven"`
+	}
+	if json.Unmarshal(cmd.Args, &args) == nil && args.Driven {
+		return "refused: a driven start comes from Spanwire as session/new, or through the local door"
 	}
 	return ""
 }

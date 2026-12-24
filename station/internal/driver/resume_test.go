@@ -250,7 +250,8 @@ func TestStoppedSessionKeepsSettings(t *testing.T) {
 	model, _ := acp.NewRequest(json.RawMessage(`"sw-c"`), agent.MethodSetConfigOption, map[string]string{"sessionId": id, "configId": "model", "value": "opus"})
 	for _, m := range []acp.Message{mode, model} {
 		raw, _ := m.Marshal()
-		if kept, err := f.d.Deliver(context.Background(), id, raw); err != nil || !kept {
+		kept, err := f.d.Deliver(context.Background(), id, raw)
+		if err != nil || !kept {
 			t.Fatalf("%s: kept %v, %v", m.Method, kept, err)
 		}
 	}
