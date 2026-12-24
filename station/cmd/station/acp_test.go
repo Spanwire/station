@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
+
+	"github.com/Spanwire/station/station/internal/acpbridge"
 )
 
 // spanwire acp reads the token from --token-file or SPANWIRE_TOKEN and refuses what isn't a person's before connecting.
@@ -70,4 +72,15 @@ func TestMain_ACP(t *testing.T) {
 	defer func() { os.Args, os.Stdin = args, stdin }()
 	os.Args, os.Stdin = []string{"spanwire", "station", "acp"}, empty
 	main()
+}
+
+// spanwire acp reads the doors in the folder stations open them in on macOS, and none where stations open no door.
+func TestLocalDoors(t *testing.T) {
+	if d := localDoors("linux", "/home/you"); d != nil {
+		t.Fatalf("%v", d)
+	}
+	want := acpbridge.SocketDoors("/Users/you/Library/Application Support/Spanwire/stations")
+	if d := localDoors("darwin", "/Users/you"); d != want {
+		t.Fatalf("%v", d)
+	}
 }

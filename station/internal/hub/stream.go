@@ -91,6 +91,7 @@ func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Com
 		opened := time.Time{}
 		err := c.Stream(ctx, func() {
 			opened = time.Now()
+			c.up.Store(true)
 			if lastErr != "" {
 				c.log().Info("connected to Spanwire again")
 			} else {
@@ -101,6 +102,7 @@ func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Com
 				onOpen()
 			}
 		}, onCommand)
+		c.up.Store(false)
 		if ctx.Err() != nil {
 			return
 		}
