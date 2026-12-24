@@ -16,7 +16,7 @@ func TestReloadRestartsIdleSession(t *testing.T) {
 	f := setup(t, fakeagent.Script{}, false)
 	id := f.start(t, "")
 	before := f.session(t, id).Pid
-	if err := f.d.Reload(context.Background(), id); err != nil {
+	if err := f.d.Reload(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if f.tokens.calls != 1 {
@@ -39,7 +39,7 @@ func TestReloadRefusedWhileWorking(t *testing.T) {
 	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"slow": {{Sleep: 10000}}}}, false)
 	id := f.start(t, "")
 	f.send(t, id, prompt(id, "sw-1", "slow"))
-	err := f.d.Reload(context.Background(), id)
+	err := f.d.Reload(context.Background(), id, nil)
 	if !errors.Is(err, agent.ErrRefused) {
 		t.Fatalf("%v", err)
 	}
@@ -55,7 +55,7 @@ func TestReloadResumesStopped(t *testing.T) {
 	if err := f.d.Stop(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.d.Reload(context.Background(), id); err != nil {
+	if err := f.d.Reload(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.session(t, id); s.Status == "stopped" {
@@ -65,7 +65,7 @@ func TestReloadResumesStopped(t *testing.T) {
 
 func TestReloadUnknown(t *testing.T) {
 	f := setup(t, fakeagent.Script{}, false)
-	if err := f.d.Reload(context.Background(), "00000000-0000-4000-8000-000000000000"); !errors.Is(err, ErrUnknown) {
+	if err := f.d.Reload(context.Background(), "00000000-0000-4000-8000-000000000000", nil); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("%v", err)
 	}
 }

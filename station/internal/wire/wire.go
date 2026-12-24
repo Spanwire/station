@@ -20,7 +20,9 @@ import "encoding/json"
 // Protocol 12 makes the wire to the hub plain ACP plus a control channel (Spanwire ADR 0082, ADR 0027): Spanwire's ACP
 // messages come as `acp` events on the command stream, the station posts a plain array of JSON-RPC messages to
 // PathACP without seq, and the driven start, acp, history and replay go from the hub's wire (the local door keeps
-// them until it speaks ACP). Spanwire serves no older protocol.
+// them until it speaks ACP). Spanwire serves no older protocol. It also adds a driven session's connectors (Spanwire
+// #338, ADR 0020): the station's connectors and plugins, a session's selection, MetaSelection on session/new and
+// selection on reload.
 const (
 	Protocol       = 12
 	ProtocolHeader = "Station-Protocol"
@@ -120,6 +122,30 @@ type DrivenStation struct {
 	StopIdleAfterMinutes int `json:"stopIdleAfterMinutes"`
 	// Limits are the machine owner's: the settings command can't go beyond them.
 	Limits *StationLimits `json:"limits,omitempty"`
+	// Connectors and Plugins are what a driven session's selection may name (protocol 12, ADR 0020): only names,
+	// never a command, URL, header or environment. Empty when the station can't read its Claude configuration.
+	Connectors []Connector `json:"connectors,omitempty"`
+	Plugins    []Plugin    `json:"plugins,omitempty"`
+}
+
+// Connector is an MCP server the station's Claude Code loads, by the name Claude Code gives it.
+type Connector struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`           // ConnectorClaudeAI, ConnectorPlugin or ConnectorLocal
+	Plugin string `json:"plugin,omitempty"` // a plugin's server: the plugin's id
+}
+
+// A connector's source.
+const (
+	ConnectorClaudeAI = "claude.ai" // a claude.ai connector
+	ConnectorPlugin   = "plugin"    // a plugin's server, plugin:<plugin>:<server>
+	ConnectorLocal    = "local"     // a server in the Claude configuration or the folder's .mcp.json
+)
+
+// Plugin is a plugin installed in the station's Claude Code: its id (<plugin>@<marketplace>) and its name.
+type Plugin struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // StationLimits are what the machine's owner allows in the station's configuration.
@@ -185,6 +211,8 @@ type Driven struct {
 	LastSeq       int64      `json:"lastSeq,omitempty"` // the last seq posted: the local door's only, the hub numbers itself (protocol 12)
 	StoppedReason string     `json:"stoppedReason"`
 	ContinuedAs   string     `json:"continuedAs,omitempty"` // protocol 7: the session it goes on as after /clear
+	// Selection: the connectors and plugins the session runs with (protocol 12, ADR 0020).
+	Selection *Selection `json:"selection,omitempty"`
 	// ReachableAs: the agent a presence-only station's session works as; only the door's list carries it (door
 	// protocol 3), and the hub client drops it.
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
@@ -286,6 +314,9 @@ type DrivenStart struct {
 	Model         *string `json:"model"`  // nil: the agent's default
 	Folder        *string `json:"folder"` // nil: the start folder; otherwise under one of the roots
 	RemoteControl bool    `json:"remoteControl"`
+	// Selection: the connectors and plugins the session runs with; nil all (protocol 12, ADR 0020). From
+	// session/new's MetaSelection only.
+	Selection *Selection `json:"-"`
 }
 
 // IsDriven reports whether the start asks for a driven session.
@@ -414,6 +445,13 @@ type StopArgs struct {
 	SessionID string `json:"sessionId"`
 }
 
+// ReloadArgs restarts a driven session's process; with Selection, the session runs with that one from now on
+// (protocol 12, ADR 0020), without it with the one it had.
+type ReloadArgs struct {
+	SessionID string     `json:"sessionId"`
+	Selection *Selection `json:"selection,omitempty"`
+}
+
 // WakeArgs wakes a session with a message: it is resumed with the message as its next turn (ADR 0006).
 type WakeArgs struct {
 	SessionID string `json:"sessionId"`
@@ -506,6 +544,7 @@ const (
 	MetaLoad          = "spanwire.app/load"          // on an update a session/load replays: the load's id
 	MetaAt            = "spanwire.app/at"            // on an update a session/load replays: when it happened
 	MetaParent        = "spanwire.app/parent"        // on a subagent's update: the driven session it belongs to
+	MetaSelection     = "spanwire.app/selection"     // session/new's connectors and plugins (ADR 0020); absent: all
 )
 
 // RefusedCode is the JSON-RPC error code of a message the station refuses; the error's message starts "refused: ".
@@ -535,10 +574,11 @@ type SessionNewParams struct {
 	Cwd        string      `json:"cwd"`
 	MCPServers []MCPServer `json:"mcpServers"`
 	Meta       struct {
-		Name          *string `json:"spanwire.app/name"`
-		Mode          string  `json:"spanwire.app/mode"`
-		Model         *string `json:"spanwire.app/model"`
-		RemoteControl bool    `json:"spanwire.app/remoteControl"`
+		Name          *string    `json:"spanwire.app/name"`
+		Mode          string     `json:"spanwire.app/mode"`
+		Model         *string    `json:"spanwire.app/model"`
+		RemoteControl bool       `json:"spanwire.app/remoteControl"`
+		Selection     *Selection `json:"spanwire.app/selection,omitempty"`
 	} `json:"_meta"`
 }
 

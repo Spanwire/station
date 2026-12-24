@@ -12,6 +12,12 @@
         "headers": [{ "name": "Authorization", "value": "Bearer sw_ExampleSessionTokenNotRealAAAAAAAAAAAAAAAAAAAAAAAA" }]
       }
     ],
-    "_meta": { "spanwire.app/name": "devbox-4b19", "spanwire.app/mode": "auto", "spanwire.app/model": null, "spanwire.app/remoteControl": false }
+    "_meta": {
+      "spanwire.app/name": "devbox-4b19",
+      "spanwire.app/mode": "auto",
+      "spanwire.app/model": null,
+      "spanwire.app/remoteControl": false,
+      "spanwire.app/selection": "none"
+    }
   }
 }

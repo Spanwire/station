@@ -15,6 +15,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -169,7 +170,7 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 			SessionID string     `json:"sessionId"`
 			Modes     *modeState `json:"modes"`
 		}
-		if err := s.call(ctx, "session/new", r.sessionParams(map[string]any{"cwd": dir, "mcpServers": servers}, d), &res); err != nil {
+		if err := s.call(ctx, "session/new", r.sessionParams(map[string]any{"cwd": dir, "mcpServers": servers}, d, spec.Settings), &res); err != nil {
 			return err
 		}
 		if !agent.ValidSessionID(res.SessionID) {
@@ -217,7 +218,7 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 		var res struct {
 			Modes *modeState `json:"modes"`
 		}
-		params := r.sessionParams(map[string]any{"sessionId": spec.SessionID, "cwd": dir, "mcpServers": servers}, d)
+		params := r.sessionParams(map[string]any{"sessionId": spec.SessionID, "cwd": dir, "mcpServers": servers}, d, spec.Settings)
 		if err := s.call(ctx, "session/resume", params, &res); err != nil {
 			return err
 		}
@@ -238,8 +239,9 @@ func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq
 // sessionParams adds the adapter's options to every new and resumed session: on a station that doesn't allow bypass,
 // the switch that leaves bypassPermissions out of the session (its modes and its "exit plan mode" options), which
 // the adapter offers unless told so; the station's settings, which the adapter hands Claude Code as its flag
-// settings; and, for a Claude Code too old for stdin, that both go as flags (ADR 0023).
-func (r *runner) sessionParams(p map[string]any, d delivery) map[string]any {
+// settings, with the session's own on top (its selection, ADR 0020); and, for a Claude Code too old for stdin, that
+// both go as flags (ADR 0023).
+func (r *runner) sessionParams(p map[string]any, d delivery, own map[string]any) map[string]any {
 	options := map[string]any{}
 	if d.flags {
 		options["mcpServersDelivery"] = "argv"
@@ -248,8 +250,8 @@ func (r *runner) sessionParams(p map[string]any, d delivery) map[string]any {
 	if !r.cfg.AllowBypass {
 		options["allowDangerouslySkipPermissions"] = false
 	}
-	if len(r.cfg.Settings) > 0 {
-		options["settings"] = r.cfg.Settings
+	if settings := connectors.Merge(r.cfg.Settings, own); len(settings) > 0 {
+		options["settings"] = settings
 	}
 	if len(options) > 0 {
 		p["_meta"] = map[string]any{"claudeCode": map[string]any{"options": options}}
