@@ -1,0 +1,12 @@
+{
+  "status": "approved",
+  "token": "sta_8hT2nW5qK0vR3yL6cM9bX1zF4gJ7dP0sA3eU6iO9rTw",
+  "name": "build-box",
+  "approvedBy": {
+    "handle": "ana",
+    "org": {
+      "id": "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c",
+      "name": "Bruckner Labs"
+    }
+  }
+}

@@ -175,6 +175,38 @@ func TestRun_RevokedToken(t *testing.T) {
 	}
 }
 
+// Up is true while the stream is open and false once Spanwire closes it, so the door counts the hub's clients only then.
+func TestRun_UpWhileTheStreamIsOpen(t *testing.T) {
+	closeIt := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-closeIt:
+			w.WriteHeader(401)
+			return
+		default:
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-closeIt
+	}))
+	defer srv.Close()
+	c := client(srv.URL, &syncBuffer{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if c.Up() {
+		t.Fatal("up before it ran")
+	}
+	opened := make(chan struct{}, 1)
+	go c.Run(ctx, func() { opened <- struct{}{} }, func(wire.Command) {}, nil)
+	<-opened
+	if !c.Up() {
+		t.Fatal("not up while the stream is open")
+	}
+	close(closeIt)
+	waitFor(t, "the stream to close", func() bool { return !c.Up() })
+}
+
 func TestRun_TooOldStationWaitsAnHour(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "wire", "error-protocol.json"))
 	if err != nil {

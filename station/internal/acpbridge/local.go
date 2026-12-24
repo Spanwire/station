@@ -243,26 +243,29 @@ func (ls *locals) fromDoor(d *door, m acp.Message) {
 	}
 }
 
-// answered takes the client's answer to an agent's request of a local session: a chosen option goes to the door with the door's id, where
-// the first answer wins (another app may have answered first). A permission the client cancels isn't answered: the person may still answer
-// it in the app.
+// answered takes the client's answer to an agent's request of a local session to the door, with the door's id: a chosen option, where the
+// first answer wins (another app may have answered first), and a cancel or an error too, which the door passes on only when this client is
+// the only one that could answer (ADR 0030).
 func (ls *locals) answered(own string, m clientMessage) {
 	ls.mu.Lock()
 	a, ok := ls.asked[own]
 	delete(ls.asked, own)
 	ls.mu.Unlock()
-	if !ok || len(m.Error) > 0 {
-		return
+	if ok {
+		_ = a.door.send(answerOf(a.id, m), false, nil)
 	}
-	var r struct {
-		Outcome struct {
-			Outcome string `json:"outcome"`
-		} `json:"outcome"`
+}
+
+// answerOf is the client's answer m under the door's id: its result, or its error (a generic one when it can't be read).
+func answerOf(id json.RawMessage, m clientMessage) acp.Message {
+	if len(m.Error) == 0 {
+		return acp.Response(id, m.Result)
 	}
-	if json.Unmarshal(m.Result, &r) == nil && r.Outcome.Outcome == "cancelled" {
-		return
+	var e acp.Error
+	if json.Unmarshal(m.Error, &e) != nil {
+		return acp.ErrorResponse(id, acp.InternalError, "the client couldn't answer")
 	}
-	_ = a.door.send(acp.Response(a.id, m.Result), false, nil)
+	return acp.Message{JSONRPC: acp.Version, ID: id, Error: &e}
 }
 
 // doorGone forgets what the client was asked through a door that closed; its turns end through the door's requests (carry).

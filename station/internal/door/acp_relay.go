@@ -31,6 +31,51 @@ func (s *Server) unfollow(c *conn, session string) {
 	c.acp.mu.Unlock()
 }
 
+// alone says whether c is the only connection that could answer the session's requests: the station's stream to
+// Spanwire is down (the hub's clients may answer while it is up), no other ACP client follows the session, and no
+// app of protocol 3 that may approve is connected, which shows every driven session's requests.
+func (s *Server) alone(c *conn, session string) bool {
+	if s.HubUp != nil && s.HubUp() {
+		return false
+	}
+	s.mu.Lock()
+	others := make([]*conn, 0, len(s.conns))
+	for o := range s.conns {
+		if o != c {
+			others = append(others, o)
+		}
+	}
+	s.mu.Unlock()
+	for _, o := range others {
+		if s.answers(o, session) {
+			return false
+		}
+	}
+	return true
+}
+
+// answers says whether o could answer the session's requests: an app of protocol 3 that may approve, or an ACP
+// client that follows the session.
+func (s *Server) answers(o *conn, session string) bool {
+	if o.acp == nil {
+		return o.approves
+	}
+	return s.follows(o, session)
+}
+
+// declines says whether an answer gives no choice: an error, or a permission's cancelled outcome.
+func declines(m acp.Message) bool {
+	if m.Error != nil {
+		return true
+	}
+	var r struct {
+		Outcome struct {
+			Outcome string `json:"outcome"`
+		} `json:"outcome"`
+	}
+	return json.Unmarshal(m.Result, &r) == nil && r.Outcome.Outcome == "cancelled"
+}
+
 func (s *Server) follows(c *conn, session string) bool {
 	c.acp.mu.Lock()
 	defer c.acp.mu.Unlock()
