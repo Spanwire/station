@@ -121,6 +121,26 @@ func TestBuild_AgentsFailing(t *testing.T) {
 	}
 }
 
+func TestBuild_ClaudeUsage(t *testing.T) {
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: "[]"},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	b := &Builder{Claude: claude.CLI{Runner: fake, ConfigDir: t.TempDir()}, Runner: fake, Tmux: tmux.Tmux{Runner: fake}}
+	if s := b.Build(context.Background(), true); s.Station.ClaudeUsage != nil {
+		t.Fatalf("usage without a source: %+v", s.Station.ClaudeUsage)
+	}
+	var u *wire.ClaudeUsage
+	b.Usage = func() *wire.ClaudeUsage { return u }
+	a := b.Build(context.Background(), false)
+	u = &wire.ClaudeUsage{FiveHour: &wire.UsageWindow{Utilization: 91}, At: "2026-12-05T09:20:00.000Z"}
+	c := b.Build(context.Background(), false)
+	if c.Station.ClaudeUsage == nil || c.Station.ClaudeUsage.FiveHour.Utilization != 91 || Same(a, c) {
+		t.Fatalf("usage %+v", c.Station.ClaudeUsage)
+	}
+}
+
 func TestSame(t *testing.T) {
 	a := wire.Snapshot{Sessions: []wire.Session{{SessionID: "x", State: wire.Working, StateReason: "working for 1 min"}}, At: "1"}
 	b := a
@@ -169,6 +189,59 @@ func TestBuild_TranscriptWithoutConversationIsUnknown(t *testing.T) {
 	}
 	if x := b.Build(context.Background(), true).Sessions[0]; x.State != wire.Unknown {
 		t.Fatalf("idle for days with an unreadable transcript: %s %q", x.State, x.StateReason)
+	}
+}
+
+// A session that replied and waits on the background command it started is working, not needs-you (#29); after a
+// restart the command died with the old process, and the reply needs its person again.
+func TestBuild_WaitingOnABackgroundJobIsWorking(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		startedAt int64
+		state     wire.State
+		reason    string
+	}{
+		{"the job's process", 1796216975291, wire.Working, `waiting on its background command "Verify the PBS datastore" for 29 min`},
+		{"started after the job", 1796284900000, wire.NeedsYou, "replied 29 min ago"},
+	} {
+		home := t.TempDir()
+		copyFixture(t, "background.jsonl", claude.TranscriptPath(home, "/srv", idHalf))
+		write(t, filepath.Join(claude.SessionsDir(home), "777.json"), fmt.Sprintf(`{"pid":777,"status":"idle","startedAt":%d,"statusUpdatedAt":1796284810000}`, c.startedAt))
+		fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+			"claude agents --json --all": {Out: fmt.Sprintf(`[{"pid":777,"cwd":"/srv","kind":"interactive","startedAt":%d,"sessionId":"`+idHalf+`","name":"x","status":"idle"}]`, c.startedAt)},
+			"ps -A -o pid= -o ppid=":     {Out: "1 0\n777 1\n"},
+			"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+		}}
+		b := &Builder{
+			Station: wire.Station{DoneAfterMinutes: 120}, Claude: claude.CLI{Runner: fake, ConfigDir: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+			Now: func() time.Time { return time.Date(2026, 12, 3, 8, 30, 0, 0, time.UTC) },
+		}
+		if x := b.Build(context.Background(), true).Sessions[0]; x.State != c.state || x.StateReason != c.reason {
+			t.Errorf("%s: %s %q", c.name, x.State, x.StateReason)
+		}
+	}
+}
+
+// A driven session's jobs count from when its Claude Code process, under the ACP adapter, started.
+func TestBuild_DrivenWaitingOnABackgroundJobIsWorking(t *testing.T) {
+	home := t.TempDir()
+	copyFixture(t, "background.jsonl", claude.TranscriptPath(home, "/srv", idInteractive))
+	write(t, filepath.Join(claude.SessionsDir(home), "901.json"), `{"pid":901,"sessionId":"`+idInteractive+`","status":"idle","startedAt":1796216975291,"statusUpdatedAt":1796284810000}`)
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: `[]`},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n900 1\n901 900\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	idle := wire.Session{SessionID: idInteractive, ShortID: wire.Str("73fa1024"), Name: "x", Kind: "driven", Cwd: "/srv", Pid: 900,
+		StartedAt: "2026-12-03T08:00:00.000Z", Status: "idle", StatusSince: "2026-12-03T08:00:10.000Z", Clones: []wire.Clone{},
+		Driven: &wire.Driven{Agent: "claude-code", Runner: "acp", Mode: "auto"}}
+	b := &Builder{
+		Station: wire.Station{DoneAfterMinutes: 120}, Claude: claude.CLI{Runner: fake, ConfigDir: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+		Now:    func() time.Time { return time.Date(2026, 12, 3, 8, 30, 0, 0, time.UTC) },
+		Driven: drivenSource{idle},
+	}
+	if x := b.Build(context.Background(), true).Sessions[0]; x.State != wire.Working || x.StateReason != `waiting on its background command "Verify the PBS datastore" for 29 min` {
+		t.Errorf("%s %q", x.State, x.StateReason)
 	}
 }
 

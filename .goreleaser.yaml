@@ -18,8 +18,20 @@ builds:
     goos: [linux, darwin]
     goarch: [amd64, arm64]
     flags: [-trimpath]
+    # No door.TeamID or door.AppID until Spanwire has an Apple Developer account: until then a released station's
+    # door lets no app in, and the door is tried with a station built locally (Spanwire/native's README).
     ldflags:
       - -s -w -X main.version={{ .Version }}
+    # Touch ID (internal/approval/touchid_darwin.go) needs cgo, so the macOS builds use it; they are built on macOS
+    # (the release and CI's goreleaser job run there), Linux's stay static.
+    overrides:
+      - goos: darwin
+        goarch: arm64
+        env: [CGO_ENABLED=1, CGO_CFLAGS=-arch arm64, CGO_LDFLAGS=-arch arm64]
+      - goos: darwin
+        goarch: amd64
+        goamd64: v1
+        env: [CGO_ENABLED=1, CGO_CFLAGS=-arch x86_64, CGO_LDFLAGS=-arch x86_64]
 
 archives:
   - id: station

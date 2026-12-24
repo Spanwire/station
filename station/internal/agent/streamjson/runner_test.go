@@ -127,16 +127,29 @@ func TestLongLine(t *testing.T) {
 // The station's settings (the app-stop hook, ADR 0022) go to Claude Code as --settings.
 func TestSettingsFlag(t *testing.T) {
 	r := &runner{cfg: Config{Claude: "claude", Settings: map[string]any{"hooks": map[string]any{}}}}
-	args, err := r.argv("0b0c8a2e-1f0a-4f63-9b1e-1c2d3e4f5a6b", false, "default", nil, nil)
+	args, err := r.argv("0b0c8a2e-1f0a-4f63-9b1e-1c2d3e4f5a6b", false, "default", nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(args, " "); !strings.Contains(got, `--settings {"hooks":{}}`) {
 		t.Errorf("argv: %s", got)
 	}
-	args, _ = (&runner{cfg: Config{Claude: "claude"}}).argv("0b0c8a2e-1f0a-4f63-9b1e-1c2d3e4f5a6b", false, "default", nil, nil)
+	args, _ = (&runner{cfg: Config{Claude: "claude"}}).argv("0b0c8a2e-1f0a-4f63-9b1e-1c2d3e4f5a6b", false, "default", nil, nil, nil)
 	if slices.Contains(args, "--settings") {
 		t.Errorf("no settings, yet %v", args)
+	}
+}
+
+// A session's own settings (its selection, ADR 0020) go into the same --settings, on top of the station's.
+func TestSessionSettingsFlag(t *testing.T) {
+	r := &runner{cfg: Config{Claude: "claude", Settings: map[string]any{"hooks": map[string]any{}}}}
+	own := map[string]any{"enabledPlugins": map[string]bool{"x@y": false}}
+	args, err := r.argv("0b0c8a2e-1f0a-4f63-9b1e-1c2d3e4f5a6b", true, "default", nil, nil, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(args, " "); !strings.Contains(got, `--settings {"enabledPlugins":{"x@y":false},"hooks":{}}`) {
+		t.Errorf("argv: %s", got)
 	}
 }
 

@@ -116,7 +116,7 @@ func TestClearUnreadableSessionFileIsNoChange(t *testing.T) {
 	id := f.start(t, "")
 	f.d.CheckCleared()
 	waitChecked(t, f)
-	if err := f.d.Reload(context.Background(), id); err != nil {
+	if err := f.d.Reload(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.session(t, id); s.Status == "stopped" || s.ContinuedAs != "" {
@@ -140,7 +140,13 @@ func TestClearWaitsWhileClaudeCodeIsBusy(t *testing.T) {
 
 	c.busy.Store(false)
 	f.d.CheckCleared()
-	waitFor(t, "the split", func() bool { return f.d.Has(outsideID) && f.session(t, id).Status == "stopped" })
+	// the new session's entry is there before the cleared one stops, and the split resumes it after: wait for the
+	// split to end, or the resume starts a process after the test (#71)
+	waitFor(t, "the split", func() bool { return f.d.Has(outsideID) && f.session(t, outsideID).Status != "stopped" })
+	waitChecked(t, f)
+	if old := f.session(t, id); old.Status != "stopped" || old.ContinuedAs != outsideID {
+		t.Fatalf("cleared session %+v", old.Driven)
+	}
 }
 
 // Reload of a session whose process runs as another one after a /clear resumes that one, never the session before
@@ -151,11 +157,11 @@ func TestReloadFollowsTheClearedSession(t *testing.T) {
 	id := f.start(t, "")
 	c.cleared.Store(true)
 	c.busy.Store(true)
-	if err := f.d.Reload(context.Background(), id); !errors.Is(err, agent.ErrRefused) {
+	if err := f.d.Reload(context.Background(), id, nil); !errors.Is(err, agent.ErrRefused) {
 		t.Fatalf("reload while Claude Code is busy: %v", err)
 	}
 	c.busy.Store(false)
-	if err := f.d.Reload(context.Background(), id); err != nil {
+	if err := f.d.Reload(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if old := f.session(t, id); old.Status != "stopped" || old.ContinuedAs != outsideID {

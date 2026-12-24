@@ -121,7 +121,7 @@ func TestRun_ReconnectsAndSendsTheSnapshotAgain(t *testing.T) {
 		mu.Lock()
 		got = append(got, cmd.ID)
 		mu.Unlock()
-	})
+	}, nil)
 	waitFor(t, "a second stream and snapshot", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -158,7 +158,7 @@ func TestRun_RevokedToken(t *testing.T) {
 	c := client(srv.URL, logs)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go c.Run(ctx, nil, func(wire.Command) {})
+	go c.Run(ctx, nil, func(wire.Command) {}, nil)
 	waitFor(t, "the stream", func() bool { return streams.Load() == 1 })
 	close(revoked)
 	time.Sleep(300 * time.Millisecond)
@@ -173,6 +173,38 @@ func TestRun_RevokedToken(t *testing.T) {
 	if err := c.PostSnapshot(ctx, wire.Snapshot{}); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("snapshot: %v", err)
 	}
+}
+
+// Up is true while the stream is open and false once Spanwire closes it, so the door counts the hub's clients only then.
+func TestRun_UpWhileTheStreamIsOpen(t *testing.T) {
+	closeIt := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-closeIt:
+			w.WriteHeader(401)
+			return
+		default:
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-closeIt
+	}))
+	defer srv.Close()
+	c := client(srv.URL, &syncBuffer{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if c.Up() {
+		t.Fatal("up before it ran")
+	}
+	opened := make(chan struct{}, 1)
+	go c.Run(ctx, func() { opened <- struct{}{} }, func(wire.Command) {}, nil)
+	<-opened
+	if !c.Up() {
+		t.Fatal("not up while the stream is open")
+	}
+	close(closeIt)
+	waitFor(t, "the stream to close", func() bool { return !c.Up() })
 }
 
 func TestRun_TooOldStationWaitsAnHour(t *testing.T) {
@@ -192,13 +224,13 @@ func TestRun_TooOldStationWaitsAnHour(t *testing.T) {
 	c := client(srv.URL, logs)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go c.Run(ctx, nil, func(wire.Command) {})
+	go c.Run(ctx, nil, func(wire.Command) {}, nil)
 	waitFor(t, "the first attempt", func() bool { return requests.Load() == 1 })
 	time.Sleep(200 * time.Millisecond)
 	if n := requests.Load(); n != 1 {
 		t.Fatalf("%d requests after a 426, want 1", n)
 	}
-	if !strings.Contains(logs.String(), "This station speaks protocol 0; Spanwire needs 1 or newer. Update the station.") || !strings.Contains(logs.String(), "retry_in=1h0m0s") {
+	if !strings.Contains(logs.String(), "This station speaks protocol 11; Spanwire needs 12 or newer. Update the station.") || !strings.Contains(logs.String(), "retry_in=1h0m0s") {
 		t.Fatalf("logs: %s", logs)
 	}
 	if err := c.PostSnapshot(ctx, wire.Snapshot{}); !errors.Is(err, ErrTooOld) || requests.Load() != 1 {
@@ -216,7 +248,7 @@ func TestStream_SilentStreamIsDropped(t *testing.T) {
 	defer srv.Close()
 	c := client(srv.URL, io.Discard)
 	start := time.Now()
-	err := c.Stream(context.Background(), nil, func(wire.Command) {})
+	err := c.Stream(context.Background(), nil, func(wire.Command) {}, nil)
 	if err == nil || !strings.Contains(err.Error(), "sent nothing for") || time.Since(start) > 3*time.Second {
 		t.Fatalf("got %v after %s", err, time.Since(start))
 	}
@@ -237,7 +269,7 @@ func TestStream_ParsesEvents(t *testing.T) {
 	defer srv.Close()
 	var got []wire.Command
 	opened := false
-	_ = client(srv.URL, io.Discard).Stream(context.Background(), func() { opened = true }, func(c wire.Command) { got = append(got, c) })
+	_ = client(srv.URL, io.Discard).Stream(context.Background(), func() { opened = true }, func(c wire.Command) { got = append(got, c) }, nil)
 	if !opened || len(got) != 1 || got[0].Action != "wake" {
 		t.Fatalf("opened %v, got %+v", opened, got)
 	}
@@ -280,7 +312,7 @@ func TestStream_NoAnswerAtAllIsDropped(t *testing.T) {
 	}))
 	defer srv.Close()
 	start := time.Now()
-	err := client(srv.URL, io.Discard).Stream(context.Background(), func() { t.Error("opened") }, func(wire.Command) {})
+	err := client(srv.URL, io.Discard).Stream(context.Background(), func() { t.Error("opened") }, func(wire.Command) {}, nil)
 	if err == nil || !strings.Contains(err.Error(), "sent nothing for") || time.Since(start) > 3*time.Second {
 		t.Fatalf("got %v after %s", err, time.Since(start))
 	}
@@ -317,7 +349,7 @@ func TestPosts_TooOld(t *testing.T) {
 		}))
 		c := client(srv.URL, io.Discard)
 		var pe *ProtocolError
-		if err := post(c); !errors.As(err, &pe) || pe.Body.MinimumProtocol != 1 || !strings.Contains(err.Error(), "Update the station") {
+		if err := post(c); !errors.As(err, &pe) || pe.Body.MinimumProtocol != wire.Protocol || !strings.Contains(err.Error(), "Update the station") {
 			t.Errorf("%s: got %v", name, err)
 		}
 		// No retry of a 426, and nothing more is sent while the station waits.
@@ -377,9 +409,20 @@ func TestPostACPBatch(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	var batch wire.ACPBatch
-	if err := json.Unmarshal(readFixture(t, "acp-batch.json"), &batch); err != nil {
+	// The driver's batch: the fixture's messages as the agent sent them, a subagent's without MetaParent.
+	var posted []map[string]any
+	if err := json.Unmarshal(readFixture(t, "acp-batch.json"), &posted); err != nil {
 		t.Fatal(err)
+	}
+	var batch wire.ACPBatch
+	for i, m := range posted {
+		if p, ok := m["params"].(map[string]any); ok {
+			if meta, ok := p["_meta"].(map[string]any); ok && meta[wire.MetaParent] != nil {
+				delete(p, "_meta")
+			}
+		}
+		data, _ := json.Marshal(m)
+		batch.Messages = append(batch.Messages, wire.ACPItem{SessionID: "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84", Seq: int64(i + 1), Message: data})
 	}
 	c := &Client{URL: srv.URL, Token: "sta_test", Version: "test"}
 	if err := c.PostACP(context.Background(), batch); err != nil {

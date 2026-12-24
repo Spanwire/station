@@ -42,7 +42,7 @@ func (d *Driver) checkRemoteControl(ctx context.Context, on bool) error {
 // registry, so a resume, a reload or a restart of the station keeps it. A running session is told at once: through
 // stream-json at any time, through the ACP adapter (a prompt) only while no turn runs and no request waits. A stopped
 // one gets it with its next resume. On is refused below claude.MinRemoteControl, as for a start (ADR 0019).
-func (d *Driver) SetRemoteControl(ctx context.Context, a wire.RemoteControlArgs) (wire.RemoteControlResult, error) {
+func (d *Driver) SetRemoteControl(ctx context.Context, a wire.RemoteControlParams) (wire.RemoteControlResult, error) {
 	if _, ok := d.entry(a.SessionID); !ok {
 		return wire.RemoteControlResult{}, ErrUnknown
 	}

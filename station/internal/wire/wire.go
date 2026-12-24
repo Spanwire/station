@@ -16,11 +16,16 @@ import "encoding/json"
 // Protocol 9 adds the idle stop (station #64, ADR 0021): stopIdleAfterMinutes in the station and in settings.
 // Protocol 10 adds a presence-only station's named sessions (#375, ADR 0077): it asks for their agents with
 // AgentRequest, and Spanwire wakes them by key (WakeKeyArgs).
-// Protocol 11 adds Remote Control for a running driven session (Spanwire #293): the remote_control action,
-// remoteControl on a driven session in the snapshot, and defaultRemoteControl in the station and in settings.
-// Spanwire serves no older protocol from here on.
+// Protocol 11 adds switching Remote Control (Spanwire #293); since protocol 12 that is Spanwire's ACP request
+// _spanwire.app/remote_control (ADR 0034).
+// Protocol 12 makes the wire to the hub plain ACP plus a control channel (Spanwire ADR 0082, ADR 0027): Spanwire's ACP
+// messages come as `acp` events on the command stream, the station posts a plain array of JSON-RPC messages to
+// PathACP without seq, and the driven start, acp, history and replay go from the hub's wire (the local door keeps
+// them until it speaks ACP). Spanwire serves no older protocol. It also adds a driven session's connectors (Spanwire
+// #338, ADR 0020): the station's connectors and plugins, a session's selection, MetaSelection on session/new and
+// selection on reload.
 const (
-	Protocol       = 11
+	Protocol       = 12
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -50,7 +55,7 @@ const (
 	PathSnapshot = "/station/v1/snapshot" // POST a Snapshot: 204
 	PathResults  = "/station/v1/results/" // POST a Result to PathResults + <command id>: 204
 	// Protocol 4 adds these.
-	PathACP          = "/station/v1/acp"           // POST an ACPBatch: 204
+	PathACP          = "/station/v1/acp"           // POST a JSON array of ACP messages (protocol 12): 204
 	PathSessionToken = "/station/v1/session-token" // POST a SessionTokenRequest: a SessionTokenResult
 	// Protocol 8 adds this.
 	PathPresence = "/station/v1/presence" // POST a Presence: 204; only a presence-only station
@@ -102,7 +107,24 @@ type Station struct {
 	Version          string `json:"version"`
 	StartDir         string `json:"startDir"`
 	DoneAfterMinutes int    `json:"doneAfterMinutes"`
-	*DrivenStation          // protocol 4; absent from an older station's snapshot
+	// ClaudeUsage is how much of the station's Claude login's limits is used (Spanwire #425, ADR 0033); nil when there
+	// is nothing to report. Only a connected station reads and sends it.
+	ClaudeUsage    *ClaudeUsage `json:"claudeUsage,omitempty"`
+	*DrivenStation              // protocol 4; absent from an older station's snapshot
+}
+
+// ClaudeUsage is a Claude login's 5-hour and 7-day use, as Claude Code's /usage shows it, and when the station read it.
+// Only these numbers: never the token they were read with.
+type ClaudeUsage struct {
+	FiveHour *UsageWindow `json:"fiveHour"`
+	SevenDay *UsageWindow `json:"sevenDay"`
+	At       string       `json:"at"`
+}
+
+// UsageWindow is one limit: the percent used, and when it resets (nil when Anthropic gives no time).
+type UsageWindow struct {
+	Utilization float64 `json:"utilization"`
+	ResetsAt    *string `json:"resetsAt"`
 }
 
 // DrivenStation is what a protocol 4 station says about its driven sessions.
@@ -117,10 +139,34 @@ type DrivenStation struct {
 	// StopIdleAfterMinutes: a driven session idle this long is stopped; 0 never (protocol 9).
 	StopIdleAfterMinutes int `json:"stopIdleAfterMinutes"`
 	// DefaultRemoteControl: Spanwire starts a driven session with Remote Control when the person doesn't choose
-	// (protocol 11); the station itself never applies it.
+	// (protocol 12, ADR 0034); the station itself never applies it.
 	DefaultRemoteControl bool `json:"defaultRemoteControl"`
 	// Limits are the machine owner's: the settings command can't go beyond them.
 	Limits *StationLimits `json:"limits,omitempty"`
+	// Connectors and Plugins are what a driven session's selection may name (protocol 12, ADR 0020): only names,
+	// never a command, URL, header or environment. Empty when the station can't read its Claude configuration.
+	Connectors []Connector `json:"connectors,omitempty"`
+	Plugins    []Plugin    `json:"plugins,omitempty"`
+}
+
+// Connector is an MCP server the station's Claude Code loads, by the name Claude Code gives it.
+type Connector struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`           // ConnectorClaudeAI, ConnectorPlugin or ConnectorLocal
+	Plugin string `json:"plugin,omitempty"` // a plugin's server: the plugin's id
+}
+
+// A connector's source.
+const (
+	ConnectorClaudeAI = "claude.ai" // a claude.ai connector
+	ConnectorPlugin   = "plugin"    // a plugin's server, plugin:<plugin>:<server>
+	ConnectorLocal    = "local"     // a server in the Claude configuration or the folder's .mcp.json
+)
+
+// Plugin is a plugin installed in the station's Claude Code: its id (<plugin>@<marketplace>) and its name.
+type Plugin struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // StationLimits are what the machine's owner allows in the station's configuration.
@@ -140,7 +186,7 @@ type SettingsArgs struct {
 	// StopIdleAfterMinutes: 0 (never) to 10080 (protocol 9).
 	StopIdleAfterMinutes *int `json:"stopIdleAfterMinutes,omitempty"`
 	// DefaultRemoteControl: whether Spanwire starts driven sessions with Remote Control when the person doesn't
-	// choose (protocol 11). No limit of the owner's holds it.
+	// choose (protocol 12, ADR 0034). No limit of the owner's holds it.
 	DefaultRemoteControl *bool `json:"defaultRemoteControl,omitempty"`
 }
 
@@ -152,7 +198,7 @@ type StationSettings struct {
 	Roots              []string `json:"roots"`
 	// StopIdleAfterMinutes: a driven session idle this long is stopped; 0 never (protocol 9).
 	StopIdleAfterMinutes int `json:"stopIdleAfterMinutes"`
-	// DefaultRemoteControl: new driven sessions start with Remote Control when the person doesn't choose (protocol 11).
+	// DefaultRemoteControl: new driven sessions start with Remote Control when the person doesn't choose (protocol 12, ADR 0034).
 	DefaultRemoteControl bool `json:"defaultRemoteControl"`
 }
 
@@ -188,13 +234,15 @@ type Driven struct {
 	Requests      []Request  `json:"requests"` // open permission requests and questions
 	Usage         *Usage     `json:"usage"`
 	Subagents     []Subagent `json:"subagents"`
-	LastSeq       int64      `json:"lastSeq"` // the last seq posted
+	LastSeq       int64      `json:"lastSeq,omitempty"` // the last seq posted: the local door's only, the hub numbers itself (protocol 12)
 	StoppedReason string     `json:"stoppedReason"`
 	ContinuedAs   string     `json:"continuedAs,omitempty"` // protocol 7: the session it goes on as after /clear
+	// Selection: the connectors and plugins the session runs with (protocol 12, ADR 0020).
+	Selection *Selection `json:"selection,omitempty"`
 	// ReachableAs: the agent a presence-only station's session works as; only the door's list carries it (door
 	// protocol 3), and the hub client drops it.
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
-	// RemoteControl: whether the session is on claude.ai and in the Claude apps (protocol 11).
+	// RemoteControl: whether the session is on claude.ai and in the Claude apps (protocol 12, ADR 0034).
 	RemoteControl bool `json:"remoteControl"`
 }
 
@@ -268,8 +316,6 @@ const (
 	ActionSettings = "settings"  // protocol 4: what Spanwire configures of driven sessions, within the owner's limits
 	ActionTakeOver = "take_over" // protocol 5: a terminal session goes on as a driven one
 	ActionReload   = "reload"    // protocol 6: restart a driven session's process and resume it
-	// ActionRemoteControl switches a driven session's Remote Control on or off without a restart (protocol 11).
-	ActionRemoteControl = "remote_control"
 )
 
 // Command is one `command` event of GET PathCommands.
@@ -296,6 +342,9 @@ type DrivenStart struct {
 	Model         *string `json:"model"`  // nil: the agent's default
 	Folder        *string `json:"folder"` // nil: the start folder; otherwise under one of the roots
 	RemoteControl bool    `json:"remoteControl"`
+	// Selection: the connectors and plugins the session runs with; nil all (protocol 12, ADR 0020). From
+	// session/new's MetaSelection only.
+	Selection *Selection `json:"-"`
 }
 
 // IsDriven reports whether the start asks for a driven session.
@@ -329,14 +378,15 @@ type TakeOverArgs struct {
 	RemoteControl bool        `json:"remoteControl"`
 }
 
-// RemoteControlArgs switches a driven session's Remote Control: on, it shows on claude.ai and in the Claude apps;
-// off, Claude Code ends its bridge session. The station keeps the choice, so a resume or a reload keeps it.
-type RemoteControlArgs struct {
+// RemoteControlParams are the params of Spanwire's ACP request _spanwire.app/remote_control (protocol 12, ADR 0034),
+// which switches a driven session's Remote Control: on, it shows on claude.ai and in the Claude apps; off, Claude
+// Code ends its bridge session. The station keeps the choice, so a resume or a reload keeps it.
+type RemoteControlParams struct {
 	SessionID     string `json:"sessionId"`
 	RemoteControl bool   `json:"remoteControl"`
 }
 
-// RemoteControlResult is the Remote Control that holds now.
+// RemoteControlResult is the request's result: the Remote Control that holds now.
 type RemoteControlResult struct {
 	RemoteControl bool `json:"remoteControl"`
 }
@@ -381,7 +431,8 @@ type ReplayResult struct {
 	OldestSeq *int64 `json:"oldestSeq,omitempty"`
 }
 
-// ACPBatch is the body of POST PathACP: agent→client messages, seq counting per driven session from 1.
+// ACPBatch is driven sessions' agent→client messages as the driver gives them, seq counting per driven session from 1:
+// the local door's acp frame takes them so; the hub's PathACP takes their messages alone (HubMessages).
 type ACPBatch struct {
 	Messages []ACPItem `json:"messages"`
 }
@@ -433,6 +484,13 @@ type WakeKeyResult struct {
 
 type StopArgs struct {
 	SessionID string `json:"sessionId"`
+}
+
+// ReloadArgs restarts a driven session's process; with Selection, the session runs with that one from now on
+// (protocol 12, ADR 0020), without it with the one it had.
+type ReloadArgs struct {
+	SessionID string     `json:"sessionId"`
+	Selection *Selection `json:"selection,omitempty"`
 }
 
 // WakeArgs wakes a session with a message: it is resumed with the message as its next turn (ADR 0006).
@@ -515,4 +573,104 @@ func Str(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// Spanwire's fields in ACP's _meta on the hub's wire (protocol 12, Spanwire ADR 0082).
+const (
+	MetaName          = "spanwire.app/name"          // session/new's name, and its result's
+	MetaMode          = "spanwire.app/mode"          // session/new's permission mode
+	MetaModel         = "spanwire.app/model"         // session/new's model; null: the agent's default
+	MetaRemoteControl = "spanwire.app/remoteControl" // session/new's Remote Control
+	MetaPrompt        = "spanwire.app/prompt"        // on the echo of a prompt the station took: the prompt's id
+	MetaLoad          = "spanwire.app/load"          // on an update a session/load replays: the load's id
+	MetaAt            = "spanwire.app/at"            // on an update a session/load replays: when it happened
+	MetaParent        = "spanwire.app/parent"        // on a subagent's update: the driven session it belongs to
+	MetaSelection     = "spanwire.app/selection"     // session/new's connectors and plugins (ADR 0020); absent: all
+)
+
+// RefusedCode is the JSON-RPC error code of a message the station refuses; the error's message starts "refused: ".
+const RefusedCode = -32000
+
+// The codes a refusal carries in its error's data (RefusalData) where Spanwire acts on why (Spanwire #423): a driven
+// start's folder lies outside the station's roots, is a file, or does not exist. Spanwire never reads the message for it.
+const (
+	RefusalOutside   = "outside"
+	RefusalNotFolder = "not_folder"
+	RefusalMissing   = "missing"
+)
+
+// RefusalData is the data of a refusal that carries a code.
+type RefusalData struct {
+	Code string `json:"code"`
+}
+
+// MaxPostMessages and MaxPostBytes bound one POST to PathACP.
+const (
+	MaxPostMessages = 500
+	MaxPostBytes    = 8 << 20
+)
+
+// SessionNewParams is what the station reads of Spanwire's session/new: a driven start.
+type SessionNewParams struct {
+	Cwd        string      `json:"cwd"`
+	MCPServers []MCPServer `json:"mcpServers"`
+	Meta       struct {
+		Name          *string    `json:"spanwire.app/name"`
+		Mode          string     `json:"spanwire.app/mode"`
+		Model         *string    `json:"spanwire.app/model"`
+		RemoteControl bool       `json:"spanwire.app/remoteControl"`
+		Selection     *Selection `json:"spanwire.app/selection,omitempty"`
+	} `json:"_meta"`
+}
+
+// MCPServer is one of session/new's MCP servers, as ACP names an http one.
+type MCPServer struct {
+	Type    string       `json:"type"`
+	Name    string       `json:"name"`
+	URL     string       `json:"url"`
+	Headers []HTTPHeader `json:"headers"`
+}
+
+// HTTPHeader is a header of an http MCP server. Its value may hold an agent token: never log it.
+type HTTPHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// HubMessages is what PostACP sends the hub of a batch: each message alone, a subagent's update naming the driven
+// session it belongs to in MetaParent.
+func HubMessages(b ACPBatch) []json.RawMessage {
+	out := make([]json.RawMessage, 0, len(b.Messages))
+	for _, it := range b.Messages {
+		out = append(out, withParent(it))
+	}
+	return out
+}
+
+// withParent adds MetaParent to a message whose params name another session than the driven one it came from.
+func withParent(it ACPItem) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(it.Message, &m) != nil || m["params"] == nil {
+		return it.Message
+	}
+	var params map[string]json.RawMessage
+	if json.Unmarshal(m["params"], &params) != nil {
+		return it.Message
+	}
+	var sessionID string
+	if json.Unmarshal(params["sessionId"], &sessionID) != nil || sessionID == "" || sessionID == it.SessionID {
+		return it.Message
+	}
+	meta := map[string]json.RawMessage{}
+	if params["_meta"] != nil && json.Unmarshal(params["_meta"], &meta) != nil {
+		return it.Message
+	}
+	meta[MetaParent], _ = json.Marshal(it.SessionID)
+	params["_meta"], _ = json.Marshal(meta)
+	m["params"], _ = json.Marshal(params)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return it.Message
+	}
+	return out
 }

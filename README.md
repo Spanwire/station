@@ -12,10 +12,10 @@ Underneath, it is a thin layer over Claude Code's own background sessions (`clau
 
 ```sh
 brew install spanwire/tap/station            # Mac; on Debian and Ubuntu: sudo apt install spanwire-station, from https://apt.spanwire.app
-STATION_TOKEN=sta_… station install --url https://spanwire.example.org --start-dir ~/work
+station install --url https://spanwire.example.org --start-dir ~/work   # prints a code to approve in Spanwire
 ```
 
-How to add the station in Spanwire and get its token, the apt repository, several stations on one machine, updating and removing a station: **https://docs.spanwire.app/stations/**. `station --help` lists every command.
+How pairing works (and `STATION_TOKEN` for unattended installs), the apt repository, several stations on one machine, updating and removing a station: **https://docs.spanwire.app/stations/**. `station --help` lists every command.
 
 ## Development
 

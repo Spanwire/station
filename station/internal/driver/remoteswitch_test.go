@@ -30,7 +30,7 @@ func (f *fixture) stored(t *testing.T, id string) bool {
 }
 
 func (f *fixture) switchRC(id string, on bool) (wire.RemoteControlResult, error) {
-	return f.d.SetRemoteControl(context.Background(), wire.RemoteControlArgs{SessionID: id, RemoteControl: on})
+	return f.d.SetRemoteControl(context.Background(), wire.RemoteControlParams{SessionID: id, RemoteControl: on})
 }
 
 // A running idle session is switched on and off without a restart; the registry and the snapshot keep it (#293).
@@ -96,7 +96,7 @@ func TestRemoteControlStoppedResumesWithIt(t *testing.T) {
 	if !f.stored(t, id) || !f.session(t, id).RemoteControl || f.prompted(t, "/remote-control") != 0 {
 		t.Fatal("not kept, or sent to a stopped session")
 	}
-	if err := f.d.Reload(context.Background(), id); err != nil {
+	if err := f.d.Reload(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if f.prompted(t, "/remote-control") != 1 {

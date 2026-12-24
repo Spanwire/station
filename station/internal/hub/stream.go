@@ -15,9 +15,10 @@ import (
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// Stream opens the command stream and calls onOpen once it is open, then onCommand for each command, until the
-// stream ends, falls silent for PingTimeout, or ctx is done. It always returns an error saying why it ended.
-func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.Command)) error {
+// Stream opens the command stream and calls onOpen once it is open, then onCommand for each command and onACP for
+// each of Spanwire's ACP messages (protocol 12), until the stream ends, falls silent for PingTimeout, or ctx is done.
+// It always returns an error saying why it ended.
+func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.Command), onACP func(json.RawMessage)) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	// The watchdog runs from before the request, so a Spanwire that accepts the connection but never answers
@@ -26,45 +27,60 @@ func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.
 	errSilent := fmt.Errorf("Spanwire sent nothing for %s", silence)
 	watchdog := time.AfterFunc(silence, func() { cancel(errSilent) })
 	defer watchdog.Stop()
-	res, err := c.request(ctx, http.MethodGet, wire.PathCommands, nil)
+	body, err := c.open(ctx, errSilent)
 	if err != nil {
-		if cause := context.Cause(ctx); errors.Is(cause, errSilent) {
-			return cause
-		}
 		return err
 	}
-	defer res.Body.Close()
-	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
-		return fmt.Errorf("GET %s: expected text/event-stream, got %q", wire.PathCommands, ct)
-	}
+	defer body.Close()
 	watchdog.Reset(silence)
 	if onOpen != nil {
 		onOpen()
 	}
+	err = readEvents(body, func() { watchdog.Reset(silence) }, func(event, data string) {
+		switch event {
+		case "command":
+			c.command(ctx, data, onCommand)
+		case "acp":
+			c.acp(data, onACP)
+		}
+	})
+	return ended(ctx, err)
+}
 
-	br := bufio.NewReaderSize(res.Body, 64<<10)
+// open makes the stream's request and returns its body once it is an event stream; errSilent when the watchdog
+// gave up on it first.
+func (c *Client) open(ctx context.Context, errSilent error) (io.ReadCloser, error) {
+	res, err := c.request(ctx, http.MethodGet, wire.PathCommands, nil)
+	if err != nil {
+		if cause := context.Cause(ctx); errors.Is(cause, errSilent) {
+			return nil, cause
+		}
+		return nil, err
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		res.Body.Close()
+		return nil, fmt.Errorf("GET %s: expected text/event-stream, got %q", wire.PathCommands, ct)
+	}
+	return res.Body, nil
+}
+
+// readEvents reads server-sent events until body ends, calling heard for each line and onEvent for each event with
+// data, and returns the read's error.
+func readEvents(body io.Reader, heard func(), onEvent func(event, data string)) error {
+	br := bufio.NewReaderSize(body, 64<<10)
 	var event string
 	var data []string
 	for {
 		line, err := br.ReadString('\n')
 		if err != nil {
-			if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-				return cause
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if errors.Is(err, io.EOF) {
-				return errors.New("Spanwire closed the command stream")
-			}
 			return err
 		}
-		watchdog.Reset(silence)
+		heard()
 		line = strings.TrimRight(line, "\r\n")
 		switch {
 		case line == "":
-			if event == "command" && len(data) > 0 {
-				c.command(strings.Join(data, "\n"), onCommand)
+			if len(data) > 0 {
+				onEvent(event, strings.Join(data, "\n"))
 			}
 			event, data = "", nil
 		case strings.HasPrefix(line, ":"): // a ping
@@ -81,16 +97,31 @@ func (c *Client) Stream(ctx context.Context, onOpen func(), onCommand func(wire.
 	}
 }
 
+// ended says why the stream ended after its read failed with err: the watchdog's or ctx's cause, or the read's.
+func ended(ctx context.Context, err error) error {
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, io.EOF) {
+		return errors.New("Spanwire closed the command stream")
+	}
+	return err
+}
+
 // Run keeps the command stream open until ctx is done. onOpen runs on every (re)connect, so the station sends
 // a fresh snapshot each time. Between attempts it waits MinBackoff, doubling up to MaxBackoff; after a 426 it logs
 // Spanwire's message once and waits ProtocolRetry; after a 401 it keeps the normal backoff and logs once per streak.
-func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Command)) {
+func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Command), onACP func(json.RawMessage)) {
 	backoff := c.dur(c.MinBackoff, time.Second)
 	var lastErr string
 	for ctx.Err() == nil {
 		opened := time.Time{}
 		err := c.Stream(ctx, func() {
 			opened = time.Now()
+			c.up.Store(true)
 			if lastErr != "" {
 				c.log().Info("connected to Spanwire again")
 			} else {
@@ -100,7 +131,8 @@ func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Com
 			if onOpen != nil {
 				onOpen()
 			}
-		}, onCommand)
+		}, onCommand, onACP)
+		c.up.Store(false)
 		if ctx.Err() != nil {
 			return
 		}
@@ -142,8 +174,9 @@ func (c *Client) blockedUntilTime() time.Time {
 	return c.blockedUntil
 }
 
-// command passes on one command event's data, unless it is no valid command or the boundary refuses it.
-func (c *Client) command(data string, onCommand func(wire.Command)) {
+// command passes on one command event's data, unless it is no valid command, the boundary refuses it, or it is the
+// local door's only.
+func (c *Client) command(ctx context.Context, data string, onCommand func(wire.Command)) {
 	var cmd wire.Command
 	if err := json.Unmarshal([]byte(data), &cmd); err != nil {
 		c.log().Warn("ignoring a command that is not valid JSON", "error", err)
@@ -164,7 +197,68 @@ func (c *Client) command(data string, onCommand func(wire.Command)) {
 		c.log().Warn("refused a command: this station's boundary keeps its sessions on its machine", "action", cmd.Action)
 		return
 	}
+	if why := doorOnly(cmd); why != "" {
+		c.log().Warn("refused a command: the local door's only", "id", cmd.ID, "action", cmd.Action)
+		go c.refuse(context.WithoutCancel(ctx), cmd.ID, why)
+		return
+	}
 	onCommand(cmd)
+}
+
+// RefuseTimeout bounds posting the refusal of a command that is the local door's only.
+const RefuseTimeout = 20 * time.Second
+
+// refuse answers a command the hub may not send with why, so Spanwire doesn't wait for it.
+func (c *Client) refuse(ctx context.Context, id, why string) {
+	ctx, cancel := context.WithTimeout(ctx, RefuseTimeout)
+	defer cancel()
+	if err := c.PostResult(ctx, id, wire.Fail(why)); err != nil {
+		c.log().Warn("could not send the refusal of a command", "id", id, "error", err)
+	}
+}
+
+// hubActions are the commands the hub may send; any other comes through the local door only, so one added to the
+// door stays closed to the hub until it is named here.
+var hubActions = map[string]bool{
+	wire.ActionStart: true, wire.ActionStop: true, wire.ActionWake: true, wire.ActionCleanup: true,
+	wire.ActionKillTmux: true, wire.ActionRefresh: true, wire.ActionRemove: true, wire.ActionSettings: true,
+	wire.ActionTakeOver: true, wire.ActionReload: true,
+}
+
+// doorOnly says why the hub may not send cmd ("refused: …"), or "" when it may. From the hub a driven session is
+// ACP's (protocol 12, ADR 0027): acp, history, replay and a driven start are the door's, and approve and refuse
+// are the person's on the machine. A background start is the hub's. Only hubActions pass.
+func doorOnly(cmd wire.Command) string {
+	if !hubActions[cmd.Action] {
+		return fmt.Sprintf("refused: %s comes through the local door only; Spanwire speaks ACP to driven sessions", cmd.Action)
+	}
+	if cmd.Action != wire.ActionStart {
+		return ""
+	}
+	var args struct {
+		Driven bool `json:"driven"`
+	}
+	if json.Unmarshal(cmd.Args, &args) == nil && args.Driven {
+		return "refused: a driven start comes from Spanwire as session/new, or through the local door"
+	}
+	return ""
+}
+
+// acp passes on one of Spanwire's ACP messages, unless it is no JSON object or the station's boundary keeps its
+// sessions on its machine: a presence-only station gets none, and one that comes anyway is refused unread.
+func (c *Client) acp(data string, onACP func(json.RawMessage)) {
+	if c.boundary() != wire.Connected {
+		c.log().Warn("refused an ACP message: this station's boundary keeps its sessions on its machine")
+		return
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(data), &probe); err != nil {
+		c.log().Warn("ignoring an ACP message that is not a JSON object", "error", err)
+		return
+	}
+	if onACP != nil {
+		onACP(json.RawMessage(data))
+	}
 }
 
 // keyWake reports whether cmd is wake by key and nothing else: no session id, no text.

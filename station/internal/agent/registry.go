@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/Spanwire/station/station/internal/wire"
 )
 
 // Registry is the list of the station's driven sessions, a JSON file in its data directory (mode 0600). It holds
@@ -50,6 +52,14 @@ type Entry struct {
 	// AgentReason: why the session isn't reachable as AgentName (Spanwire refused the name, or didn't answer); ""
 	// once Spanwire gave it. For the person, through the local door only.
 	AgentReason string `json:"agentReason,omitempty"`
+	// Selection: the connectors and plugins the session runs with, by name only (ADR 0020); nil all. A reload or a
+	// wake starts its process again with it.
+	Selection *wire.Selection `json:"selection,omitempty"`
+	// Origin and Branch: the folder's git origin (without user or password) and branch when the session last stopped,
+	// if the folder is a git checkout; a resume clones it again from them when the folder was deleted meanwhile (ADR
+	// 0032).
+	Origin string `json:"origin,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 type registryFile struct {

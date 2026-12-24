@@ -63,8 +63,9 @@ func (d *Driver) Stop(ctx context.Context, sessionID string) error {
 // servers again; a stopped session is resumed. Refused while it works on a turn or waits on a request, the station's
 // or one from Remote Control or the terminal: a running turn is lost on a resume (ADR 0013). A process that runs as
 // another session after a /clear is split instead (ADR 0016): the session it runs as is resumed, so a reload never
-// takes the process back to the conversation before the clear.
-func (d *Driver) Reload(ctx context.Context, sessionID string) error {
+// takes the process back to the conversation before the clear. With a selection, the session runs with that one from
+// now on (ADR 0020); one that names what the station doesn't offer is refused, and nothing changes.
+func (d *Driver) Reload(ctx context.Context, sessionID string, sel *wire.Selection) error {
 	e, ok := d.entry(sessionID)
 	if !ok {
 		return ErrUnknown
@@ -74,6 +75,16 @@ func (d *Driver) Reload(ctx context.Context, sessionID string) error {
 	d.mu.Unlock()
 	if l != nil && d.busyNow(ctx, l) {
 		return fmt.Errorf("%w: the session is working on a turn or waits on a request; reload it once it is idle", agent.ErrRefused)
+	}
+	if sel != nil {
+		if _, err := d.selectionSettings(e.Folder, sel, true); err != nil {
+			return err
+		}
+		updated, err := d.o.Registry.Update(sessionID, func(e *agent.Entry) { e.Selection = kept(sel) })
+		if err != nil {
+			return err
+		}
+		e = updated
 	}
 	if l != nil {
 		if done, err := d.split(ctx, sessionID); done {
@@ -146,7 +157,7 @@ func (d *Driver) pids(ctx context.Context) map[string]int {
 func stoppedSession(e agent.Entry) wire.Session {
 	dr := &wire.Driven{Agent: e.Agent, Runner: e.Runner, Model: e.Model, Mode: e.Mode, Modes: modes(e.Modes), Requests: []wire.Request{},
 		Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason, ContinuedAs: e.ContinuedAs, ReachableAs: reachableAs(e),
-		RemoteControl: e.RemoteControl}
+		Selection: selected(e.Selection), RemoteControl: e.RemoteControl}
 	since := e.Created
 	if e.StoppedAt != nil {
 		since = *e.StoppedAt

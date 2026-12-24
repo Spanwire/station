@@ -15,6 +15,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
 	"github.com/Spanwire/station/station/internal/agent/fakeagent"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/run/runtest"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -110,7 +111,8 @@ func setup(t *testing.T, script fakeagent.Script, allowBypass bool, opts ...func
 	runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{f.root}, LiveRoots: live, AllowBypass: allowBypass,
 		Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log, fakeagent.EnvScript + "=" + string(sc)}}, f.sp)
 	o := Options{Registry: f.reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{f.root}, LiveRoots: live,
-		AllowBypass: allowBypass, History: streamjson.TranscriptHistory(base), Spawner: f.sp, Post: f.post, Tokens: f.tokens}
+		AllowBypass: allowBypass, History: streamjson.TranscriptHistory(base), Spawner: f.sp, Post: f.post, Tokens: f.tokens,
+		Run: &runtest.Fake{}} // no git: every git command fails, as for a folder that is no checkout
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -122,6 +124,8 @@ func setup(t *testing.T, script fakeagent.Script, allowBypass bool, opts ...func
 		close(done)
 	}()
 	t.Cleanup(func() {
+		// a split CheckCleared began still resumes the session it goes on as: let it end before stopping them all
+		waitChecked(t, f)
 		for _, s := range f.d.Sessions(context.Background()) {
 			_ = f.d.Stop(context.Background(), s.SessionID)
 		}

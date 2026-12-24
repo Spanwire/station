@@ -53,21 +53,6 @@ func TestFixtures_Snapshot(t *testing.T) {
 	}
 }
 
-func TestFixtures_Command(t *testing.T) {
-	var c Command
-	roundTrip(t, "command-start.json", &c)
-	if c.Action != ActionStart {
-		t.Fatalf("action %q", c.Action)
-	}
-	var args StartArgs
-	if err := json.Unmarshal(c.Args, &args); err != nil {
-		t.Fatal(err)
-	}
-	if args.Name != "devbox-7c2e" || args.Prompt == "" {
-		t.Fatalf("args %+v", args)
-	}
-}
-
 // Protocol 3: a start with Spanwire's MCP server for the session; the token never shows in the args' String.
 func TestFixtures_StartMCP(t *testing.T) {
 	var c Command
@@ -84,9 +69,8 @@ func TestFixtures_StartMCP(t *testing.T) {
 	if s := args.MCP.String(); strings.Contains(s, args.MCP.Token) {
 		t.Fatalf("String shows the token: %s", s)
 	}
-	var old StartArgs
-	if err := json.Unmarshal(fixture(t, "command-start.json"), &c); err != nil || json.Unmarshal(c.Args, &old) != nil || old.MCP != nil {
-		t.Fatalf("an older start has mcp: %+v", old)
+	if args.Name != "devbox-7c2e" || args.Prompt == "" || args.IsDriven() {
+		t.Fatalf("args %+v", args)
 	}
 }
 
@@ -189,10 +173,7 @@ func TestFixtures_Cleanup(t *testing.T) {
 	if !jsonEqual(t, data, fixture(t, "result-cleanup.json")) {
 		t.Fatalf("Ok(CleanupResult) = %s", data)
 	}
-	// A protocol 1 station's result, without removed, is still a cleanup result.
-	var old Result
-	roundTrip(t, "result-cleanup-protocol-1.json", &old)
-	// Nothing removed is an empty list, not a missing one: Spanwire reads a missing one as a protocol 1 station.
+	// Nothing removed is an empty list, not a missing one.
 	data, _ = json.Marshal(CleanupResult{Sessions: []string{}, Removed: []string{}, Leftovers: []string{}})
 	if string(data) != `{"sessions":[],"removed":[],"leftovers":[]}` {
 		t.Fatalf("empty cleanup = %s", data)
@@ -211,15 +192,15 @@ func TestFixtures_ProtocolError(t *testing.T) {
 // TestFixtures_AllKnown fails when Spanwire adds a fixture this package does not test yet.
 func TestFixtures_AllKnown(t *testing.T) {
 	known := map[string]bool{
-		"command-start.json": true, "command-start-mcp.json": true, "command-wake.json": true, "command-remove.json": true, "command-remove-discard.json": true,
+		"command-start-mcp.json": true, "command-wake.json": true, "command-remove.json": true, "command-remove-discard.json": true,
 		"error-protocol.json": true, "result-error.json": true, "result-ok.json": true, "result-wake.json": true,
-		"result-cleanup.json": true, "result-cleanup-protocol-1.json": true, "result-remove.json": true, "result-remove-refused.json": true,
+		"result-cleanup.json": true, "result-remove.json": true, "result-remove-refused.json": true,
 		"snapshot.json": true,
-		// protocol 4
-		"command-start-driven.json": true, "result-start-driven.json": true, "command-acp-prompt.json": true, "command-acp-cancel.json": true,
-		"command-acp-set-mode.json": true, "command-acp-answer-permission.json": true, "command-acp-answer-elicitation.json": true,
-		"result-acp-refused.json": true, "command-history.json": true, "result-history.json": true, "command-replay.json": true,
-		"result-replay-oldest.json": true, "acp-batch.json": true, "session-token-request.json": true, "session-token-result.json": true, "snapshot-driven.json": true,
+		// driven sessions, plain ACP (protocol 12)
+		"acp-session-new.json": true, "acp-session-new-result.json": true, "acp-session-prompt.json": true, "acp-session-cancel.json": true,
+		"acp-session-set-mode.json": true, "acp-answer-permission.json": true, "acp-answer-elicitation.json": true, "acp-session-load.json": true,
+		"acp-batch-load.json": true, "acp-session-close.json": true, "acp-session-delete.json": true, "acp-ok.json": true, "acp-refused.json": true, "acp-refused-outside.json": true,
+		"acp-batch.json": true, "session-token-request.json": true, "session-token-result.json": true, "snapshot-driven.json": true,
 		"command-settings.json": true, "result-settings.json": true, "result-settings-refused.json": true,
 		// protocol 5
 		"command-take-over.json": true, "result-take-over.json": true, "result-take-over-refused.json": true,
@@ -232,8 +213,14 @@ func TestFixtures_AllKnown(t *testing.T) {
 		// protocol 10
 		"agent-request.json": true, "agent-request-refused.json": true, "agent-request-result.json": true, "agent-request-result-refused.json": true,
 		"command-wake-presence.json": true, "result-wake-presence.json": true, "result-wake-presence-not-now.json": true, "result-wake-presence-unknown.json": true,
-		// protocol 11
-		"command-remote-control.json": true, "result-remote-control.json": true, "result-remote-control-refused.json": true,
+		// protocol 12: a driven session's connectors
+		"command-reload-selection.json": true,
+		// protocol 12: switching Remote Control (Spanwire #293, ADR 0034)
+		"acp-remote-control.json": true, "acp-remote-control-result.json": true,
+		// pairing (Spanwire #398), no new protocol
+		"pairing-request.json": true, "pairing-request-refused.json": true, "pairing-started.json": true, "pairing-limited.json": true,
+		"pairing-poll.json": true, "pairing-poll-pending.json": true, "pairing-poll-slow-down.json": true, "pairing-poll-approved.json": true,
+		"pairing-poll-refused.json": true, "pairing-poll-expired.json": true, "pairing-poll-approved-org.json": true, "pairing-request-hidden-text.json": true,
 	}
 	names, err := filepath.Glob(filepath.Join("..", "..", "..", "testdata", "wire", "*.json"))
 	if err != nil {

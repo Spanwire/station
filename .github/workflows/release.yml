@@ -12,7 +12,7 @@ permissions:
   attestations: write
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest # the macOS builds need cgo for Touch ID (.goreleaser.yaml)
     steps:
       - uses: actions/checkout@v7
         with:

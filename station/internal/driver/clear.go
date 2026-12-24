@@ -90,7 +90,8 @@ func (d *Driver) split(ctx context.Context, id string) (done bool, err error) {
 		name = nextName(e.Name, now)
 	}
 	next := agent.Entry{SessionID: now, Name: name, Folder: e.Folder, Agent: e.Agent, Runner: e.Runner, Mode: e.Mode, Model: e.Model,
-		Created: d.o.Now().UTC(), Stopped: true, RemoteControl: e.RemoteControl, ContinuesFrom: id, AgentName: e.AgentName, Key: e.Key, AgentReason: e.AgentReason}
+		Created: d.o.Now().UTC(), Stopped: true, RemoteControl: e.RemoteControl, ContinuesFrom: id, AgentName: e.AgentName, Key: e.Key, AgentReason: e.AgentReason,
+		Selection: e.Selection, Origin: e.Origin, Branch: e.Branch}
 	if err := d.o.Registry.Put(next); err != nil {
 		d.o.Log.Error("driven session cleared: keeping the session it goes on as", "session", id, "error", err)
 		return false, err

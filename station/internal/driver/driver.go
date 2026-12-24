@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,8 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/connectors"
+	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -94,9 +97,17 @@ type Options struct {
 	// RelayedAgents: the station serves its sessions' Spanwire MCP servers itself (approve, ADR 0024), so a process
 	// it takes over after a restart has lost its server until it is resumed.
 	RelayedAgents bool
-	Changed       func() // called when the snapshot would change
-	Log           *slog.Logger
-	Now           func() time.Time
+	// Connectors is the Claude configuration the station reads its offer from (ADR 0020); nil offers nothing, and only "all" starts.
+	Connectors *connectors.Config
+	// KeepPlugins are plugin ids a session keeps on even with the selection "none", with their servers.
+	KeepPlugins []string
+	// Git is the git command (default "git") and Run what runs it (default run.Exec): a stopping session's folder is
+	// read for its origin and branch, and a resumed one whose folder is gone is cloned again (ADR 0032).
+	Git     string
+	Run     run.Runner
+	Changed func() // called when the snapshot would change
+	Log     *slog.Logger
+	Now     func() time.Time
 }
 
 // Driver runs the driven sessions. Safe for concurrent use.
@@ -119,6 +130,9 @@ type Driver struct {
 	queued     int64             // the count of queued entries
 	resuming   sync.Map          // session id → *sync.Mutex: one resume at a time per session
 	claiming   map[string]bool   // agent names a start is taking (ADR 0024: one name, one running session)
+
+	offerMu sync.Mutex
+	offer   offerCache // the snapshot's offer, read again after OfferEvery
 
 	splitMu  sync.Mutex  // one split at a time
 	checking atomic.Bool // CheckCleared runs
@@ -169,14 +183,29 @@ type openRequest struct {
 	orig json.RawMessage // the id the agent gave it; msg and req carry it with the generation
 }
 
-// genID is the id the station relays an agent's request with: the process's generation, a colon and the agent's id
-// (a string's text, a number's digits), so ids stay unique across the session's processes.
-func genID(gen int64, id json.RawMessage) json.RawMessage {
+// genID is the id the station relays an agent's request with: the session's id, the process's generation and the
+// agent's id (a string's text, a number's digits), each after a colon, so ids stay unique across the session's
+// processes and across the station's sessions: on the hub's wire the station is one ACP agent (protocol 12), and an
+// answer finds its session by the id alone (SessionOfID).
+func genID(sessionID string, gen int64, id json.RawMessage) json.RawMessage {
 	var s string
 	if json.Unmarshal(id, &s) != nil {
 		s = acp.IDKey(id)
 	}
-	return json.RawMessage(strconv.Quote(strconv.FormatInt(gen, 10) + ":" + s))
+	return json.RawMessage(strconv.Quote(sessionID + ":" + strconv.FormatInt(gen, 10) + ":" + s))
+}
+
+// SessionOfID is the session an answer's id names, as genID made it; "" for an id genID didn't make.
+func SessionOfID(id json.RawMessage) string {
+	var s string
+	if json.Unmarshal(id, &s) != nil {
+		return ""
+	}
+	sessionID, _, ok := strings.Cut(s, ":")
+	if !ok {
+		return ""
+	}
+	return sessionID
 }
 
 // New is a driver; Run starts its work.
@@ -193,6 +222,12 @@ func New(o Options) *Driver {
 	if o.LiveRoots == nil {
 		o.LiveRoots = agent.NewRoots(o.Roots)
 	}
+	if o.Git == "" {
+		o.Git = "git"
+	}
+	if o.Run == nil {
+		o.Run = run.Exec{}
+	}
 	if o.AddFolder == "" {
 		o.AddFolder = "station folder add"
 	}
@@ -203,10 +238,11 @@ func New(o Options) *Driver {
 
 // Station is what the snapshot says about driven sessions on this station.
 func (d *Driver) Station() *wire.DrivenStation {
+	offer := d.snapshotOffer()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	set, lim := d.current(), d.limits()
-	return &wire.DrivenStation{AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
+	return &wire.DrivenStation{Connectors: offer.Connectors, Plugins: offer.Plugins, AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
 		StopIdleAfterMinutes: set.StopIdleAfterMinutes, DefaultRemoteControl: set.DefaultRemoteControl, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
 		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}}
 }

@@ -59,7 +59,7 @@ func (d *Driver) WakeKey(ctx context.Context, key string) (wire.WakeKeyResult, e
 	l, busy := d.busy(ctx, e.SessionID)
 	if l != nil && !busy && d.lostAgent(l) {
 		// its Spanwire server ended with the station: a resume gives it one again, with a fresh token
-		if err := d.Reload(ctx, e.SessionID); err != nil {
+		if err := d.Reload(ctx, e.SessionID, nil); err != nil {
 			return wire.WakeKeyResult{Woken: false}, nil
 		}
 		l, busy = d.busy(ctx, e.SessionID)

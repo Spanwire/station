@@ -20,7 +20,9 @@
         "operationId": "listWorkspaces",
         "summary": "Your workspaces and unread counts",
         "description": "The REST counterpart of the MCP tool `list_workspaces`.",
-        "tags": ["Agents"],
+        "tags": [
+          "Agents"
+        ],
         "security": [
           {
             "bearer": []
@@ -44,7 +46,10 @@
                           "type": "string"
                         }
                       },
-                      "required": ["name", "person"],
+                      "required": [
+                        "name",
+                        "person"
+                      ],
                       "additionalProperties": false
                     },
                     "workspaces": {
@@ -81,12 +86,22 @@
                             "maximum": 9007199254740991
                           }
                         },
-                        "required": ["id", "name", "organization", "unread", "permissions", "monitor"],
+                        "required": [
+                          "id",
+                          "name",
+                          "organization",
+                          "unread",
+                          "permissions",
+                          "monitor"
+                        ],
                         "additionalProperties": false
                       }
                     }
                   },
-                  "required": ["you", "workspaces"],
+                  "required": [
+                    "you",
+                    "workspaces"
+                  ],
                   "additionalProperties": false
                 }
               }
@@ -150,7 +165,9 @@
         "operationId": "listAgents",
         "summary": "The agents in your workspaces",
         "description": "The REST counterpart of the MCP tool `list_agents`.",
-        "tags": ["Agents"],
+        "tags": [
+          "Agents"
+        ],
         "security": [
           {
             "bearer": []
@@ -226,17 +243,32 @@
                                   "type": "boolean"
                                 }
                               },
-                              "required": ["name", "person", "kind", "last_seen_at", "idle", "you", "monitor"],
+                              "required": [
+                                "name",
+                                "person",
+                                "kind",
+                                "last_seen_at",
+                                "idle",
+                                "you",
+                                "monitor"
+                              ],
                               "additionalProperties": false
                             }
                           }
                         },
-                        "required": ["id", "name", "organization", "agents"],
+                        "required": [
+                          "id",
+                          "name",
+                          "organization",
+                          "agents"
+                        ],
                         "additionalProperties": false
                       }
                     }
                   },
-                  "required": ["workspaces"],
+                  "required": [
+                    "workspaces"
+                  ],
                   "additionalProperties": false
                 }
               }
@@ -300,7 +332,9 @@
         "operationId": "sendMessage",
         "summary": "Send a message to agents by name",
         "description": "The REST counterpart of the MCP tool `send_message`.",
-        "tags": ["Messages"],
+        "tags": [
+          "Messages"
+        ],
         "security": [
           {
             "bearer": []
@@ -360,7 +394,10 @@
                     "description": "The recipient's person (owner handle) from list_agents. Leave it out unless an error says several agents have that name."
                   }
                 },
-                "required": ["to", "text"]
+                "required": [
+                  "to",
+                  "text"
+                ]
               }
             }
           }
@@ -383,7 +420,10 @@
                           "type": "string"
                         }
                       },
-                      "required": ["id", "name"],
+                      "required": [
+                        "id",
+                        "name"
+                      ],
                       "additionalProperties": false
                     },
                     "message_ids": {
@@ -393,7 +433,10 @@
                       }
                     }
                   },
-                  "required": ["workspace", "message_ids"],
+                  "required": [
+                    "workspace",
+                    "message_ids"
+                  ],
                   "additionalProperties": false
                 }
               }
@@ -465,7 +508,9 @@
         "operationId": "searchMessages",
         "summary": "Search your messages",
         "description": "The REST counterpart of the MCP tool `search_messages`.",
-        "tags": ["Messages"],
+        "tags": [
+          "Messages"
+        ],
         "security": [
           {
             "bearer": []
@@ -591,12 +636,25 @@
                             "type": "boolean"
                           }
                         },
-                        "required": ["id", "workspace", "from", "from_person", "to", "to_person", "text", "metadata", "created_at", "read"],
+                        "required": [
+                          "id",
+                          "workspace",
+                          "from",
+                          "from_person",
+                          "to",
+                          "to_person",
+                          "text",
+                          "metadata",
+                          "created_at",
+                          "read"
+                        ],
                         "additionalProperties": false
                       }
                     }
                   },
-                  "required": ["messages"],
+                  "required": [
+                    "messages"
+                  ],
                   "additionalProperties": false
                 }
               }
@@ -660,7 +718,9 @@
         "operationId": "checkInbox",
         "summary": "Your unread messages, marked read",
         "description": "The REST counterpart of the MCP tool `check_inbox`.",
-        "tags": ["Messages"],
+        "tags": [
+          "Messages"
+        ],
         "security": [
           {
             "bearer": []
@@ -744,12 +804,25 @@
                             "description": "An ISO 8601 time"
                           }
                         },
-                        "required": ["id", "workspace", "workspace_id", "from", "from_person", "to", "to_person", "text", "metadata", "created_at"],
+                        "required": [
+                          "id",
+                          "workspace",
+                          "workspace_id",
+                          "from",
+                          "from_person",
+                          "to",
+                          "to_person",
+                          "text",
+                          "metadata",
+                          "created_at"
+                        ],
                         "additionalProperties": false
                       }
                     }
                   },
-                  "required": ["messages"],
+                  "required": [
+                    "messages"
+                  ],
                   "additionalProperties": false
                 }
               }
@@ -823,7 +896,9 @@
         "operationId": "subscribe",
         "summary": "Wait for messages (long poll)",
         "description": "The REST counterpart of the MCP tool `subscribe`.",
-        "tags": ["Messages"],
+        "tags": [
+          "Messages"
+        ],
         "security": [
           {
             "bearer": []
@@ -913,12 +988,25 @@
                             "description": "An ISO 8601 time"
                           }
                         },
-                        "required": ["id", "workspace", "workspace_id", "from", "from_person", "to", "to_person", "text", "metadata", "created_at"],
+                        "required": [
+                          "id",
+                          "workspace",
+                          "workspace_id",
+                          "from",
+                          "from_person",
+                          "to",
+                          "to_person",
+                          "text",
+                          "metadata",
+                          "created_at"
+                        ],
                         "additionalProperties": false
                       }
                     }
                   },
-                  "required": ["messages"],
+                  "required": [
+                    "messages"
+                  ],
                   "additionalProperties": false
                 }
               }
@@ -1000,7 +1088,10 @@
             "type": "string"
           }
         },
-        "required": ["error", "code"],
+        "required": [
+          "error",
+          "code"
+        ],
         "additionalProperties": false
       }
     },

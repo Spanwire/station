@@ -142,10 +142,12 @@ func (d *Driver) saveMode(id, mode string) {
 }
 
 // sent notes a prompt going to the agent: the session works, and the page sees the person's words, which the
-// agent does not echo.
+// agent does not echo. The echo names the prompt's id in MetaPrompt: on the hub's wire it says the prompt arrived
+// (protocol 12).
 func (d *Driver) sent(id string, l *live, m acp.Message, text string) {
 	chunk, _ := acp.NewNotification(agent.MethodUpdate, map[string]any{"sessionId": id, "update": map[string]any{
-		"sessionUpdate": "user_message_chunk", "content": map[string]string{"type": "text", "text": text}}})
+		"sessionUpdate": "user_message_chunk", "content": map[string]string{"type": "text", "text": text}},
+		"_meta": map[string]json.RawMessage{wire.MetaPrompt: m.ID}})
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	l.prompts[acp.IDKey(m.ID)] = text

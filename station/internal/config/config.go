@@ -57,6 +57,9 @@ type Config struct {
 	// Approve keeps the tokens of the sessions' agents in the station and asks the person (Touch ID, or Spanwire's
 	// app) before a message or a search leaves; fails closed when nobody can (ADR 0024). macOS only.
 	Approve bool `json:"approve,omitempty"`
+	// KeepPlugins are plugins (<plugin>@<marketplace>) every driven session keeps, even one started with the
+	// selection "none" (ADR 0020).
+	KeepPlugins []string `json:"keepPlugins,omitempty"`
 }
 
 // Redacted is the configuration with the token cut to its prefix, for printing.
@@ -191,6 +194,15 @@ func (c Config) Validate() error {
 	if !strings.HasPrefix(c.Token, "sta_") {
 		return errors.New("the token is not a station token (sta_…)")
 	}
+	return c.ValidateExceptToken()
+}
+
+// ValidateExceptToken is Validate for a station that connects, before it has its token: what install checks before
+// it pairs (Spanwire #398), so a pairing is approved only for a configuration that can be saved.
+func (c Config) ValidateExceptToken() error {
+	if b := c.Bound(); b != wire.Connected && b != wire.PresenceOnly {
+		return c.Validate() // local, or no boundary at all
+	}
 	if err := c.validateDriven(); err != nil {
 		return err
 	}
@@ -213,6 +225,11 @@ func (c Config) validateDriven() error {
 	for _, r := range c.Roots {
 		if !filepath.IsAbs(r) {
 			return fmt.Errorf("root %q is not an absolute path", r)
+		}
+	}
+	for _, p := range c.KeepPlugins {
+		if name, marketplace, ok := strings.Cut(p, "@"); !ok || name == "" || marketplace == "" {
+			return fmt.Errorf("keepPlugins %q: name a plugin as <plugin>@<marketplace>", p)
 		}
 	}
 	return nil

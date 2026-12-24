@@ -1,6 +1,6 @@
 {
   "type": "hello",
-  "protocol": 3,
+  "protocol": 4,
   "name": "devbox",
   "boundary": "presence",
   "approve": true,

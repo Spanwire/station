@@ -15,6 +15,20 @@
       "roots": ["/home/you/projects"],
       "stopIdleAfterMinutes": 60,
       "defaultRemoteControl": false,
+      "claudeUsage": {
+        "fiveHour": { "utilization": 81, "resetsAt": "2026-12-05T12:00:00.000Z" },
+        "sevenDay": { "utilization": 33.5, "resetsAt": "2026-12-09T08:00:00.000Z" },
+        "at": "2026-12-05T09:20:00.000Z"
+      },
+      "connectors": [
+        { "name": "claude.ai Gmail", "source": "claude.ai" },
+        { "name": "plugin:teamscale:teamscale", "source": "plugin", "plugin": "teamscale@teamscale" },
+        { "name": "playwright", "source": "local" }
+      ],
+      "plugins": [
+        { "id": "teamscale@teamscale", "name": "teamscale" },
+        { "id": "frontend-design@claude-plugins-official", "name": "frontend-design" }
+      ],
       "limits": {
         "allowSlashCommands": true,
         "allowBypass": false,
@@ -62,7 +76,7 @@
         ],
         "requests": [
           {
-            "id": 7,
+            "id": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84:1:7",
             "kind": "permission",
             "title": "git push -u origin fix-login",
             "at": "2026-12-05T09:21:13.004Z"
@@ -81,7 +95,8 @@
         ],
         "lastSeq": 14,
         "stoppedReason": "",
-        "remoteControl": true
+        "remoteControl": true,
+        "selection": { "connectors": ["plugin:teamscale:teamscale"], "plugins": ["teamscale@teamscale"] }
       },
       {
         "sessionId": "c2f81e4a-9d63-4b07-a5e1-7f0b3c8d2e19",
@@ -109,7 +124,8 @@
         "subagents": [],
         "lastSeq": 0,
         "stoppedReason": "the agent exited (code 1)",
-        "remoteControl": false
+        "remoteControl": false,
+        "selection": "all"
       },
       {
         "sessionId": "d1228030-0bba-43b2-b263-4ed5e947cc88",

@@ -4,6 +4,7 @@ package station
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/snapshot"
 	"github.com/Spanwire/station/station/internal/tmux"
+	"github.com/Spanwire/station/station/internal/usage"
 	"github.com/Spanwire/station/station/internal/watch"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -84,9 +86,16 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 		Presence: cfg.Bound() == wire.PresenceOnly,
 	}
 	p.Actions.Changed = l.Changed
+	if u := usagePoller(cfg, version, l.Nudge, log); u != nil {
+		p.Builder.Usage = u.Current
+		go u.Run(ctx)
+	}
 	p.Actions.Log = log
 	var d *driver.Driver
 	front, local := frontDoor(cfg, name, version, p, l, func() *wire.DrivenStation { return d.Station() }, held, log)
+	if front != nil && cfg.Bound() == wire.Connected {
+		front.HubUp = client.Up // the hub's clients may answer too (ADR 0030)
+	}
 	var ap approval.Approver
 	if held != nil {
 		ap = held
@@ -128,6 +137,16 @@ func runBounded(ctx context.Context, b wire.Boundary, l *Loop, log *slog.Logger)
 	return l.Run(ctx)
 }
 
+// usagePoller reads the usage of the Claude login the station's sessions run under, nudging the loop when it changes.
+// Only a connected station reads it: a presence-only or local one sends no snapshot, so nothing of it (V13, ADR 0033).
+func usagePoller(cfg config.Config, version string, changed func(), log *slog.Logger) *usage.Poller {
+	if cfg.Bound() != wire.Connected {
+		return nil
+	}
+	r := usage.Reader{ConfigDir: cfg.ClaudeConfigDir, Default: cfg.DefaultClaudeConfigDir(), OS: runtime.GOOS, Runner: run.Exec{}, UserAgent: "spanwire-station/" + version}
+	return &usage.Poller{Read: r.Read, Log: log, Changed: changed}
+}
+
 // home is the station user's home folder: the configuration's, else the process's.
 func home(cfg config.Config) string {
 	if cfg.Home != "" {
@@ -164,17 +183,19 @@ type Builder interface {
 	Build(ctx context.Context, fresh bool) wire.Snapshot
 }
 
-// Doer carries out a command.
+// Doer carries out a command, and one of Spanwire's ACP messages (protocol 12), returning what answers it.
 type Doer interface {
 	Do(ctx context.Context, c wire.Command) wire.Result
+	ACP(ctx context.Context, m json.RawMessage) []json.RawMessage
 }
 
 // Hub is the connection to Spanwire.
 type Hub interface {
-	Run(ctx context.Context, onOpen func(), onCommand func(wire.Command))
+	Run(ctx context.Context, onOpen func(), onCommand func(wire.Command), onACP func(json.RawMessage))
 	PostSnapshot(ctx context.Context, s wire.Snapshot) error
 	PostPresence(ctx context.Context, needsYou int) error
 	PostResult(ctx context.Context, commandID string, r wire.Result) error
+	PostMessages(ctx context.Context, messages []json.RawMessage) error
 }
 
 // Loop sends snapshots and carries out commands. Durations are their defaults when zero.
@@ -329,7 +350,7 @@ func (l *Loop) listen(ctx context.Context, wg *sync.WaitGroup) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		l.Hub.Run(ctx, func() { l.send(true, false) }, func(c wire.Command) { l.handle(ctx, wg, c) })
+		l.Hub.Run(ctx, func() { l.send(true, false) }, func(c wire.Command) { l.handle(ctx, wg, c) }, func(m json.RawMessage) { l.handleACP(ctx, wg, m) })
 	}()
 }
 
@@ -378,6 +399,31 @@ func (l *Loop) handle(ctx context.Context, wg *sync.WaitGroup, c wire.Command) {
 		}
 		l.mu.Unlock()
 		l.post(ctx, c, r)
+	}()
+}
+
+// handleACP carries out one of Spanwire's ACP messages and posts what answers it. ACP has no resending: a message
+// that comes twice is carried out twice, as the agent would take it.
+func (l *Loop) handleACP(ctx context.Context, wg *sync.WaitGroup, m json.RawMessage) {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if ctx.Err() != nil {
+			return
+		}
+		out := l.Actions.ACP(context.WithoutCancel(ctx), m)
+		if len(out) == 0 {
+			return
+		}
+		timeout := l.ResultTimeout
+		if timeout <= 0 {
+			timeout = 20 * time.Second
+		}
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		if err := l.Hub.PostMessages(pctx, out); err != nil {
+			l.Log.Error("could not send the answer to an ACP message", "error", err)
+		}
 	}()
 }
 

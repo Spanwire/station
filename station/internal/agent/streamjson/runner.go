@@ -10,6 +10,7 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -40,7 +41,7 @@ type runner struct {
 
 func (r *runner) Name() string { return "stream-json" }
 
-func (r *runner) argv(sessionID string, resume bool, mode string, model *string, mcp *claude.MCP) ([]string, error) {
+func (r *runner) argv(sessionID string, resume bool, mode string, model *string, mcp *claude.MCP, own map[string]any) ([]string, error) {
 	args := []string{r.cfg.Claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--permission-prompt-tool", "stdio", "--replay-user-messages", "--permission-mode", mode}
 	if resume {
@@ -51,8 +52,8 @@ func (r *runner) argv(sessionID string, resume bool, mode string, model *string,
 	if model != nil && *model != "" {
 		args = append(args, "--model", *model)
 	}
-	if len(r.cfg.Settings) > 0 {
-		settings, err := json.Marshal(r.cfg.Settings)
+	if merged := connectors.Merge(r.cfg.Settings, own); len(merged) > 0 {
+		settings, err := json.Marshal(merged)
 		if err != nil {
 			return nil, err
 		}
@@ -83,7 +84,7 @@ func initialize(mcp *claude.MCP) ([]byte, error) {
 		"request": map[string]any{"subtype": "initialize", "mcpServers": c.MCPServers}})
 }
 
-func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode string, model *string, m *claude.MCP, remoteControl bool) (agent.Session, error) {
+func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode string, model *string, m *claude.MCP, remoteControl bool, own map[string]any) (agent.Session, error) {
 	if mode == "" {
 		mode = agent.DefaultMode
 	}
@@ -91,7 +92,7 @@ func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode 
 	if err != nil {
 		return nil, err
 	}
-	argv, err := r.argv(id, resume, mode, model, m)
+	argv, err := r.argv(id, resume, mode, model, m, own)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +161,7 @@ func (r *runner) mcp(m *wire.SessionMCP) *claude.MCP {
 
 func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session, error) {
 	m := r.mcp(spec.MCP)
-	return r.open(ctx, newUUID(), false, spec.Folder, spec.Mode, spec.Model, m, spec.RemoteControl)
+	return r.open(ctx, newUUID(), false, spec.Folder, spec.Mode, spec.Model, m, spec.RemoteControl, spec.Settings)
 }
 
 func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Session, error) {
@@ -168,7 +169,7 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 		return nil, fmt.Errorf("%q is not a session id", spec.SessionID)
 	}
 	m := r.mcp(spec.MCP)
-	return r.open(ctx, spec.SessionID, true, spec.Folder, spec.Mode, spec.Model, m, spec.RemoteControl)
+	return r.open(ctx, spec.SessionID, true, spec.Folder, spec.Mode, spec.Model, m, spec.RemoteControl, spec.Settings)
 }
 
 // Attach takes a process over after a station restart. The translator starts afresh; the lines the driver pinned

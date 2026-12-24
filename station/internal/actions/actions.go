@@ -60,7 +60,7 @@ type Driven interface {
 	History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryPage, error)
 	Replay(ctx context.Context, sessionID string, afterSeq int64) (wire.ReplayResult, error)
 	Stop(ctx context.Context, sessionID string) error
-	Reload(ctx context.Context, sessionID string) error
+	Reload(ctx context.Context, sessionID string, sel *wire.Selection) error
 	Remove(ctx context.Context, sessionID string) error
 	Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error)
 	TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder string, end func(context.Context) error) (wire.StartResult, error)
@@ -69,11 +69,6 @@ type Driven interface {
 // keyWaker wakes a presence-only station's named session by its key (protocol 10, ADR 0077).
 type keyWaker interface {
 	WakeKey(ctx context.Context, key string) (wire.WakeKeyResult, error)
-}
-
-// remoteSwitcher switches a driven session's Remote Control while it runs (protocol 11, ADR 0026).
-type remoteSwitcher interface {
-	SetRemoteControl(ctx context.Context, a wire.RemoteControlArgs) (wire.RemoteControlResult, error)
 }
 
 // errNotDriving answers a driven session's command on a station without a driver.
@@ -148,8 +143,6 @@ func (a *Actions) do(ctx context.Context, c wire.Command) (any, error) {
 		return a.takeOver(ctx, args)
 	case wire.ActionReload:
 		return nil, a.reload(ctx, c)
-	case wire.ActionRemoteControl:
-		return a.remoteControl(ctx, c)
 	}
 	return nil, fmt.Errorf("this station does not know the action %q; update it if Spanwire is newer", c.Action)
 }
@@ -179,25 +172,6 @@ func (a *Actions) wakeCommand(ctx context.Context, c wire.Command) (any, error) 
 		return nil, err
 	}
 	return wire.WakeResult{ShortID: r.ShortID, Resumed: r.Resumed}, nil
-}
-
-// remoteControl carries out remote_control for a driven session (protocol 11).
-func (a *Actions) remoteControl(ctx context.Context, c wire.Command) (any, error) {
-	var args wire.RemoteControlArgs
-	if err := decode(c, &args); err != nil {
-		return nil, err
-	}
-	if !claude.ValidSessionID(args.SessionID) {
-		return nil, fmt.Errorf("%q is not a session id", args.SessionID)
-	}
-	if !a.isDriven(args.SessionID) {
-		return nil, fmt.Errorf("no driven session %s on this station", args.SessionID)
-	}
-	s, ok := a.Driven.(remoteSwitcher)
-	if !ok {
-		return nil, errNotDriving
-	}
-	return s.SetRemoteControl(ctx, args)
 }
 
 // settingsCommand carries out settings, which only a station that drives sessions has.
@@ -259,9 +233,9 @@ func (a *Actions) replay(ctx context.Context, c wire.Command) wire.Result {
 }
 
 // reload carries out reload: a driven session's process restarts and resumes, so it reads its settings, plugins,
-// skills and MCP servers again (Spanwire #245).
+// skills and MCP servers again (Spanwire #245); with a selection, with those connectors and plugins (ADR 0020).
 func (a *Actions) reload(ctx context.Context, c wire.Command) error {
-	var args wire.StopArgs
+	var args wire.ReloadArgs
 	if err := decode(c, &args); err != nil {
 		return err
 	}
@@ -271,7 +245,7 @@ func (a *Actions) reload(ctx context.Context, c wire.Command) error {
 	if !a.isDriven(args.SessionID) {
 		return fmt.Errorf("no driven session %s on this station", args.SessionID)
 	}
-	return a.Driven.Reload(ctx, args.SessionID)
+	return a.Driven.Reload(ctx, args.SessionID, args.Selection)
 }
 
 func (a *Actions) isDriven(sessionID string) bool { return a.Driven != nil && a.Driven.Has(sessionID) }

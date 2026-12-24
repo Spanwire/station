@@ -1,0 +1,1 @@
+{ "jsonrpc": "2.0", "id": "sw-4f8c2a17-6b3e-4d91-a0c5-7e2b9d1f3a68", "method": "_spanwire.app/remote_control", "params": { "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84", "remoteControl": false } }
