@@ -50,7 +50,7 @@ func (d *Driver) sendStopped(ctx context.Context, e agent.Entry, m acp.Message) 
 	if endsSession(m, e.SessionID) {
 		return nil, false, fmt.Errorf("%w: the session is stopped already", agent.ErrRefused)
 	}
-	checked, err := d.filterNow().Inbound(m, e.SessionID, pending(nil))
+	checked, err := d.filterOf(e.Agent).Inbound(m, e.SessionID, pending(nil))
 	if err != nil {
 		return nil, false, err
 	}
@@ -109,7 +109,7 @@ func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.
 	if endsSession(m, sessionID) {
 		return d.exit(ctx, sessionID, l, m)
 	}
-	checked, err := d.filterNow().Inbound(m, sessionID, open)
+	checked, err := d.filterOf(l.tool()).Inbound(m, sessionID, open)
 	if err != nil {
 		return err
 	}

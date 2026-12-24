@@ -107,6 +107,9 @@ type Filter struct {
 	Modes func() []string
 	// Known are the modes of the session's agent before it said which it offers; KnownModes (Claude Code's) when nil.
 	Known []string
+	// Model, when set, is the only model set_config_option may choose: the station's owner set it on the machine
+	// (Qwen Code's, ADR 0035).
+	Model string
 }
 
 // PendingRequests are the agent's requests still waiting for an answer, by id.
@@ -208,7 +211,7 @@ func (f Filter) inboundParams(m acp.Message, p inboundParams, sessionID string) 
 	case MethodSetMode:
 		return f.setModeParams(m, p, sessionID)
 	case MethodSetConfigOption:
-		return setConfigParams(m, p, sessionID)
+		return f.setConfigParams(m, p, sessionID)
 	}
 	return nil, refuse("%s is not relayed to a session", m.Method)
 }
@@ -228,7 +231,7 @@ func (f Filter) setModeParams(m acp.Message, p inboundParams, sessionID string) 
 }
 
 // setConfigParams are a set_config_option's params: one of ConfigOptions, set to a short string.
-func setConfigParams(m acp.Message, p inboundParams, sessionID string) (any, error) {
+func (f Filter) setConfigParams(m acp.Message, p inboundParams, sessionID string) (any, error) {
 	if !m.IsRequest() {
 		return nil, refuse("%s must be a request", m.Method)
 	}
@@ -238,6 +241,9 @@ func setConfigParams(m acp.Message, p inboundParams, sessionID string) (any, err
 	var value string
 	if p.Type != "" || json.Unmarshal(p.Value, &value) != nil || value == "" || len(value) > 200 {
 		return nil, refuse("%s %s: the value must be a short string", m.Method, p.ConfigID)
+	}
+	if p.ConfigID == "model" && f.Model != "" && value != f.Model {
+		return nil, refuse("the session runs the model its station sets (%s); only the station's owner can change it, on its machine", f.Model)
 	}
 	return struct {
 		SessionID string `json:"sessionId"`

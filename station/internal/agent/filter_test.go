@@ -262,3 +262,29 @@ func TestRefusedOptions(t *testing.T) {
 		t.Error("a request without them changed")
 	}
 }
+
+// A Qwen Code session's modes are its own, and its model is the station's: set_config_option may not pick another.
+func TestQwenSessionFilter(t *testing.T) {
+	f := Filter{Known: ModesOf(QwenCode), Model: "qwen4-35b-a3b"}
+	setMode := func(mode string) acp.Message {
+		return msg(t, `{"jsonrpc":"2.0","id":5,"method":"session/set_mode","params":{"sessionId":"`+sid+`","modeId":"`+mode+`"}}`)
+	}
+	setModel := func(model string) acp.Message {
+		return msg(t, `{"jsonrpc":"2.0","id":6,"method":"session/set_config_option","params":{"sessionId":"`+sid+`","configId":"model","value":"`+model+`"}}`)
+	}
+	if _, err := f.Inbound(setMode("auto-edit"), sid, nil); err != nil {
+		t.Errorf("auto-edit: %v", err)
+	}
+	if _, err := f.Inbound(setMode("acceptEdits"), sid, nil); !errors.Is(err, ErrRefused) {
+		t.Errorf("acceptEdits: %v", err)
+	}
+	if _, err := f.Inbound(setModel("qwen4-35b-a3b"), sid, nil); err != nil {
+		t.Errorf("the station's model: %v", err)
+	}
+	if _, err := f.Inbound(setModel("other"), sid, nil); !errors.Is(err, ErrRefused) {
+		t.Errorf("another model: %v", err)
+	}
+	if _, err := (Filter{}).Inbound(setModel("opus"), sid, nil); err != nil {
+		t.Errorf("Claude Code's model choice: %v", err)
+	}
+}

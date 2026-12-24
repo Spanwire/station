@@ -384,3 +384,11 @@ func (d *Driver) runnerFor(name string) (agent.Agent, error) {
 	}
 	return nil, fmt.Errorf("the runner %q is not available on this station", name)
 }
+
+// tool is the agent the live session runs.
+func (l *live) tool() string {
+	if l.other {
+		return agent.QwenCode
+	}
+	return agent.ClaudeCode
+}

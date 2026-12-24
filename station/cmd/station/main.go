@@ -85,7 +85,10 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
   station agent list [--name <name>] [--config <file>]
         let driven sessions run Qwen Code next to Claude Code, asking the OpenAI-compatible model server
         at <model server> (its key, if it wants one, in QWEN_CODE_API_KEY), once you confirm it as for
-        folder add; the station offers it from its next start
+        folder add; the station offers it from its next start, with Qwen Code 0.31.1 or later. It runs
+        in Qwen Code's safe mode, so a project's settings can't loosen it: QWEN.md, the project's other
+        instructions, skills and extensions are not loaded. A session starts in mode default (asks
+        before every edit and command); its auto mode runs commands such as rm -rf and curl unasked
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
   station acp [--url <spanwire url>] [--token-file <file>]

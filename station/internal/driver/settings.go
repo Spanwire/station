@@ -42,6 +42,16 @@ func (d *Driver) filterNow() agent.Filter {
 	return agent.Filter{AllowBypass: s.AllowBypass, NoSlashCommands: !s.AllowSlashCommands}
 }
 
+// filterOf is the filter for a session of the agent tool: its modes, and for Qwen Code the model the station sets.
+func (d *Driver) filterOf(tool string) agent.Filter {
+	f := d.filterNow()
+	f.Known = agent.ModesOf(tool)
+	if agent.ToolOf(tool) == agent.QwenCode {
+		f.Model = d.o.QwenModel
+	}
+	return f
+}
+
 // loadSettings reads the stored settings and keeps them within the limits, which the owner may have narrowed since,
 // with the roots the owner added since they were kept (SetRoots).
 func (d *Driver) loadSettings() wire.StationSettings {

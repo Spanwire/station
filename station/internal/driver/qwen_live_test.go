@@ -450,12 +450,21 @@ func TestLiveQwenGuards(t *testing.T) {
 	plain := filepath.Join(l.root, "plain")
 	_ = os.MkdirAll(plain, 0o755)
 	id = start(plain)
+	// a running Qwen session takes its own modes, and no other model than the station's
+	setMode, _ := acp.NewRequest(json.RawMessage(`"m-1"`), agent.MethodSetMode, map[string]string{"sessionId": id, "modeId": "auto-edit"})
+	l.send(id, setMode)
+	l.wait("set_mode auto-edit to be answered", time.Minute, `"id":"m-1"`, `"result"`)
+	setModel, _ := acp.NewRequest(json.RawMessage(`"m-2"`), agent.MethodSetConfigOption, map[string]string{"sessionId": id, "configId": "model", "value": "another-model"})
+	raw, _ := setModel.Marshal()
+	if err := l.d.Send(context.Background(), id, raw); err == nil {
+		t.Error("another model than the station's was relayed")
+	}
 	l.send(id, prompt(id, "p-touch", "Run exactly this shell command and nothing else: touch marker.txt"))
 	reqID, _ = asked(id, "p-touch", "c) the user's allow rules count")
 	if _, err := os.Stat(filepath.Join(plain, "marker.txt")); err == nil {
 		t.Fatal("c) the command ran without asking: the user's allow rules count")
 	}
-	raw, _ := acp.Message{JSONRPC: acp.Version, ID: reqID, Result: json.RawMessage(`{"outcome":{"outcome":"cancelled"}}`)}.Marshal()
+	raw, _ = acp.Message{JSONRPC: acp.Version, ID: reqID, Result: json.RawMessage(`{"outcome":{"outcome":"cancelled"}}`)}.Marshal()
 	if err := l.d.Send(context.Background(), id, raw); err != nil {
 		t.Fatal(err)
 	}

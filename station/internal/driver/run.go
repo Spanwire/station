@@ -183,6 +183,9 @@ func (d *Driver) checkTool(a wire.StartArgs) error {
 	if !a.Selection.IsAll() {
 		return fmt.Errorf("%w: connectors and plugins are Claude Code's; a %s session runs with only Spanwire's MCP server", agent.ErrRefused, tool)
 	}
+	if a.Model != nil && *a.Model != d.o.QwenModel {
+		return fmt.Errorf("%w: a %s session runs the model its station sets (%s); only the station's owner can change it, on its machine", agent.ErrRefused, tool, d.o.QwenModel)
+	}
 	return nil
 }
 

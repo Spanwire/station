@@ -117,9 +117,11 @@ func TestQwenStartChecks(t *testing.T) {
 	rc.RemoteControl = true
 	sel := qwenStart("default")
 	sel.Selection = &wire.Selection{Choice: wire.SelectNone}
+	other := qwenStart("default")
+	other.Model = wire.Str("some-other-model")
 	unknown := qwenStart("default")
 	unknown.Tool = "codex"
-	for name, a := range map[string]wire.StartArgs{"remote control": rc, "selection": sel, "yolo": qwenStart("yolo"), "a mode of Claude Code's": qwenStart("acceptEdits"), "unknown": unknown} {
+	for name, a := range map[string]wire.StartArgs{"remote control": rc, "selection": sel, "yolo": qwenStart("yolo"), "a mode of Claude Code's": qwenStart("acceptEdits"), "unknown": unknown, "another model": other} {
 		if _, err := f.d.Start(ctx, a); !errors.Is(err, agent.ErrRefused) {
 			t.Errorf("%s: %v", name, err)
 		}
