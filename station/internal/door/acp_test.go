@@ -563,3 +563,62 @@ func TestACP_Fixtures(t *testing.T) {
 		t.Fatalf("settings: %v", settings)
 	}
 }
+
+// askAll resumes s1 on every client, has the agent ask for a permission, and reads it on each.
+func askAll(t *testing.T, s *Server, clients ...acpClient) {
+	t.Helper()
+	for _, c := range clients {
+		c.call(t, `{"jsonrpc":"2.0","id":1,"method":"session/resume","params":{"sessionId":"`+s1+`"}}`)
+	}
+	post(t, s, item(3, `{"jsonrpc":"2.0","id":"1:0","method":"session/request_permission","params":{"sessionId":"`+s1+`","options":[]}}`))
+	for _, c := range clients {
+		c.frame(t)
+	}
+}
+
+// A cancel or an error from one of several clients doesn't decide for the others: it goes nowhere, and the request
+// stays open for them. From the only client that could answer, it goes on, and the agent's turn doesn't wait on it.
+func TestACP_ADeclinedAnswerGoesOnOnlyFromTheOnlyClient(t *testing.T) {
+	f := &station{}
+	s := openACP(t, f)
+	a := dialACP(t, s)
+	b := dialACP(t, s)
+	askAll(t, s, a, b)
+	b.send(t, `{"jsonrpc":"2.0","id":"`+s1+`:1:0","result":{"outcome":{"outcome":"cancelled"}}}`)
+	a.send(t, `{"jsonrpc":"2.0","id":"`+s1+`:1:0","error":{"code":-32603,"message":"can't show it"}}`)
+	b.call(t, `{"jsonrpc":"2.0","id":2,"method":"session/list"}`)
+	a.call(t, `{"jsonrpc":"2.0","id":2,"method":"session/list"}`)
+	n := len(f.commands(wire.ActionACP))
+	if n != 0 {
+		t.Fatalf("%d acp actions from clients that weren't alone", n)
+	}
+
+	g := &station{}
+	only := openACP(t, g)
+	c := dialACP(t, only)
+	askAll(t, only, c)
+	c.send(t, `{"jsonrpc":"2.0","id":"`+s1+`:1:0","result":{"outcome":{"outcome":"cancelled"}}}`)
+	var sent []wire.Command
+	for len(sent) == 0 {
+		sent = g.commands(wire.ActionACP)
+	}
+	if msg := string(sent[0].Args); !strings.Contains(msg, `cancelled`) || !strings.Contains(msg, `"id":"1:0"`) {
+		t.Fatalf("answer: %s", msg)
+	}
+}
+
+// An app of protocol 3 sees every driven session's requests, so an ACP client beside it isn't alone.
+func TestACP_ADeclinedAnswerWaitsForAnOldApp(t *testing.T) {
+	f := &station{}
+	s := openACP(t, f)
+	app := dial(t, s.Path)
+	app.frame(t)
+	c := dialACP(t, s)
+	askAll(t, s, c)
+	c.send(t, `{"jsonrpc":"2.0","id":"`+s1+`:1:0","result":{"outcome":{"outcome":"cancelled"}}}`)
+	c.call(t, `{"jsonrpc":"2.0","id":2,"method":"session/list"}`)
+	n := len(f.commands(wire.ActionACP))
+	if n != 0 {
+		t.Fatalf("%d acp actions beside an app", n)
+	}
+}
