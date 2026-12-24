@@ -78,6 +78,7 @@ func open(t *testing.T, v Verifier, do Doer, logs io.Writer, opts ...func(*Serve
 		},
 		Sessions: func(context.Context) wire.Snapshot { return wire.Snapshot{Sessions: []wire.Session{{SessionID: "s1"}}} },
 		Actions:  do, Verify: v, Log: slog.New(slog.NewTextHandler(logs, nil)),
+		ACPWait: 50 * time.Millisecond, // an app of local protocol 3 waits this long for its hello
 	}
 	for _, o := range opts {
 		o(s)
