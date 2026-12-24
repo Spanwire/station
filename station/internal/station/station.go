@@ -23,6 +23,7 @@ import (
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/snapshot"
 	"github.com/Spanwire/station/station/internal/tmux"
+	"github.com/Spanwire/station/station/internal/usage"
 	"github.com/Spanwire/station/station/internal/watch"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -85,6 +86,10 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 		Presence: cfg.Bound() == wire.PresenceOnly,
 	}
 	p.Actions.Changed = l.Changed
+	if u := usagePoller(cfg, version, l.Nudge, log); u != nil {
+		p.Builder.Usage = u.Current
+		go u.Run(ctx)
+	}
 	p.Actions.Log = log
 	var d *driver.Driver
 	front, local := frontDoor(cfg, name, version, p, l, func() *wire.DrivenStation { return d.Station() }, held, log)
@@ -130,6 +135,16 @@ func runBounded(ctx context.Context, b wire.Boundary, l *Loop, log *slog.Logger)
 		log.Info("boundary presence: Spanwire hears only that this station is online and how many sessions need you")
 	}
 	return l.Run(ctx)
+}
+
+// usagePoller reads the usage of the Claude login the station's sessions run under, nudging the loop when it changes.
+// Only a connected station reads it: a presence-only or local one sends no snapshot, so nothing of it (V13, ADR 0033).
+func usagePoller(cfg config.Config, version string, changed func(), log *slog.Logger) *usage.Poller {
+	if cfg.Bound() != wire.Connected {
+		return nil
+	}
+	r := usage.Reader{ConfigDir: cfg.ClaudeConfigDir, Default: cfg.DefaultClaudeConfigDir(), OS: runtime.GOOS, Runner: run.Exec{}, UserAgent: "spanwire-station/" + version}
+	return &usage.Poller{Read: r.Read, Log: log, Changed: changed}
 }
 
 // home is the station user's home folder: the configuration's, else the process's.

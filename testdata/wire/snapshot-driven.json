@@ -14,6 +14,17 @@
       "/home/you/projects"
     ],
     "stopIdleAfterMinutes": 60,
+    "claudeUsage": {
+      "fiveHour": {
+        "utilization": 81,
+        "resetsAt": "2026-12-05T12:00:00.000Z"
+      },
+      "sevenDay": {
+        "utilization": 33.5,
+        "resetsAt": "2026-12-09T08:00:00.000Z"
+      },
+      "at": "2026-12-05T09:20:00.000Z"
+    },
     "connectors": [
       {
         "name": "claude.ai Gmail",

@@ -30,6 +30,8 @@ type Builder struct {
 	Clones  clones.Finder
 	Now     func() time.Time // time.Now when nil
 	Driven  DrivenSource     // the station's driven sessions; nil before protocol 4
+	// Usage is the Claude login's usage to report (Spanwire #425); nil: none, as on a station that isn't connected.
+	Usage func() *wire.ClaudeUsage
 
 	mu          sync.Mutex
 	agents      []claude.Agent
@@ -92,6 +94,9 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 	seen := map[string]cachedTranscript{}
 	doneAfter := time.Duration(b.Station.DoneAfterMinutes) * time.Minute
 	station := b.Station
+	if b.Usage != nil {
+		station.ClaudeUsage = b.Usage()
+	}
 	var driven []wire.Session
 	isDriven := map[string]bool{}
 	if b.Driven != nil {

@@ -121,6 +121,26 @@ func TestBuild_AgentsFailing(t *testing.T) {
 	}
 }
 
+func TestBuild_ClaudeUsage(t *testing.T) {
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: "[]"},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	b := &Builder{Claude: claude.CLI{Runner: fake, ConfigDir: t.TempDir()}, Runner: fake, Tmux: tmux.Tmux{Runner: fake}}
+	if s := b.Build(context.Background(), true); s.Station.ClaudeUsage != nil {
+		t.Fatalf("usage without a source: %+v", s.Station.ClaudeUsage)
+	}
+	var u *wire.ClaudeUsage
+	b.Usage = func() *wire.ClaudeUsage { return u }
+	a := b.Build(context.Background(), false)
+	u = &wire.ClaudeUsage{FiveHour: &wire.UsageWindow{Utilization: 91}, At: "2026-12-05T09:20:00.000Z"}
+	c := b.Build(context.Background(), false)
+	if c.Station.ClaudeUsage == nil || c.Station.ClaudeUsage.FiveHour.Utilization != 91 || Same(a, c) {
+		t.Fatalf("usage %+v", c.Station.ClaudeUsage)
+	}
+}
+
 func TestSame(t *testing.T) {
 	a := wire.Snapshot{Sessions: []wire.Session{{SessionID: "x", State: wire.Working, StateReason: "working for 1 min"}}, At: "1"}
 	b := a
