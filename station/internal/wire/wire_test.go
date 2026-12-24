@@ -215,6 +215,8 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"command-wake-presence.json": true, "result-wake-presence.json": true, "result-wake-presence-not-now.json": true, "result-wake-presence-unknown.json": true,
 		// protocol 12: a driven session's connectors
 		"command-reload-selection.json": true,
+		// protocol 12: switching Remote Control (Spanwire #293, ADR 0034)
+		"acp-remote-control.json": true, "acp-remote-control-result.json": true,
 		// pairing (Spanwire #398), no new protocol
 		"pairing-request.json": true, "pairing-request-refused.json": true, "pairing-started.json": true, "pairing-limited.json": true,
 		"pairing-poll.json": true, "pairing-poll-pending.json": true, "pairing-poll-slow-down.json": true, "pairing-poll-approved.json": true,

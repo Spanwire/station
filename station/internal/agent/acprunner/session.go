@@ -193,8 +193,25 @@ func (s *session) settle(ctx context.Context, mode string, model *string, remote
 			return err
 		}
 	}
+	return s.remoteControl(ctx, remoteControl)
+}
+
+// SetRemoteControl switches Remote Control of the running session with the adapter's /remote-control prompt; what
+// the agent says to it is not relayed. The driver sends it only while no turn runs (RemoteControlByPrompt).
+func (s *session) SetRemoteControl(ctx context.Context, on bool) error {
+	s.quiet.Store(true)
+	defer s.quiet.Store(false)
+	return s.remoteControl(ctx, on)
+}
+
+// RemoteControlByPrompt is true: the adapter switches Remote Control with a prompt.
+func (s *session) RemoteControlByPrompt() bool { return true }
+
+// remoteControl sends /remote-control or /remote-control off as a prompt, quiet already.
+func (s *session) remoteControl(ctx context.Context, on bool) error {
+	id := s.ID()
 	command := "/remote-control off"
-	if remoteControl {
+	if on {
 		command = "/remote-control"
 	}
 	// The adapter may be starting Remote Control by itself right now (Claude Code's remoteControlAtStartup); it

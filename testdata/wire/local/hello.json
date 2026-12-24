@@ -11,7 +11,8 @@
     "allowBypass": false,
     "defaultMode": "auto",
     "roots": ["/home/you/projects"],
-    "stopIdleAfterMinutes": 60
+    "stopIdleAfterMinutes": 60,
+    "defaultRemoteControl": false
   },
   "limits": {
     "allowSlashCommands": true,

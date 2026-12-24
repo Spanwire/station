@@ -72,16 +72,8 @@ func (d *Driver) Reload(ctx context.Context, sessionID string, sel *wire.Selecti
 	}
 	d.mu.Lock()
 	l := d.live[sessionID]
-	busy := l != nil && (len(l.prompts) > 0 || len(l.requests) > 0)
-	key := ""
-	if l != nil {
-		key = l.sess.ProcKey()
-	}
 	d.mu.Unlock()
-	if !busy && l != nil && d.o.RunningAs != nil {
-		busy = d.o.RunningAs(ctx, d.pids(ctx)[key]).Busy
-	}
-	if busy {
+	if l != nil && d.busyNow(ctx, l) {
 		return fmt.Errorf("%w: the session is working on a turn or waits on a request; reload it once it is idle", agent.ErrRefused)
 	}
 	if sel != nil {
@@ -165,7 +157,7 @@ func (d *Driver) pids(ctx context.Context) map[string]int {
 func stoppedSession(e agent.Entry) wire.Session {
 	dr := &wire.Driven{Agent: e.Agent, Runner: e.Runner, Model: e.Model, Mode: e.Mode, Modes: modes(e.Modes), Requests: []wire.Request{},
 		Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason, ContinuedAs: e.ContinuedAs, ReachableAs: reachableAs(e),
-		Selection: selected(e.Selection)}
+		Selection: selected(e.Selection), RemoteControl: e.RemoteControl}
 	since := e.Created
 	if e.StoppedAt != nil {
 		since = *e.StoppedAt

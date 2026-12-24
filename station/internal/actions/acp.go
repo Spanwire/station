@@ -22,6 +22,8 @@ const (
 	MethodLoad   = "session/load"
 	MethodClose  = "session/close"
 	MethodDelete = "session/delete"
+	// MethodRemoteControl is Spanwire's ACP extension that switches a driven session's Remote Control (ADR 0034).
+	MethodRemoteControl = "_spanwire.app/remote_control"
 )
 
 // LoadLimit is how many entries a session/load replays at most, newest kept; LoadFlush how long it waits for what the
@@ -37,6 +39,11 @@ type acpDriven interface {
 	// a running agent, which answers it itself.
 	Deliver(ctx context.Context, sessionID string, raw json.RawMessage) (kept bool, err error)
 	Flush(ctx context.Context, sessionID string)
+}
+
+// remoteSwitcher switches a driven session's Remote Control, running or stopped (ADR 0034).
+type remoteSwitcher interface {
+	SetRemoteControl(ctx context.Context, p wire.RemoteControlParams) (wire.RemoteControlResult, error)
 }
 
 // ACP carries out one of Spanwire's ACP messages and returns what to post back, in order: nothing for a
@@ -84,6 +91,8 @@ func (a *Actions) acpRequest(ctx context.Context, m acp.Message, sessionID strin
 		return a.sessionLoad(ctx, m, sessionID)
 	case MethodClose, MethodDelete:
 		return a.sessionEnd(ctx, m, sessionID)
+	case MethodRemoteControl:
+		return a.remoteControl(ctx, m, sessionID)
 	case agent.MethodPrompt, agent.MethodSetMode, agent.MethodSetConfigOption:
 		// A running agent answers these itself; a stopped session takes a prompt by resuming, and keeps a mode or a
 		// model for its resume, which the station answers. What the driver did decides, not whether the session ran
@@ -162,8 +171,8 @@ func spanwireServer(servers []wire.MCPServer) (*wire.SessionMCP, error) {
 // its time, then answers the load. It waits a moment for what the session said so far to reach Spanwire, so the
 // transcript holds nothing the hub's relay gets later.
 func (a *Actions) sessionLoad(ctx context.Context, m acp.Message, sessionID string) ([]json.RawMessage, error) {
-	if !claude.ValidSessionID(sessionID) || !a.isDriven(sessionID) {
-		return nil, fmt.Errorf("%w: no driven session %s on this station", agent.ErrRefused, sessionID)
+	if err := a.drivenHere(sessionID); err != nil {
+		return nil, err
 	}
 	if d, ok := a.Driven.(acpDriven); ok {
 		fctx, cancel := context.WithTimeout(ctx, LoadFlush)
@@ -207,8 +216,8 @@ func (a *Actions) sessionLoad(ctx context.Context, m acp.Message, sessionID stri
 
 // sessionEnd stops (session/close) or removes (session/delete) a driven session.
 func (a *Actions) sessionEnd(ctx context.Context, m acp.Message, sessionID string) ([]json.RawMessage, error) {
-	if !claude.ValidSessionID(sessionID) || !a.isDriven(sessionID) {
-		return nil, fmt.Errorf("%w: no driven session %s on this station", agent.ErrRefused, sessionID)
+	if err := a.drivenHere(sessionID); err != nil {
+		return nil, err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -225,6 +234,38 @@ func (a *Actions) sessionEnd(ctx context.Context, m acp.Message, sessionID strin
 		return nil, err
 	}
 	return answer(m, json.RawMessage("{}")), nil
+}
+
+// remoteControl switches a driven session's Remote Control and answers the state that holds (ADR 0034).
+func (a *Actions) remoteControl(ctx context.Context, m acp.Message, sessionID string) ([]json.RawMessage, error) {
+	if err := a.drivenHere(sessionID); err != nil {
+		return nil, err
+	}
+	var p wire.RemoteControlParams
+	if err := json.Unmarshal(m.Params, &p); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", agent.ErrRefused, MethodRemoteControl, err)
+	}
+	s, ok := a.Driven.(remoteSwitcher)
+	if !ok {
+		return nil, errNotDriving
+	}
+	r, err := s.SetRemoteControl(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	result, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	return answer(m, result), nil
+}
+
+// drivenHere refuses a session id that names no driven session of this station.
+func (a *Actions) drivenHere(sessionID string) error {
+	if !claude.ValidSessionID(sessionID) || !a.isDriven(sessionID) {
+		return fmt.Errorf("%w: no driven session %s on this station", agent.ErrRefused, sessionID)
+	}
+	return nil
 }
 
 // answer is the response to m with result.

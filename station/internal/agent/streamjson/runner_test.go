@@ -164,3 +164,33 @@ func TestNoMCPWhereApproved(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// A running session's Remote Control switches with a control request at any time, no prompt (Spanwire #293).
+func TestStreamJSONSwitchesRemoteControl(t *testing.T) {
+	r, root, log := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s, err := r.Start(ctx, agent.StartSpec{Folder: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	sw, ok := s.(agent.RemoteSwitch)
+	if !ok || sw.RemoteControlByPrompt() {
+		t.Fatalf("switch %v, by prompt", ok)
+	}
+	if err := sw.SetRemoteControl(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		data, _ := os.ReadFile(log)
+		if strings.Contains(string(data), `"enabled":false,"subtype":"remote_control"`) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("sent %s", data)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}

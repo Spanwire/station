@@ -14,6 +14,7 @@
       "/home/you/projects"
     ],
     "stopIdleAfterMinutes": 60,
+    "defaultRemoteControl": false,
     "limits": {
       "allowSlashCommands": true,
       "allowBypass": false,
@@ -48,7 +49,8 @@
       "usage": null,
       "subagents": [],
       "stoppedReason": "cleared: goes on as devbox-5c1e",
-      "continuedAs": "5c1ea4ed-7a3b-4c2d-9e1f-0a6b2c3d4e5f"
+      "continuedAs": "5c1ea4ed-7a3b-4c2d-9e1f-0a6b2c3d4e5f",
+      "remoteControl": false
     },
     {
       "sessionId": "5c1ea4ed-7a3b-4c2d-9e1f-0a6b2c3d4e5f",
@@ -91,7 +93,8 @@
       "requests": [],
       "usage": null,
       "subagents": [],
-      "stoppedReason": ""
+      "stoppedReason": "",
+      "remoteControl": false
     }
   ],
   "leftovers": [

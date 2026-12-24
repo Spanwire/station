@@ -16,7 +16,8 @@ import "encoding/json"
 // Protocol 9 adds the idle stop (station #64, ADR 0021): stopIdleAfterMinutes in the station and in settings.
 // Protocol 10 adds a presence-only station's named sessions (#375, ADR 0077): it asks for their agents with
 // AgentRequest, and Spanwire wakes them by key (WakeKeyArgs).
-// Protocol 11 adds switching Remote Control (Spanwire #293).
+// Protocol 11 adds switching Remote Control (Spanwire #293); since protocol 12 that is Spanwire's ACP request
+// _spanwire.app/remote_control (ADR 0034).
 // Protocol 12 makes the wire to the hub plain ACP plus a control channel (Spanwire ADR 0082, ADR 0027): Spanwire's ACP
 // messages come as `acp` events on the command stream, the station posts a plain array of JSON-RPC messages to
 // PathACP without seq, and the driven start, acp, history and replay go from the hub's wire (the local door keeps
@@ -137,6 +138,9 @@ type DrivenStation struct {
 	DefaultMode        string   `json:"defaultMode"`  // the mode a start without one gets
 	// StopIdleAfterMinutes: a driven session idle this long is stopped; 0 never (protocol 9).
 	StopIdleAfterMinutes int `json:"stopIdleAfterMinutes"`
+	// DefaultRemoteControl: Spanwire starts a driven session with Remote Control when the person doesn't choose
+	// (protocol 12, ADR 0034); the station itself never applies it.
+	DefaultRemoteControl bool `json:"defaultRemoteControl"`
 	// Limits are the machine owner's: the settings command can't go beyond them.
 	Limits *StationLimits `json:"limits,omitempty"`
 	// Connectors and Plugins are what a driven session's selection may name (protocol 12, ADR 0020): only names,
@@ -181,6 +185,9 @@ type SettingsArgs struct {
 	Roots              []string `json:"roots,omitempty"`
 	// StopIdleAfterMinutes: 0 (never) to 10080 (protocol 9).
 	StopIdleAfterMinutes *int `json:"stopIdleAfterMinutes,omitempty"`
+	// DefaultRemoteControl: whether Spanwire starts driven sessions with Remote Control when the person doesn't
+	// choose (protocol 12, ADR 0034). No limit of the owner's holds it.
+	DefaultRemoteControl *bool `json:"defaultRemoteControl,omitempty"`
 }
 
 // StationSettings are what holds on a driven station: Spanwire's settings within the owner's limits.
@@ -191,6 +198,8 @@ type StationSettings struct {
 	Roots              []string `json:"roots"`
 	// StopIdleAfterMinutes: a driven session idle this long is stopped; 0 never (protocol 9).
 	StopIdleAfterMinutes int `json:"stopIdleAfterMinutes"`
+	// DefaultRemoteControl: new driven sessions start with Remote Control when the person doesn't choose (protocol 12, ADR 0034).
+	DefaultRemoteControl bool `json:"defaultRemoteControl"`
 }
 
 type Session struct {
@@ -233,6 +242,8 @@ type Driven struct {
 	// ReachableAs: the agent a presence-only station's session works as; only the door's list carries it (door
 	// protocol 3), and the hub client drops it.
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
+	// RemoteControl: whether the session is on claude.ai and in the Claude apps (protocol 12, ADR 0034).
+	RemoteControl bool `json:"remoteControl"`
 }
 
 type Mode struct {
@@ -365,6 +376,19 @@ type TakeOverArgs struct {
 	Mode          string      `json:"mode,omitempty"`
 	Model         *string     `json:"model"`
 	RemoteControl bool        `json:"remoteControl"`
+}
+
+// RemoteControlParams are the params of Spanwire's ACP request _spanwire.app/remote_control (protocol 12, ADR 0034),
+// which switches a driven session's Remote Control: on, it shows on claude.ai and in the Claude apps; off, Claude
+// Code ends its bridge session. The station keeps the choice, so a resume or a reload keeps it.
+type RemoteControlParams struct {
+	SessionID     string `json:"sessionId"`
+	RemoteControl bool   `json:"remoteControl"`
+}
+
+// RemoteControlResult is the request's result: the Remote Control that holds now.
+type RemoteControlResult struct {
+	RemoteControl bool `json:"remoteControl"`
 }
 
 // ACPArgs is one client→agent ACP message for a driven session; the station filters it again.

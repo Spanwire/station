@@ -62,6 +62,14 @@ type Session interface {
 	Pinner
 }
 
+// RemoteSwitch is a session whose Remote Control can be switched while its process runs (Spanwire #293).
+type RemoteSwitch interface {
+	// SetRemoteControl switches Remote Control on or off in the running agent.
+	SetRemoteControl(ctx context.Context, on bool) error
+	// RemoteControlByPrompt: the switch is a prompt, which can't join a running turn, so it waits for an idle session.
+	RemoteControlByPrompt() bool
+}
+
 // Pinner keeps process lines for a later Attach.
 type Pinner interface {
 	// Pin keeps the process line lineSeq for a later Attach, which hands it over first: it holds a request the

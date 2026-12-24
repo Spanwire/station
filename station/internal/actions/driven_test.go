@@ -382,7 +382,7 @@ func TestSettings(t *testing.T) {
 	if !r.OK || len(fd.got) != 1 || fd.got[0].AllowSlashCommands == nil || *fd.got[0].AllowSlashCommands {
 		t.Fatalf("%s, driver got %+v", resultJSON(t, r), fd.got)
 	}
-	if !sameJSON(string(resultOf(t, r)), `{"allowSlashCommands":false,"allowBypass":false,"defaultMode":"default","roots":["/srv"],"stopIdleAfterMinutes":0}`) {
+	if !sameJSON(string(resultOf(t, r)), `{"allowSlashCommands":false,"allowBypass":false,"defaultMode":"default","roots":["/srv"],"stopIdleAfterMinutes":0,"defaultRemoteControl":false}`) {
 		t.Fatalf("%s", resultJSON(t, r))
 	}
 	cmd.Args = json.RawMessage(`{"roots":"not a list"}`)
@@ -461,4 +461,52 @@ func (f *drivenFixture) selectionOf(t *testing.T) *wire.Selection {
 	}
 	t.Fatal("no driven session")
 	return nil
+}
+
+// remoteControlMessage is acp-remote-control.json switching Remote Control on or off.
+func (f *drivenFixture) remoteControlMessage(t *testing.T, on bool) json.RawMessage {
+	t.Helper()
+	var m map[string]any
+	fixture(t, "acp-remote-control.json", &m)
+	m["params"].(map[string]any)["remoteControl"] = on
+	data, _ := json.Marshal(m)
+	return data
+}
+
+// remoteControlOf is the fixtures' driven session's Remote Control, as the snapshot has it.
+func (f *drivenFixture) remoteControlOf(t *testing.T) bool {
+	t.Helper()
+	for _, s := range f.a.Driven.(*driver.Driver).Sessions(context.Background()) {
+		if s.SessionID == drivenID {
+			return s.RemoteControl
+		}
+	}
+	t.Fatal("no driven session")
+	return false
+}
+
+// _spanwire.app/remote_control switches a running session and a stopped one, answering the state that holds; a
+// session the station doesn't drive, or a station without a driver, refuses it (Spanwire #293, ADR 0034).
+func TestRemoteControlFromTheHub(t *testing.T) {
+	f := withDriver(t)
+	if out := decoded(t, newActions(&runtest.Fake{}).ACP(context.Background(), f.remoteControlMessage(t, true))); !refusedWith(out, "runs no driven sessions") {
+		t.Fatalf("without a driver: %v", out)
+	}
+	if out := f.acp(t, f.remoteControlMessage(t, true)); !refusedWith(out, "no driven session") {
+		t.Fatalf("before the start: %v", out)
+	}
+	f.startFixture(t)
+	out := f.acp(t, f.remoteControlMessage(t, true))
+	if len(out) != 1 || !reflect.DeepEqual(out[0]["result"], map[string]any{"remoteControl": true}) || !f.remoteControlOf(t) {
+		t.Fatalf("on while running: %v", out)
+	}
+	f.acp(t, f.fixtureMessage(t, "acp-session-close.json"))
+	out = f.acp(t, f.fixtureMessage(t, "acp-remote-control.json"))
+	if len(out) != 1 || !reflect.DeepEqual(out[0]["result"], map[string]any{"remoteControl": false}) || f.remoteControlOf(t) {
+		t.Fatalf("off while stopped: %v", out)
+	}
+	bad := json.RawMessage(`{"jsonrpc":"2.0","id":"x","method":"_spanwire.app/remote_control","params":{"sessionId":"` + drivenID + `","remoteControl":"yes"}}`)
+	if out := f.acp(t, bad); !refusedWith(out, "_spanwire.app/remote_control") {
+		t.Fatalf("bad params: %v", out)
+	}
 }
