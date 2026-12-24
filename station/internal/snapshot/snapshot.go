@@ -168,7 +168,11 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 			found = []wire.Clone{}
 		}
 
-		st, reason := state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: !a.Running(), Transcript: trp, Clones: found, Missing: missing}, now, doneAfter)
+		var jobs []claude.Job
+		if trp != nil && a.Running() {
+			jobs = b.tasks.Jobs(path, a.StartedAt(), now)
+		}
+		st, reason := state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: !a.Running(), Transcript: trp, Clones: found, Missing: missing, Jobs: jobs}, now, doneAfter)
 		kind := a.Kind
 		if kind != "background" {
 			kind = "interactive"
@@ -269,15 +273,21 @@ func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.
 		}
 	}
 	var trp *claude.Transcript
+	var jobs []claude.Job
 	if err == nil {
 		trp = &tr
+		if procsErr == nil && s.Pid > 0 {
+			if sf, ok := claude.RunningAs(claude.SessionsDir(b.Claude.ConfigDir), procs, s.Pid); ok {
+				jobs = b.tasks.Jobs(path, sf.StartedAt(), now)
+			}
+		}
 	}
-	s.State, s.StateReason = drivenState(s, trp, missing, now, doneAfter)
+	s.State, s.StateReason = drivenState(s, trp, jobs, missing, now, doneAfter)
 	return s
 }
 
 // drivenState is a driven session's state: derived as any session's, or needs-you while it waits on a request.
-func drivenState(s wire.Session, tr *claude.Transcript, missing []string, now time.Time, doneAfter time.Duration) (wire.State, string) {
+func drivenState(s wire.Session, tr *claude.Transcript, jobs []claude.Job, missing []string, now time.Time, doneAfter time.Duration) (wire.State, string) {
 	if s.Status == "waiting" && s.Driven != nil && len(s.Requests) > 0 {
 		r := s.Requests[0]
 		if r.Kind == "permission" {
@@ -290,7 +300,7 @@ func drivenState(s wire.Session, tr *claude.Transcript, missing []string, now ti
 	if s.Status == "working" {
 		status = "busy"
 	}
-	return state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: s.Status == "stopped", Transcript: tr, Clones: s.Clones, Missing: missing}, now, doneAfter)
+	return state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: s.Status == "stopped", Transcript: tr, Clones: s.Clones, Missing: missing, Jobs: jobs}, now, doneAfter)
 }
 
 // transcript reads a transcript again only when its size or modification time changed.

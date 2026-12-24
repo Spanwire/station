@@ -18,12 +18,13 @@ type Inputs struct {
 	Stopped     bool               // a background session without a process: stopped, or finished
 	Transcript  *claude.Transcript // nil when it could not be read
 	Clones      []wire.Clone
-	Missing     []string // sources that failed for this session, each "<source>: <error>"
+	Missing     []string     // sources that failed for this session, each "<source>: <error>"
+	Jobs        []claude.Job // background work it started and waits on (#29), oldest first
 }
 
 // Derive returns the session's state and the reason, for a person. Precedence, top first:
 // working (busy); unknown (a source failed: never done on partial knowledge); needs_you (Claude asked something);
-// unsaved (a clone has changes, unpushed commits or stashes); pr_open; done (idle at least doneAfter);
+// working (idle, but waiting on background work it started: a command, an agent, a monitor or a wake-up; #29); unsaved (a clone has changes, unpushed commits or stashes); pr_open; done (idle at least doneAfter);
 // otherwise needs_you, because Claude answered recently and the user may still be reading.
 func Derive(in Inputs, now time.Time, doneAfter time.Duration) (wire.State, string) {
 	if in.Status == "busy" {
@@ -46,6 +47,9 @@ func Derive(in Inputs, now time.Time, doneAfter time.Duration) (wire.State, stri
 		return wire.NeedsYou, "asked to approve a plan " + duration(now.Sub(since)) + " ago"
 	case claude.MoveToolRunning: // idle with a tool call open: Claude waits for a permission prompt
 		return wire.NeedsYou, fmt.Sprintf("asked for permission to use %s %s ago", in.Transcript.Tool, duration(now.Sub(since)))
+	}
+	if len(in.Jobs) > 0 && !in.Stopped { // a stopped session's jobs ended with its process
+		return wire.Working, waiting(in.Jobs, now)
 	}
 	if reason := unsaved(in.Clones); reason != "" {
 		return wire.Unsaved, reason
@@ -71,6 +75,32 @@ func Derive(in Inputs, now time.Time, doneAfter time.Duration) (wire.State, stri
 		return wire.NeedsYou, "stopped just now"
 	}
 	return wire.NeedsYou, "idle for under a minute"
+}
+
+// waiting says what background work a session waits on: the first job that isn't a wake-up, else the wake-up.
+func waiting(jobs []claude.Job, now time.Time) string {
+	first := jobs[0]
+	for _, j := range jobs {
+		if j.Kind != claude.JobWakeup {
+			first = j
+			break
+		}
+	}
+	var reason string
+	if first.Kind == claude.JobWakeup {
+		reason = "wakes itself up in " + duration(first.Until.Sub(now))
+	} else {
+		noun := map[claude.JobKind]string{claude.JobCommand: "background command", claude.JobAgent: "background agent", claude.JobMonitor: "monitor"}[first.Kind]
+		reason = "waiting on its " + noun
+		if first.Description != "" {
+			reason += fmt.Sprintf(" %q", first.Description)
+		}
+		reason += " for " + duration(now.Sub(first.StartedAt))
+	}
+	if len(jobs) > 1 {
+		reason += "; and " + count(len(jobs)-1, "more job")
+	}
+	return reason
 }
 
 func unsaved(clones []wire.Clone) string {
