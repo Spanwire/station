@@ -16,8 +16,9 @@ type rpc struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
+		Code    int          `json:"code"`
+		Message string       `json:"message"`
+		Data    *RefusalData `json:"data,omitempty"`
 	} `json:"error,omitempty"`
 }
 
@@ -62,6 +63,11 @@ func TestProtocol12Messages(t *testing.T) {
 	strict(t, fixture(t, "acp-refused.json"), &refused)
 	if refused.Error == nil || refused.Error.Code != RefusedCode || !strings.HasPrefix(refused.Error.Message, "refused: ") {
 		t.Fatalf("refused %+v", refused)
+	}
+	var outside rpc
+	strict(t, fixture(t, "acp-refused-outside.json"), &outside)
+	if outside.Error == nil || outside.Error.Code != RefusedCode || outside.Error.Data == nil || outside.Error.Data.Code != RefusalOutside {
+		t.Fatalf("outside %+v", outside)
 	}
 	var ok rpc
 	strict(t, fixture(t, "acp-ok.json"), &ok)

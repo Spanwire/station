@@ -245,9 +245,30 @@ func refusal(m acp.Message, err error) []json.RawMessage {
 	if !errors.Is(err, agent.ErrRefused) {
 		text = "refused: " + text
 	}
-	b, merr := acp.ErrorResponse(m.ID, wire.RefusedCode, text).Marshal()
+	resp := acp.ErrorResponse(m.ID, wire.RefusedCode, text)
+	if code := refusalCode(m, err); code != "" {
+		resp.Error.Data, _ = json.Marshal(wire.RefusalData{Code: code})
+	}
+	b, merr := resp.Marshal()
 	if merr != nil {
 		return nil
 	}
 	return []json.RawMessage{b}
+}
+
+// refusalCode is the code a refusal of m carries (Spanwire #423): only a driven start's folder has one, outside the
+// roots, a file or missing; "" for every other refusal.
+func refusalCode(m acp.Message, err error) string {
+	if m.Method != MethodNew {
+		return ""
+	}
+	switch {
+	case errors.Is(err, agent.ErrOutside):
+		return wire.RefusalOutside
+	case errors.Is(err, agent.ErrNotFolder):
+		return wire.RefusalNotFolder
+	case errors.Is(err, agent.ErrMissing):
+		return wire.RefusalMissing
+	}
+	return ""
 }

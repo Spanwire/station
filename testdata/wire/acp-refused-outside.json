@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": "sw-4c2e8f1a-7d3b-4a96-b0e5-2f9c1d6a8e73",
+  "error": {
+    "code": -32000,
+    "message": "refused: /home/you/elsewhere is not in one of the station's folders (/home/you/projects). Only the person at this machine can allow it, there, with `spanwire station folder add /home/you/elsewhere`, which asks them to confirm",
+    "data": { "code": "outside" }
+  }
+}
