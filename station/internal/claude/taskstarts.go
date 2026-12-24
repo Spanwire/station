@@ -35,6 +35,9 @@ type scanned struct {
 	// the last titles the transcript gave the session (#37): customTitle when the person renamed it, aiTitle the one
 	// Claude Code made up; Claude Code writes them again and again as the conversation goes on
 	custom, ai string
+	// background work (#29): the main conversation's tool calls without a result yet, and the jobs started and not ended
+	calls   map[string]call
+	running map[string]Job
 }
 
 // Starts lists the tasks started in the transcript at path and in its subagents' transcripts (<path without .jsonl>/subagents/*.jsonl).
@@ -108,6 +111,7 @@ func (st *scanned) scan(path string) error {
 		if bytes.Contains(line, titleMarker) {
 			st.title(line)
 		}
+		st.jobs(line)
 	}
 	st.offset += int64(end + 1)
 	return nil

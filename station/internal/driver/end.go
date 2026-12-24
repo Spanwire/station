@@ -44,9 +44,17 @@ func (d *Driver) ended(id string, l *live) {
 	d.failPrompts(id, l, reason)
 	seq, mode, model := l.seq, l.mode, l.model
 	d.mu.Unlock()
+	var origin, branch string
+	var isCheckout bool
+	if e, ok := d.entry(id); ok {
+		origin, branch, isCheckout = d.checkout(e.Folder)
+	}
 	stoppedAt := d.o.Now().UTC()
 	if _, err := d.o.Registry.Update(id, func(e *agent.Entry) {
 		e.Stopped, e.StoppedReason, e.StoppedAt = true, reason, &stoppedAt
+		if isCheckout { // a folder gone or no checkout keeps what was read before
+			e.Origin, e.Branch = origin, branch
+		}
 		e.Seq, e.LineSeq, e.Mode, e.Model = seq, 0, mode, model
 		e.ProcKey = ""
 	}); err != nil && !errors.Is(err, agent.ErrNoEntry) {

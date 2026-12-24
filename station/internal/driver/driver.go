@@ -19,6 +19,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/connectors"
+	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -100,9 +101,13 @@ type Options struct {
 	Connectors *connectors.Config
 	// KeepPlugins are plugin ids a session keeps on even with the selection "none", with their servers.
 	KeepPlugins []string
-	Changed     func() // called when the snapshot would change
-	Log         *slog.Logger
-	Now         func() time.Time
+	// Git is the git command (default "git") and Run what runs it (default run.Exec): a stopping session's folder is
+	// read for its origin and branch, and a resumed one whose folder is gone is cloned again (ADR 0032).
+	Git     string
+	Run     run.Runner
+	Changed func() // called when the snapshot would change
+	Log     *slog.Logger
+	Now     func() time.Time
 }
 
 // Driver runs the driven sessions. Safe for concurrent use.
@@ -216,6 +221,12 @@ func New(o Options) *Driver {
 	}
 	if o.LiveRoots == nil {
 		o.LiveRoots = agent.NewRoots(o.Roots)
+	}
+	if o.Git == "" {
+		o.Git = "git"
+	}
+	if o.Run == nil {
+		o.Run = run.Exec{}
 	}
 	if o.AddFolder == "" {
 		o.AddFolder = "station folder add"
