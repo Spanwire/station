@@ -184,17 +184,16 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 	return wire.Snapshot{Station: station, Sessions: sessions, Leftovers: leftovers, Sources: sources, At: Timestamp(now)}
 }
 
-// ofDriven reports whether a listed session's process is a driven session's, or under one (the ACP adapter runs
-// Claude Code as its child): after /clear it runs as another session until the station has gone on with that one
-// (ADR 0015), and is not shown twice meanwhile.
-// running is what a session file says about a running session, else what claude agents does. ok is false for a
-// session a program runs through the Agent SDK: another station on this machine drives it (it shares this Claude
-// configuration folder) and reports it, and no station could take it over (#67).
+// running is what the snapshot shows of a listed session's process: its status, name, Remote Control, tmux pane and
+// since when it runs.
 type running struct {
 	status, name, remote, pane string
 	since                      time.Time
 }
 
+// running is what a session file says about a running session, else what claude agents does. ok is false for a
+// session a program runs through the Agent SDK: another station on this machine drives it (it shares this Claude
+// configuration folder) and reports it, and no station could take it over (#67).
 func (b *Builder) running(a claude.Agent, miss func(string, error)) (r running, ok bool) {
 	r = running{status: a.Status, since: a.StartedAt(), name: a.Name}
 	if !a.Running() {
@@ -259,6 +258,9 @@ func (b *Builder) clonesOf(ctx context.Context, a claude.Agent, started []claude
 	return found
 }
 
+// ofDriven reports whether a listed session's process is a driven session's, or under one (the ACP adapter runs
+// Claude Code as its child): after /clear it runs as another session until the station has gone on with that one
+// (ADR 0015), and is not shown twice meanwhile.
 func ofDriven(a claude.Agent, driven []wire.Session, procs proc.Table) bool {
 	if a.Pid <= 0 {
 		return false
