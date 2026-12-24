@@ -35,29 +35,20 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err != nil {
 		return wire.StartResult{}, err
 	}
-	agentName, key, reason := "", "", ""
-	if d.o.Named != nil && a.Agent != "" && a.MCP == nil {
-		release, err := d.claimAgent(a.Agent)
-		if err != nil {
-			return wire.StartResult{}, err
-		}
-		defer release()
-		agentName, key = a.Agent, newKey()
-		var keep bool
-		a.MCP, reason, keep = d.namedAgent(ctx, agentName, key)
-		if !keep {
-			key = ""
-		}
+	named, release, err := d.startNamed(ctx, &a)
+	if err != nil {
+		return wire.StartResult{}, err
 	}
+	defer release()
 	sess, err := runner.Start(ctx, agent.StartSpec{Name: a.Name, Folder: folder, Mode: mode, Model: a.Model, Prompt: a.Prompt, MCP: a.MCP, RemoteControl: a.RemoteControl,
-		AgentName: agentName, Settings: settings})
+		AgentName: named.name, Settings: settings})
 	if err != nil {
 		return wire.StartResult{}, err
 	}
 	dir, _ := agent.CheckFolder(folder, d.roots.Get())
 	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1,
-		AgentName: agentName, Key: key, AgentReason: reason, Selection: kept(a.Selection)}
+		AgentName: named.name, Key: named.key, AgentReason: named.reason, Selection: kept(a.Selection)}
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)
 		return wire.StartResult{}, err
@@ -70,6 +61,30 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	}
 	d.o.Changed()
 	return wire.StartResult{ShortID: e.SessionID[:8], Name: a.Name, SessionID: e.SessionID, ReachableAs: reachableAs(e)}, nil
+}
+
+// namedStart is what a start of a presence station's named session gets: its agent's name, the key it keeps, and why
+// it has no agent of its own when it hasn't.
+type namedStart struct{ name, key, reason string }
+
+// startNamed claims the agent a start names on a presence station and fills a's Spanwire MCP server with it; release
+// gives the claim back once the session is in the registry. A start that names none, or brings its own MCP server,
+// gets nothing.
+func (d *Driver) startNamed(ctx context.Context, a *wire.StartArgs) (namedStart, func(), error) {
+	if d.o.Named == nil || a.Agent == "" || a.MCP != nil {
+		return namedStart{}, func() {}, nil
+	}
+	release, err := d.claimAgent(a.Agent)
+	if err != nil {
+		return namedStart{}, nil, err
+	}
+	n := namedStart{name: a.Agent, key: newKey()}
+	var keep bool
+	a.MCP, n.reason, keep = d.namedAgent(ctx, n.name, n.key)
+	if !keep {
+		n.key = ""
+	}
+	return n, release, nil
 }
 
 // checkStart holds a start to the settings: its first prompt, its mode (the default mode when it names none) and

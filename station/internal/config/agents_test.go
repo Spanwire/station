@@ -21,7 +21,11 @@ func TestQwenCodeCheck(t *testing.T) {
 			t.Errorf("%+v: %v", q, err)
 		}
 	}
-	with := func(f func(*QwenCode)) QwenCode { q := qwen; f(&q); return q }
+	with := func(f func(*QwenCode)) QwenCode {
+		q := qwen
+		f(&q)
+		return q
+	}
 	bad := map[string]QwenCode{
 		"relative command": with(func(q *QwenCode) { q.Command = "qwen" }),
 		"no command":       with(func(q *QwenCode) { q.Command = "" }),

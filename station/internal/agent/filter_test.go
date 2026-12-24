@@ -243,9 +243,11 @@ func TestRefusedOptions(t *testing.T) {
 	answer := func(option string) acp.Message {
 		return msg(t, `{"jsonrpc":"2.0","id":44,"result":{"outcome":{"outcome":"selected","optionId":"`+option+`"}}}`)
 	}
+	opened := []pending{{"44": req}, {"44": stripped}}
 	for _, o := range RefusedOptions {
-		for _, open := range []pending{{"44": req}, {"44": stripped}} {
-			if _, err := (Filter{AllowBypass: true}).Inbound(answer(o), sid, open); !errors.Is(err, ErrRefused) {
+		for _, open := range opened {
+			_, err := (Filter{AllowBypass: true}).Inbound(answer(o), sid, open)
+			if !errors.Is(err, ErrRefused) {
 				t.Errorf("%s relayed: %v", o, err)
 			}
 		}

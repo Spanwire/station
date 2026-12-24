@@ -14,18 +14,7 @@ import (
 // agreeAgent replaces the person's confirmation and the session check for a test: yes or no, inside a session or not.
 func agreeAgent(t *testing.T, yes, inside bool) *[]string {
 	t.Helper()
-	var asked []string
-	c, s := confirmAgent, inSession
-	confirmAgent = func(name, what string) error {
-		asked = append(asked, name+" "+what)
-		if !yes {
-			return errors.New("not set up")
-		}
-		return nil
-	}
-	inSession = func() bool { return inside }
-	t.Cleanup(func() { confirmAgent, inSession = c, s })
-	return &asked
+	return stubConfirm(t, &confirmAgent, "not set up", yes, inside)
 }
 
 func runAgent(args ...string) (string, error) {
@@ -65,8 +54,10 @@ func TestQwenSetting(t *testing.T) {
 	if _, err = qwenSetting("other", "http://h/v1", "m", "", look); err == nil || !strings.Contains(err.Error(), "not on PATH") {
 		t.Fatalf("missing command: %v", err)
 	}
-	for _, args := range [][2]string{{"", "m"}, {"http://h/v1", ""}} {
-		if _, err := qwenSetting("", args[0], args[1], "", look); err == nil {
+	incomplete := [][2]string{{"", "m"}, {"http://h/v1", ""}}
+	for _, args := range incomplete {
+		_, err := qwenSetting("", args[0], args[1], "", look)
+		if err == nil {
 			t.Errorf("%v accepted", args)
 		}
 	}
@@ -118,8 +109,10 @@ func TestAgentCommands(t *testing.T) {
 	if out, _ := runAgent("list", "--name", "work"); strings.Contains(out, "qwen-code") {
 		t.Fatalf("list after off: %q", out)
 	}
-	for _, args := range [][]string{{}, {"codex", "--name", "work"}, {"list", "extra", "--name", "work"}, {"list", "--bogus"}} {
-		if _, err := runAgent(args...); err == nil || strings.Contains(err.Error(), "\n") {
+	wrong := [][]string{{}, {"codex", "--name", "work"}, {"list", "extra", "--name", "work"}, {"list", "--bogus"}}
+	for _, args := range wrong {
+		_, err := runAgent(args...)
+		if err == nil || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%v: %v, want an error on one line", args, err)
 		}
 	}

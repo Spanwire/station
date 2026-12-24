@@ -70,26 +70,36 @@ func agentCmd(args []string, out io.Writer) error {
 		return errAgentInSession
 	}
 	if *off {
-		if err := config.SetQwenCode(*cfgPath, home(), nil); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "removed Qwen Code; the station offers it no more once its service %s restarts\n", service.Name(*name))
-		return nil
+		return removeQwen(*name, *cfgPath, out)
 	}
-	q, err := qwenSetting(*command, *url, *model, os.Getenv(QwenKeyEnv), exec.LookPath)
+	return setQwen(*name, *cfgPath, *command, *url, *model, out)
+}
+
+// removeQwen takes Qwen Code out of the configuration at cfgPath.
+func removeQwen(name, cfgPath string, out io.Writer) error {
+	if err := config.SetQwenCode(cfgPath, home(), nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "removed Qwen Code; the station offers it no more once its service %s restarts\n", service.Name(name))
+	return nil
+}
+
+// setQwen sets Qwen Code up in the configuration at cfgPath, once the person at the machine confirmed it.
+func setQwen(name, cfgPath, command, url, model string, out io.Writer) error {
+	q, err := qwenSetting(command, url, model, os.Getenv(QwenKeyEnv), exec.LookPath)
 	if err != nil {
 		return err
 	}
 	if err := q.Check(); err != nil {
 		return err
 	}
-	if err := confirmAgent(*name, "Qwen Code ("+q.Command+"), which sends their code to "+q.BaseURL+" (model "+q.Model+")"); err != nil {
+	if err := confirmAgent(name, "Qwen Code ("+q.Command+"), which sends their code to "+q.BaseURL+" (model "+q.Model+")"); err != nil {
 		return err
 	}
-	if err := config.SetQwenCode(*cfgPath, home(), q); err != nil {
+	if err := config.SetQwenCode(cfgPath, home(), q); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "set up Qwen Code with %s at %s; the station offers it once its service %s restarts (station install again drops it unless you pass --qwen-code-url)\n", q.Model, q.BaseURL, service.Name(*name))
+	fmt.Fprintf(out, "set up Qwen Code with %s at %s; the station offers it once its service %s restarts (station install again drops it unless you pass --qwen-code-url)\n", q.Model, q.BaseURL, service.Name(name))
 	return nil
 }
 

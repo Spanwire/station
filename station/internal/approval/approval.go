@@ -49,57 +49,69 @@ type Request struct {
 
 // Reason is the request as the person reads it, in full: the Touch ID dialog's text after "station is trying to".
 func (r Request) Reason() string {
-	var b strings.Builder
 	switch r.Kind {
 	case Send:
-		to := make([]string, len(r.To))
-		for i, name := range r.To {
-			to[i] = escape(name)
-		}
-		fmt.Fprintf(&b, "send a message from %s to %s", escape(r.Agent), strings.Join(to, ", "))
-		if r.Person != "" {
-			fmt.Fprintf(&b, " of %s", quote(r.Person))
-		}
-		if r.Space != "" {
-			fmt.Fprintf(&b, " in workspace %s", quote(r.Space))
-		}
-		if r.InReplyTo != "" {
-			fmt.Fprintf(&b, " in reply to %s", escape(r.InReplyTo))
-		}
-		fmt.Fprintf(&b, ": %s", quote(r.Text))
-		if len(r.Metadata) > 0 && string(r.Metadata) != "null" && string(r.Metadata) != "{}" {
-			// compact and quoted, like the text: a line break in it can't push the rest out of the dialog
-			var c bytes.Buffer
-			if json.Compact(&c, r.Metadata) != nil {
-				c.Reset()
-				c.Write(r.Metadata)
-			}
-			fmt.Fprintf(&b, " with metadata %s", quote(c.String()))
-		}
+		return r.sendReason()
 	case Widen:
 		if r.Station == "" {
-			fmt.Fprintf(&b, "add %s to this station's folders, where sessions started through Spanwire may work", quote(r.Text))
-		} else {
-			fmt.Fprintf(&b, "add %s to the folders of station %s, where sessions started through Spanwire may work", quote(r.Text), escape(r.Station))
+			return fmt.Sprintf("add %s to this station's folders, where sessions started through Spanwire may work", quote(r.Text))
 		}
+		return fmt.Sprintf("add %s to the folders of station %s, where sessions started through Spanwire may work", quote(r.Text), escape(r.Station))
 	case Folder:
-		fmt.Fprintf(&b, "start a session in %s and add it to this station's folders", quote(r.Text))
+		return fmt.Sprintf("start a session in %s and add it to this station's folders", quote(r.Text))
 	case Agent:
 		station := "this station's"
 		if r.Station != "" {
 			station = "station " + escape(r.Station) + "'s"
 		}
-		fmt.Fprintf(&b, "let %s sessions run %s", station, quote(r.Text))
+		return fmt.Sprintf("let %s sessions run %s", station, quote(r.Text))
 	case Search:
-		fmt.Fprintf(&b, "search %s's messages for %s", escape(r.Agent), quote(r.Text))
-		keys := make([]string, 0, len(r.Filters))
-		for k := range r.Filters {
-			keys = append(keys, k)
+		return r.searchReason()
+	}
+	return ""
+}
+
+// sendReason is a Send's Reason: from whom to whom, where, and the text and metadata quoted.
+func (r Request) sendReason() string {
+	var b strings.Builder
+	to := make([]string, len(r.To))
+	for i, name := range r.To {
+		to[i] = escape(name)
+	}
+	fmt.Fprintf(&b, "send a message from %s to %s", escape(r.Agent), strings.Join(to, ", "))
+	if r.Person != "" {
+		fmt.Fprintf(&b, " of %s", quote(r.Person))
+	}
+	if r.Space != "" {
+		fmt.Fprintf(&b, " in workspace %s", quote(r.Space))
+	}
+	if r.InReplyTo != "" {
+		fmt.Fprintf(&b, " in reply to %s", escape(r.InReplyTo))
+	}
+	fmt.Fprintf(&b, ": %s", quote(r.Text))
+	if len(r.Metadata) > 0 && string(r.Metadata) != "null" && string(r.Metadata) != "{}" {
+		// compact and quoted, like the text: a line break in it can't push the rest out of the dialog
+		var c bytes.Buffer
+		if json.Compact(&c, r.Metadata) != nil {
+			c.Reset()
+			c.Write(r.Metadata)
 		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			fmt.Fprintf(&b, ", %s %s", escape(k), quote(r.Filters[k]))
-		}
+		fmt.Fprintf(&b, " with metadata %s", quote(c.String()))
+	}
+	return b.String()
+}
+
+// searchReason is a Search's Reason: whose messages, the query and the filters, in a fixed order.
+func (r Request) searchReason() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "search %s's messages for %s", escape(r.Agent), quote(r.Text))
+	keys := make([]string, 0, len(r.Filters))
+	for k := range r.Filters {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(&b, ", %s %s", escape(k), quote(r.Filters[k]))
 	}
 	return b.String()
 }
