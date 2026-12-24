@@ -136,6 +136,7 @@ func TestStreamRefusesDoorOnly(t *testing.T) {
 		sendCommand(w, `{"id":"d1","action":"start","args":{"driven":true,"mode":"default"}}`)
 		sendCommand(w, `{"id":"p1","action":"approve","args":{}}`)
 		sendCommand(w, `{"id":"p2","action":"refuse","args":{}}`)
+		sendCommand(w, `{"id":"u1","action":"some_new_door_action","args":{}}`)
 		sendCommand(w, `{"id":"b1","action":"start","args":{"prompt":"p"}}`)
 		sendCommand(w, `{"id":"b2","action":"start","args":{"prompt":"p","driven":false}}`)
 		<-r.Context().Done()
@@ -153,7 +154,7 @@ func TestStreamRefusesDoorOnly(t *testing.T) {
 			got = append(got, cmd.ID)
 		}, nil)
 	}()
-	refused := []string{"a1", "h1", "r1", "d1", "p1", "p2"}
+	refused := []string{"a1", "h1", "r1", "d1", "p1", "p2", "u1"}
 	waitFor(t, "the refusals", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
