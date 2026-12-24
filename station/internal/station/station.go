@@ -138,7 +138,7 @@ func runBounded(ctx context.Context, b wire.Boundary, l *Loop, log *slog.Logger)
 }
 
 // usagePoller reads the usage of the Claude login the station's sessions run under, nudging the loop when it changes.
-// Only a connected station reads it: a presence-only or local one sends no snapshot, so nothing of it (V13, ADR 0031).
+// Only a connected station reads it: a presence-only or local one sends no snapshot, so nothing of it (V13, ADR 0033).
 func usagePoller(cfg config.Config, version string, changed func(), log *slog.Logger) *usage.Poller {
 	if cfg.Bound() != wire.Connected {
 		return nil

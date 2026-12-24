@@ -1,4 +1,4 @@
-// Package usage reads how much of the station's Claude login's limits is used (Spanwire #425, ADR 0031): the 5-hour
+// Package usage reads how much of the station's Claude login's limits is used (Spanwire #425, ADR 0033): the 5-hour
 // and 7-day figures Claude Code's /usage shows, from Anthropic's usage endpoint, with the login's own sign-in.
 //
 // The token is read on the machine and sent only to Anthropic, in a header: never into a file, a log, an error or the

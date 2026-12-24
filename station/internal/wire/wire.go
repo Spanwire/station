@@ -106,7 +106,7 @@ type Station struct {
 	Version          string `json:"version"`
 	StartDir         string `json:"startDir"`
 	DoneAfterMinutes int    `json:"doneAfterMinutes"`
-	// ClaudeUsage is how much of the station's Claude login's limits is used (Spanwire #425, ADR 0031); nil when there
+	// ClaudeUsage is how much of the station's Claude login's limits is used (Spanwire #425, ADR 0033); nil when there
 	// is nothing to report. Only a connected station reads and sends it.
 	ClaudeUsage    *ClaudeUsage `json:"claudeUsage,omitempty"`
 	*DrivenStation              // protocol 4; absent from an older station's snapshot
