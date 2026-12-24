@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,12 @@ import (
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/run/runtest"
 )
+
+// withUser is the test origin https://github.com/o/r.git with a user and password in it, as a clone with a token has.
+func withUser(user, password string) string {
+	u := url.URL{Scheme: "https", User: url.UserPassword(user, password), Host: "github.com", Path: "/o/r.git"}
+	return u.String()
+}
 
 // gitFake answers git as a checkout of origin on branch does; clone runs clone (nil: every clone fails).
 func gitFake(origin, branch string, clone func(c run.Cmd) bool) *runtest.Fake {
@@ -60,7 +67,7 @@ func startStopped(t *testing.T, f *fixture, rel string) (id, dir string) {
 
 // A session that stops keeps its folder's origin, without the user and token the URL carried, and its branch.
 func TestStopRecordsOriginAndBranch(t *testing.T) {
-	fake := gitFake("https://someone:sw_NotARealToken@github.com/o/r.git", "feature", nil)
+	fake := gitFake(withUser("someone", "sw_NotARealToken"), "feature", nil)
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Run = fake })
 	id, _ := startStopped(t, f, "clone")
 	e, _ := f.d.entry(id)
@@ -147,7 +154,10 @@ func onlyFolder(t *testing.T, dir string) {
 // Nothing is made outside the station's folders, also not through a link in a root that points out of it, and an
 // origin or branch that would be an option is never passed to git.
 func TestRecreateOnlyInsideRoots(t *testing.T) {
-	fake := gitFake("", "", func(run.Cmd) bool { t.Error("cloned"); return false })
+	fake := gitFake("", "", func(run.Cmd) bool {
+		t.Error("cloned")
+		return false
+	})
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Run = fake })
 	outside := newFolder(t)
 	if err := os.Symlink(outside, filepath.Join(f.root, "link")); err != nil {
@@ -162,7 +172,11 @@ func TestRecreateOnlyInsideRoots(t *testing.T) {
 			t.Fatalf("%s: made outside the roots", folder)
 		}
 	}
-	for _, e := range []agent.Entry{{Folder: filepath.Join(f.root, "a"), Origin: "--upload-pack=touch /tmp/x"}, {Folder: filepath.Join(f.root, "b"), Origin: "ext::sh -c touch% /tmp/x"}} {
+	options := []agent.Entry{
+		{Folder: filepath.Join(f.root, "a"), Origin: "--upload-pack=touch /tmp/x"},
+		{Folder: filepath.Join(f.root, "b"), Origin: "ext::sh -c touch% /tmp/x"},
+	}
+	for _, e := range options {
 		if err := f.d.recreateFolder(context.Background(), e); err != nil {
 			t.Fatal(err)
 		}
@@ -177,11 +191,11 @@ func TestRecreateOnlyInsideRoots(t *testing.T) {
 
 func TestWithoutUserinfo(t *testing.T) {
 	for in, want := range map[string]string{
-		"https://user:sw_tok@github.com/o/r.git": "https://github.com/o/r.git",
-		"https://github.com/o/r.git":             "https://github.com/o/r.git",
-		"ssh://git@host:22/o/r.git":              "ssh://host:22/o/r.git",
-		"git@github.com:o/r.git":                 "git@github.com:o/r.git",
-		"/srv/repos/r.git":                       "/srv/repos/r.git",
+		withUser("user", "sw_tok"):   "https://github.com/o/r.git",
+		"https://github.com/o/r.git": "https://github.com/o/r.git",
+		"ssh://git@host:22/o/r.git":  "ssh://host:22/o/r.git",
+		"git@github.com:o/r.git":     "git@github.com:o/r.git",
+		"/srv/repos/r.git":           "/srv/repos/r.git",
 	} {
 		if got := withoutUserinfo(in); got != want {
 			t.Errorf("%s: %s, want %s", in, got, want)
