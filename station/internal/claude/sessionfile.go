@@ -20,6 +20,7 @@ type SessionFile struct {
 	Kind              string `json:"kind"` // "interactive" or "bg"
 	Name              string `json:"name"`
 	Status            string `json:"status"`
+	StartedAtMs       int64  `json:"startedAt"` // when the process started
 	StatusUpdatedAtMs int64  `json:"statusUpdatedAt"`
 	BridgeSessionID   string `json:"bridgeSessionId"` // session_…, set while Remote Control is on
 	Tmux              string `json:"tmux"`            // pane of an interactive session in tmux: "<session>:@<window>.%<pane>"
@@ -36,6 +37,9 @@ func (s SessionFile) Busy() bool { return s.Status != "" && s.Status != "idle" }
 
 // StatusSince is when the session became busy or idle.
 func (s SessionFile) StatusSince() time.Time { return time.UnixMilli(s.StatusUpdatedAtMs).UTC() }
+
+// StartedAt is when the process started: background work started before it died with an earlier process.
+func (s SessionFile) StartedAt() time.Time { return time.UnixMilli(s.StartedAtMs).UTC() }
 
 // RemoteURL is the claude.ai link of the session, or "" when Remote Control is off.
 func (s SessionFile) RemoteURL() string {
