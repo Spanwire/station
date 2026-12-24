@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,11 +13,20 @@ import (
 )
 
 // ErrNotFolder and ErrOutside say why CheckFolder refused a folder that exists: it is a file, or it lies outside
-// the roots. A folder that does not exist is fs.ErrNotExist.
+// the roots. A folder that does not exist is ErrMissing, and fs.ErrNotExist as well.
 var (
 	ErrNotFolder = errors.New("not a folder")
 	ErrOutside   = errors.New("not in one of the station's folders")
+	ErrMissing   = errors.New("no such folder")
 )
+
+// missing is a folder's not-found error that is also ErrMissing, its words unchanged: only CheckFolder's own
+// not-found error is the folder's, not any other that comes up while a session starts.
+type missing struct{ err error }
+
+func (m missing) Error() string        { return m.err.Error() }
+func (m missing) Unwrap() error        { return m.err }
+func (m missing) Is(target error) bool { return target == ErrMissing }
 
 // CheckFolder returns the folder a driven session may work in: folder after cleaning and resolving symlinks,
 // which must be one of roots or lie below one of them (also resolved), at a path boundary. A link inside a root
@@ -26,6 +36,9 @@ func CheckFolder(folder string, roots []string) (string, error) {
 		return "", fmt.Errorf("%w: the folder %q is not an absolute path", ErrRefused, folder)
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Clean(folder))
+	if errors.Is(err, fs.ErrNotExist) {
+		err = missing{err}
+	}
 	if err != nil {
 		return "", fmt.Errorf("the folder %s: %w", folder, err)
 	}
