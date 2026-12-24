@@ -598,19 +598,18 @@ func TestACP_ADeclinedAnswerGoesOnOnlyFromTheOnlyClient(t *testing.T) {
 	c := dialACP(t, only)
 	askAll(t, only, c)
 	c.send(t, `{"jsonrpc":"2.0","id":"`+s1+`:1:0","result":{"outcome":{"outcome":"cancelled"}}}`)
-	var sent []wire.Command
-	for len(sent) == 0 {
-		sent = g.commands(wire.ActionACP)
-	}
+	sent := acpSent(t, g)
 	if msg := string(sent[0].Args); !strings.Contains(msg, `cancelled`) || !strings.Contains(msg, `"id":"1:0"`) {
 		t.Fatalf("answer: %s", msg)
 	}
 }
 
-// An app of protocol 3 sees every driven session's requests, so an ACP client beside it isn't alone.
+// An app of protocol 3 that may approve sees every driven session's requests, so an ACP client beside it isn't alone.
 func TestACP_ADeclinedAnswerWaitsForAnOldApp(t *testing.T) {
 	f := &station{}
-	s := openACP(t, f)
+	s, _ := open(t, signedPeer{}, f, io.Discard, func(s *Server) {
+		s.Sessions, s.Approvals = sessions, &held{gone: make(chan struct{})}
+	})
 	app := dial(t, s.Path)
 	app.frame(t)
 	c := dialACP(t, s)
@@ -621,4 +620,45 @@ func TestACP_ADeclinedAnswerWaitsForAnOldApp(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d acp actions beside an app", n)
 	}
+}
+
+// An app of protocol 3 that can't approve answers nothing, so the ACP client beside it is still alone.
+func TestACP_AnAppThatCantApproveDoesntCount(t *testing.T) {
+	f := &station{}
+	s := openACP(t, f)
+	app := dial(t, s.Path)
+	app.frame(t)
+	c := dialACP(t, s)
+	askAll(t, s, c)
+	c.send(t, `{"jsonrpc":"2.0","id":"`+s1+`:1:0","result":{"outcome":{"outcome":"cancelled"}}}`)
+	sent := acpSent(t, f)
+	if msg := string(sent[0].Args); !strings.Contains(msg, `cancelled`) {
+		t.Fatalf("answer: %s", msg)
+	}
+}
+
+// While the station's stream to Spanwire is up, the hub's clients may answer, so no local client is alone.
+func TestACP_ADeclinedAnswerWaitsWhileTheHubIsUp(t *testing.T) {
+	f := &station{}
+	s := openACP(t, f, func(s *Server) { s.HubUp = func() bool { return true } })
+	c := dialACP(t, s)
+	askAll(t, s, c)
+	c.send(t, `{"jsonrpc":"2.0","id":"`+s1+`:1:0","result":{"outcome":{"outcome":"cancelled"}}}`)
+	c.call(t, `{"jsonrpc":"2.0","id":2,"method":"session/list"}`)
+	n := len(f.commands(wire.ActionACP))
+	if n != 0 {
+		t.Fatalf("%d acp actions while the hub is up", n)
+	}
+}
+
+// acpSent waits up to 2 s for the door's acp actions, and fails without one.
+func acpSent(t *testing.T, f *station) []wire.Command {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if sent := f.commands(wire.ActionACP); len(sent) > 0 {
+			return sent
+		}
+	}
+	t.Fatal("no acp action")
+	return nil
 }
