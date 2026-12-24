@@ -10,6 +10,37 @@
     "defaultMode": "auto",
     "runner": "acp",
     "runnerReason": "",
+    "agents": [
+      {
+        "id": "claude-code",
+        "name": "Claude Code",
+        "model": null,
+        "modes": [
+          { "id": "default", "name": "Default" },
+          { "id": "acceptEdits", "name": "Accept edits" },
+          { "id": "plan", "name": "Plan" },
+          { "id": "auto", "name": "Auto" },
+          { "id": "dontAsk", "name": "Don't ask" }
+        ],
+        "defaultMode": "auto",
+        "remoteControl": true,
+        "connectors": true
+      },
+      {
+        "id": "qwen-code",
+        "name": "Qwen Code",
+        "model": "qwen4-35b-a3b",
+        "modes": [
+          { "id": "default", "name": "Default" },
+          { "id": "plan", "name": "Plan" },
+          { "id": "auto-edit", "name": "Auto edit" },
+          { "id": "auto", "name": "Auto" }
+        ],
+        "defaultMode": "default",
+        "remoteControl": false,
+        "connectors": false
+      }
+    ],
     "roots": [
       "/home/you/projects"
     ],

@@ -100,7 +100,7 @@ func (d *Driver) busy(ctx context.Context, id string) (*live, bool) {
 	if l == nil || busy || d.o.RunningAs == nil {
 		return l, busy
 	}
-	return l, d.o.RunningAs(ctx, d.pids(ctx)[key]).Busy
+	return l, d.runningAs(ctx, l, key).Busy
 }
 
 // claimAgent takes agent name for a new session: refused while a running session works as it or another start takes

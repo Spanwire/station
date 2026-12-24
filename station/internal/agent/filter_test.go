@@ -208,3 +208,85 @@ func TestSlashCommandsOnlyWhenAllowed(t *testing.T) {
 		}
 	}
 }
+
+// Qwen Code's yolo counts as bypass (ADR 0035): refused without allowBypass, at start and in set_mode; its modes are
+// known before the session said which it offers.
+func TestQwenBypass(t *testing.T) {
+	if !IsBypass("yolo") || !IsBypass(BypassMode) || IsBypass("auto") {
+		t.Fatal("IsBypass")
+	}
+	f := Filter{Known: ModesOf(QwenCode)}
+	for mode, ok := range map[string]bool{"yolo": false, "auto-edit": true, "plan": true, "acceptEdits": false, BypassMode: false} {
+		if err := f.CheckMode(mode); (err == nil) != ok {
+			t.Errorf("%s: %v", mode, err)
+		}
+	}
+	if err := (Filter{AllowBypass: true, Known: ModesOf(QwenCode)}).CheckMode("yolo"); err != nil {
+		t.Error(err)
+	}
+	if ModesOf("") == nil || ModesOf(ClaudeCode)[0] != KnownModes[0] || ToolOf("") != ClaudeCode {
+		t.Error("Claude Code is the default")
+	}
+}
+
+// Qwen Code's "always allow in this project" and "for this user" would write allow rules into .qwen/settings.json:
+// taken out of the request that is relayed, and refused as an answer even where the request offered them (ADR 0035).
+func TestRefusedOptions(t *testing.T) {
+	req := msg(t, `{"jsonrpc":"2.0","id":44,"method":"session/request_permission","params":{"sessionId":"`+sid+`","toolCall":{"toolCallId":"t3","title":"rm x"},"options":[{"optionId":"proceed_always_project","name":"Always allow in this project","kind":"allow_always"},{"optionId":"proceed_once","name":"Allow once","kind":"allow_once"},{"optionId":"proceed_always_user","name":"Always allow for this user","kind":"allow_always"},{"optionId":"cancel","name":"Reject","kind":"reject_once"}]}}`)
+	stripped := WithoutRefusedOptions(req)
+	if got := permissionOptions(stripped); strings.Join(got, ",") != "proceed_once,cancel" {
+		t.Errorf("relayed options %v", got)
+	}
+	if !strings.Contains(string(stripped.Params), `"title":"rm x"`) {
+		t.Errorf("params lost: %s", stripped.Params)
+	}
+	answer := func(option string) acp.Message {
+		return msg(t, `{"jsonrpc":"2.0","id":44,"result":{"outcome":{"outcome":"selected","optionId":"`+option+`"}}}`)
+	}
+	opened := []pending{{"44": req}, {"44": stripped}}
+	for _, o := range RefusedOptions {
+		for _, open := range opened {
+			_, err := (Filter{AllowBypass: true}).Inbound(answer(o), sid, open)
+			if !errors.Is(err, ErrRefused) {
+				t.Errorf("%s relayed: %v", o, err)
+			}
+		}
+	}
+	if _, err := (Filter{}).Inbound(answer("proceed_once"), sid, pending{"44": stripped}); err != nil {
+		t.Errorf("proceed_once refused: %v", err)
+	}
+	other := msg(t, prompt("hi"))
+	if string(WithoutRefusedOptions(other).Params) != string(other.Params) {
+		t.Error("a prompt changed")
+	}
+	plain := openRequests(t)["41"]
+	if string(WithoutRefusedOptions(plain).Params) != string(plain.Params) {
+		t.Error("a request without them changed")
+	}
+}
+
+// A Qwen Code session's modes are its own, and its model is the station's: set_config_option may not pick another.
+func TestQwenSessionFilter(t *testing.T) {
+	f := Filter{Known: ModesOf(QwenCode), Model: "qwen4-35b-a3b"}
+	setMode := func(mode string) acp.Message {
+		return msg(t, `{"jsonrpc":"2.0","id":5,"method":"session/set_mode","params":{"sessionId":"`+sid+`","modeId":"`+mode+`"}}`)
+	}
+	setModel := func(model string) acp.Message {
+		return msg(t, `{"jsonrpc":"2.0","id":6,"method":"session/set_config_option","params":{"sessionId":"`+sid+`","configId":"model","value":"`+model+`"}}`)
+	}
+	if _, err := f.Inbound(setMode("auto-edit"), sid, nil); err != nil {
+		t.Errorf("auto-edit: %v", err)
+	}
+	if _, err := f.Inbound(setMode("acceptEdits"), sid, nil); !errors.Is(err, ErrRefused) {
+		t.Errorf("acceptEdits: %v", err)
+	}
+	if _, err := f.Inbound(setModel("qwen4-35b-a3b"), sid, nil); err != nil {
+		t.Errorf("the station's model: %v", err)
+	}
+	if _, err := f.Inbound(setModel("other"), sid, nil); !errors.Is(err, ErrRefused) {
+		t.Errorf("another model: %v", err)
+	}
+	if _, err := (Filter{}).Inbound(setModel("opus"), sid, nil); err != nil {
+		t.Errorf("Claude Code's model choice: %v", err)
+	}
+}

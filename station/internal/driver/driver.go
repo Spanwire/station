@@ -55,7 +55,8 @@ var (
 // Options is what a driver is built from.
 type Options struct {
 	Registry     *agent.Registry
-	Agents       map[string]agent.Agent // by runner name
+	Agents       map[string]agent.Agent // by runner name; Qwen Code's under agent.QwenCode (ADR 0035)
+	QwenModel    string                 // the model Qwen Code runs, for the station's offer
 	Runner       string                 // the runner new sessions start with
 	RunnerReason string                 // why it is not ACP
 	Roots        []string
@@ -82,7 +83,8 @@ type Options struct {
 	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
 	AwaitListing bool
 	History      streamjson.History
-	Spawner      agent.Spawner // for the processes' pids
+	QwenHistory  streamjson.History // Qwen Code's sessions' (ADR 0035); nil: they show none
+	Spawner      agent.Spawner      // for the processes' pids
 	// RunningAs says which Claude Code session the process pid (or one under it) runs as now, its name and whether
 	// Claude Code works on a turn; a zero Running when it can't tell. /clear changes the session (split, ADR 0015,
 	// 0016). Nil: the station never looks.
@@ -139,6 +141,15 @@ type Driver struct {
 	recheck  atomic.Bool // CheckCleared was asked again while it ran
 }
 
+// runningAs is what Claude Code's session file says of l's process; nothing for a session of another agent, whose
+// process (or a claude its shell runs) Claude Code's files must not be read for.
+func (d *Driver) runningAs(ctx context.Context, l *live, key string) Running {
+	if d.o.RunningAs == nil || l == nil || l.other {
+		return Running{}
+	}
+	return d.o.RunningAs(ctx, d.pids(ctx)[key])
+}
+
 // Running is what Claude Code's session file says of a driven session's process: the session it runs as now, the
 // name Claude Code gave it, and whether it works on a turn, whoever sent it (a Spanwire prompt, Remote Control or
 // the terminal).
@@ -153,6 +164,7 @@ type Running struct {
 type live struct {
 	lostAgent bool   // taken over after a restart on a station that relays: its Spanwire server ended with the station
 	id        string // the session's id
+	other     bool   // runs another agent than Claude Code: Claude Code's session files say nothing of it (ADR 0035)
 	sess      agent.Session
 	agent     agent.Agent
 	seq       int64 // the last seq given
@@ -244,7 +256,67 @@ func (d *Driver) Station() *wire.DrivenStation {
 	set, lim := d.current(), d.limits()
 	return &wire.DrivenStation{Connectors: offer.Connectors, Plugins: offer.Plugins, AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
 		StopIdleAfterMinutes: set.StopIdleAfterMinutes, DefaultRemoteControl: set.DefaultRemoteControl, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
-		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}}
+		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}, Agents: d.offers(set.AllowBypass, set.DefaultMode)}
+}
+
+// offers are the agents a driven session can run here (protocol 13): Claude Code, and Qwen Code when the station's
+// configuration sets it up. With d.mu held.
+func (d *Driver) offers(allowBypass bool, defaultMode string) []wire.DrivenAgent {
+	out := []wire.DrivenAgent{{ID: agent.ClaudeCode, Name: "Claude Code", Modes: offeredModes(agent.KnownModes, allowBypass), DefaultMode: defaultModeOf(agent.ClaudeCode, defaultMode), RemoteControl: true, Connectors: true}}
+	if _, ok := d.o.Agents[agent.QwenCode]; ok {
+		out = append(out, wire.DrivenAgent{ID: agent.QwenCode, Name: "Qwen Code", Model: wire.Str(d.o.QwenModel), Modes: offeredModes(agent.QwenModes, allowBypass), DefaultMode: defaultModeOf(agent.QwenCode, defaultMode)})
+	}
+	return out
+}
+
+// QwenDefaultMode is the mode a Qwen Code session starts in when none is chosen, whatever the station's defaultMode:
+// the one that asks before every edit and command (Qwen Code's auto ran rm -rf and curl unasked, ADR 0035).
+const QwenDefaultMode = "default"
+
+// defaultModeOf is the mode a start of the agent tool without a mode gets; stationDefault is the station's
+// defaultMode, which is Claude Code's.
+func defaultModeOf(tool, stationDefault string) string {
+	if agent.ToolOf(tool) == agent.QwenCode {
+		return QwenDefaultMode
+	}
+	return stationDefault
+}
+
+// offeredModes are modes as the snapshot names them, without the ones that never ask unless bypass is allowed.
+func offeredModes(ids []string, allowBypass bool) []wire.Mode {
+	keep := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if allowBypass || !agent.IsBypass(id) {
+			keep = append(keep, id)
+		}
+	}
+	return modes(keep)
+}
+
+// offered reports whether new sessions can run the agent tool here.
+func (d *Driver) offered(tool string) bool {
+	if agent.ToolOf(tool) == agent.ClaudeCode {
+		return true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, ok := d.o.Agents[tool]
+	return ok && tool == agent.QwenCode
+}
+
+// runnerOf is the runner a session of the registry runs with: Qwen Code's for its sessions, else by the runner it
+// started with.
+func (d *Driver) runnerOf(e agent.Entry) (agent.Agent, error) {
+	if agent.ToolOf(e.Agent) == agent.QwenCode {
+		d.mu.Lock()
+		a, ok := d.o.Agents[agent.QwenCode]
+		d.mu.Unlock()
+		if !ok {
+			return nil, fmt.Errorf("%w: Qwen Code is no longer set up on this station (station agent qwen-code on its machine)", agent.ErrRefused)
+		}
+		return a, nil
+	}
+	return d.runnerFor(e.Runner)
 }
 
 // Roots are the machine owner's roots as they hold now.
@@ -311,4 +383,12 @@ func (d *Driver) runnerFor(name string) (agent.Agent, error) {
 		return nil, errors.New("the ACP adapter is still being installed on this station; try again in a moment")
 	}
 	return nil, fmt.Errorf("the runner %q is not available on this station", name)
+}
+
+// tool is the agent the live session runs.
+func (l *live) tool() string {
+	if l.other {
+		return agent.QwenCode
+	}
+	return agent.ClaudeCode
 }

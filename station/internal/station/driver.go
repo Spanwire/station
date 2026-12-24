@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/acprunner"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/appstop"
@@ -64,8 +65,8 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	d = driver.New(driver.Options{
 		LiveRoots: roots, AddFolder: addCommand(f.Name), OutsideFolder: outside,
-		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason,
-		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Spawner: sp,
+		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason, QwenModel: qwenModel(cfg),
+		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), QwenHistory: acprunner.QwenHistory(cfg.Home), Spawner: sp,
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
 		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
@@ -90,6 +91,24 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 		Env: env, Roots: cfg.Roots, LiveRoots: roots, AllowBypass: cfg.AllowBypass, Version: version,
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 		Relay:         relayFor(ctx, cfg, version, ap, log)}
+	if q := cfg.QwenCode; q != nil {
+		// Qwen Code gets the sessions' environment without Claude Code's configuration folder
+		qenv := []string{config.SessionEnv + "=1"}
+		if cfg.Path != "" {
+			qenv = append(qenv, "PATH="+cfg.Path)
+		}
+		qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: qenv}
+		path, err := driver.WriteQwenSettings(cfg.DataDir)
+		if err == nil {
+			qc.SystemSettings = path
+			err = driver.CheckQwen(ctx, run.Exec{}, *qc)
+		}
+		if err != nil {
+			log.Warn("driven sessions: Qwen Code is not offered", "reason", err.Error())
+		} else {
+			rc.Qwen = qc
+		}
+	}
 	if exe, err := os.Executable(); err == nil {
 		rc.Settings = appstop.Settings(exe, stopDir)
 	} else {
@@ -97,6 +116,14 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 		stopDir = ""
 	}
 	return rc, stopDir
+}
+
+// qwenModel is the model Qwen Code runs, for the station's offer; "" without Qwen Code.
+func qwenModel(cfg config.Config) string {
+	if cfg.QwenCode == nil {
+		return ""
+	}
+	return cfg.QwenCode.Model
 }
 
 // connectorsFor is the Claude configuration the station's Claude Code runs with, where the offer of connectors and

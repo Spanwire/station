@@ -80,7 +80,7 @@ func (d *Driver) split(ctx context.Context, id string) (done bool, err error) {
 	if !idle {
 		return false, nil
 	}
-	r := d.o.RunningAs(ctx, d.pids(ctx)[key])
+	r := d.runningAs(ctx, l, key)
 	now, name := r.SessionID, r.Name
 	e, ok := d.entry(id)
 	if r.Busy || !ok || !agent.ValidSessionID(now) || now == id || d.Has(now) {

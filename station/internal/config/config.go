@@ -60,12 +60,48 @@ type Config struct {
 	// KeepPlugins are plugins (<plugin>@<marketplace>) every driven session keeps, even one started with the
 	// selection "none" (ADR 0020).
 	KeepPlugins []string `json:"keepPlugins,omitempty"`
+	// QwenCode, when set, offers Qwen Code as a second agent for driven sessions (ADR 0035). Set on this machine
+	// only (station install --qwen-code-url, station agent qwen-code): no command from Spanwire sets or changes it,
+	// since whoever sets the model server's address decides where the sessions' code is sent (V13).
+	QwenCode *QwenCode `json:"qwenCode,omitempty"`
+}
+
+// QwenCode is how the station runs Qwen Code: its command, and the OpenAI-compatible model server it asks.
+type QwenCode struct {
+	Command string `json:"command"` // qwen, an absolute path
+	BaseURL string `json:"baseUrl"` // the model server's OpenAI-compatible API, as OPENAI_BASE_URL: https, or http on this machine or the local network
+	Model   string `json:"model"`   // the model's name on that server, as OPENAI_MODEL
+	// APIKey is the model server's key, as OPENAI_API_KEY; empty for a server that wants none. It reaches Qwen Code
+	// only through its environment: never a log, a snapshot or a command line.
+	APIKey string `json:"apiKey,omitempty"`
+}
+
+// Check refuses a Qwen Code setting the station can't run sessions with.
+func (q QwenCode) Check() error {
+	if !filepath.IsAbs(q.Command) {
+		return fmt.Errorf("qwenCode.command %q: an absolute path to qwen", q.Command)
+	}
+	if err := CheckURL(q.BaseURL, true); err != nil {
+		return fmt.Errorf("qwenCode.baseUrl: %w", err)
+	}
+	if strings.TrimSpace(q.Model) == "" || len(q.Model) > 200 {
+		return errors.New("qwenCode.model: the model's name on the model server")
+	}
+	if strings.ContainsAny(q.APIKey, "\x00\n\r") {
+		return errors.New("qwenCode.apiKey: one line")
+	}
+	return nil
 }
 
 // Redacted is the configuration with the token cut to its prefix, for printing.
 func (c Config) Redacted() Config {
 	if len(c.Token) > 8 {
 		c.Token = c.Token[:8] + "…"
+	}
+	if c.QwenCode != nil && c.QwenCode.APIKey != "" {
+		q := *c.QwenCode
+		q.APIKey = "…"
+		c.QwenCode = &q
 	}
 	return c
 }
@@ -231,6 +267,9 @@ func (c Config) validateDriven() error {
 		if name, marketplace, ok := strings.Cut(p, "@"); !ok || name == "" || marketplace == "" {
 			return fmt.Errorf("keepPlugins %q: name a plugin as <plugin>@<marketplace>", p)
 		}
+	}
+	if c.QwenCode != nil {
+		return c.QwenCode.Check()
 	}
 	return nil
 }

@@ -46,6 +46,9 @@ func (d *Driver) SetRemoteControl(ctx context.Context, a wire.RemoteControlParam
 	if _, ok := d.entry(a.SessionID); !ok {
 		return wire.RemoteControlResult{}, ErrUnknown
 	}
+	if e, _ := d.entry(a.SessionID); a.RemoteControl && agent.ToolOf(e.Agent) != agent.ClaudeCode {
+		return wire.RemoteControlResult{}, fmt.Errorf("%w: Remote Control is Claude Code's; this session runs %s", agent.ErrRefused, e.Agent)
+	}
 	if err := d.checkRemoteControl(ctx, a.RemoteControl); err != nil {
 		return wire.RemoteControlResult{}, err
 	}
@@ -91,8 +94,8 @@ func (d *Driver) busyNow(ctx context.Context, l *live) bool {
 	busy := len(l.prompts) > 0 || len(l.requests) > 0
 	key := l.sess.ProcKey()
 	d.mu.Unlock()
-	if !busy && d.o.RunningAs != nil {
-		busy = d.o.RunningAs(ctx, d.pids(ctx)[key]).Busy
+	if !busy {
+		busy = d.runningAs(ctx, l, key).Busy
 	}
 	return busy
 }

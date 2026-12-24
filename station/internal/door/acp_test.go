@@ -359,11 +359,19 @@ func TestACP_SessionNew(t *testing.T) {
 	refusedWith(t, got, "no MCP servers")
 	got, _ = c.call(t, `{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/","mcpServers":[],"_meta":{"spanwire.app/reachableAs":"apple"}}}`)
 	refusedWith(t, got, "presence")
-	got, _ = c.call(t, `{"jsonrpc":"2.0","id":4,"method":"session/new","params":{"cwd":"/","mcpServers":[],"_meta":{"spanwire.app/agent":"codex"}}}`)
-	refusedWith(t, got, "codex")
 	n := len(f.commands(wire.ActionStart))
 	if n != 1 {
 		t.Fatalf("%d starts", n)
+	}
+	// the agent goes to the start, whose driver refuses one the station doesn't offer (ADR 0035)
+	got, _ = c.call(t, `{"jsonrpc":"2.0","id":4,"method":"session/new","params":{"cwd":"/","mcpServers":[],"_meta":{"spanwire.app/agent":"qwen-code"}}}`)
+	if got["error"] != nil {
+		t.Fatalf("new qwen-code: %v", got)
+	}
+	starts = f.commands(wire.ActionStart)
+	var qwen wire.StartArgs
+	if err := json.Unmarshal(starts[len(starts)-1].Args, &qwen); err != nil || !qwen.IsDriven() || qwen.Tool != "qwen-code" {
+		t.Fatalf("start: %s", starts[len(starts)-1].Args)
 	}
 }
 

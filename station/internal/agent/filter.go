@@ -47,12 +47,39 @@ var stationOnly = []string{"initialize", "authenticate", "session/new", "session
 // ConfigOptions are the session settings a person may change; every other one is refused.
 var ConfigOptions = []string{"model", "effort"}
 
-// BypassMode is the mode that never asks: offered only with allowBypass in the station's configuration.
+// The agents (tools) a driven session can run (ADR 0035): Claude Code, the default, and Qwen Code. Not a Spanwire
+// agent's name (StartArgs.Agent): the program that does the work.
+const (
+	ClaudeCode = "claude-code"
+	QwenCode   = "qwen-code"
+)
+
+// ToolOf is the agent a registry entry or a start names; "" is Claude Code, as before there was a choice.
+func ToolOf(tool string) string {
+	if tool == "" {
+		return ClaudeCode
+	}
+	return tool
+}
+
+// BypassMode is Claude Code's mode that never asks: offered only with allowBypass in the station's configuration.
 const BypassMode = "bypassPermissions"
 
-// BypassOptions are the answers to leaving plan mode that switch the session to bypassPermissions (the adapter's
-// ExitPlanMode options): refused like the mode itself.
+// QwenBypassMode is Qwen Code's mode that never asks; it counts as BypassMode everywhere (IsBypass).
+const QwenBypassMode = "yolo"
+
+// IsBypass reports whether mode never asks for permission, in any agent: off unless the station allows bypass.
+func IsBypass(mode string) bool { return mode == BypassMode || mode == QwenBypassMode }
+
+// BypassOptions are the answers to leaving plan mode that switch the session to a mode that never asks (the
+// adapter's ExitPlanMode options): refused like the mode itself. Qwen Code's plan mode offers none.
 var BypassOptions = []string{"exit-plan-bypass", "exit-plan-clear-bypass"}
+
+// RefusedOptions are permission answers no client may give: Qwen Code's "always allow in this project" and "always
+// allow for this user" write allow rules into the project's or the user's .qwen/settings.json, which would loosen
+// every later session there, and the user's own terminal too. They are taken out of the request that is relayed
+// (WithoutRefusedOptions), so no page shows them, and refused as an answer.
+var RefusedOptions = []string{"proceed_always_project", "proceed_always_user"}
 
 // DefaultMode is the mode a driven session starts in when none is chosen.
 const DefaultMode = "auto"
@@ -60,13 +87,29 @@ const DefaultMode = "auto"
 // KnownModes are Claude Code's permission modes, used while the agent has not said which it offers.
 var KnownModes = []string{"default", "acceptEdits", "plan", "auto", "dontAsk", BypassMode}
 
+// QwenModes are Qwen Code's approval modes (0.31.1), used while it has not said which it offers.
+var QwenModes = []string{"plan", "default", "auto-edit", "auto", QwenBypassMode}
+
+// ModesOf are the modes the agent tool knows, before a session of it said which it offers.
+func ModesOf(tool string) []string {
+	if ToolOf(tool) == QwenCode {
+		return QwenModes
+	}
+	return KnownModes
+}
+
 // Filter decides what a driven session may receive and send.
 type Filter struct {
 	AllowBypass bool
 	// NoSlashCommands refuses a prompt that starts with "/": the station's owner turned the agent's own commands off.
 	NoSlashCommands bool
-	// Modes are the modes the agent offers (from session/new); KnownModes when nil or empty.
+	// Modes are the modes the agent offers (from session/new); Known when nil or empty.
 	Modes func() []string
+	// Known are the modes of the session's agent before it said which it offers; KnownModes (Claude Code's) when nil.
+	Known []string
+	// Model, when set, is the only model set_config_option may choose: the station's owner set it on the machine
+	// (Qwen Code's, ADR 0035).
+	Model string
 }
 
 // PendingRequests are the agent's requests still waiting for an answer, by id.
@@ -76,10 +119,13 @@ type PendingRequests interface {
 
 // CheckMode refuses a mode the agent doesn't offer, and bypass unless the station allows it.
 func (f Filter) CheckMode(mode string) error {
-	if mode == BypassMode && !f.AllowBypass {
-		return refuse("the mode %s is off on this station; its owner can allow it with --allow-bypass", BypassMode)
+	if IsBypass(mode) && !f.AllowBypass {
+		return refuse("the mode %s is off on this station; its owner can allow it with --allow-bypass", mode)
 	}
 	modes := KnownModes
+	if f.Known != nil {
+		modes = f.Known
+	}
 	if f.Modes != nil {
 		if offered := f.Modes(); len(offered) > 0 {
 			modes = offered
@@ -165,7 +211,7 @@ func (f Filter) inboundParams(m acp.Message, p inboundParams, sessionID string) 
 	case MethodSetMode:
 		return f.setModeParams(m, p, sessionID)
 	case MethodSetConfigOption:
-		return setConfigParams(m, p, sessionID)
+		return f.setConfigParams(m, p, sessionID)
 	}
 	return nil, refuse("%s is not relayed to a session", m.Method)
 }
@@ -185,7 +231,7 @@ func (f Filter) setModeParams(m acp.Message, p inboundParams, sessionID string) 
 }
 
 // setConfigParams are a set_config_option's params: one of ConfigOptions, set to a short string.
-func setConfigParams(m acp.Message, p inboundParams, sessionID string) (any, error) {
+func (f Filter) setConfigParams(m acp.Message, p inboundParams, sessionID string) (any, error) {
 	if !m.IsRequest() {
 		return nil, refuse("%s must be a request", m.Method)
 	}
@@ -195,6 +241,9 @@ func setConfigParams(m acp.Message, p inboundParams, sessionID string) (any, err
 	var value string
 	if p.Type != "" || json.Unmarshal(p.Value, &value) != nil || value == "" || len(value) > 200 {
 		return nil, refuse("%s %s: the value must be a short string", m.Method, p.ConfigID)
+	}
+	if p.ConfigID == "model" && f.Model != "" && value != f.Model {
+		return nil, refuse("the session runs the model its station sets (%s); only the station's owner can change it, on its machine", f.Model)
 	}
 	return struct {
 		SessionID string `json:"sessionId"`

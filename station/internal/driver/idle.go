@@ -36,8 +36,8 @@ func (d *Driver) StopIdle(ctx context.Context) {
 	}
 	now := d.o.Now()
 	for _, l := range d.idleFor(now, limit) {
-		if d.o.RunningAs != nil {
-			r := d.o.RunningAs(ctx, d.pids(ctx)[l.sess.ProcKey()])
+		if d.o.RunningAs != nil && !l.other {
+			r := d.runningAs(ctx, l, l.sess.ProcKey())
 			if r.Busy || now.Sub(r.Wrote) < limit {
 				continue
 			}

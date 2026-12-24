@@ -71,6 +71,7 @@ func (d *Driver) repinned(id string, l *live, it agent.Item) {
 	if !m.IsRequest() || (m.Method != agent.MethodRequestPermission && m.Method != agent.MethodElicitationCreate) {
 		return
 	}
+	m = agent.WithoutRefusedOptions(m)
 	orig := m.ID
 	m.ID = genID(id, l.gen, orig)
 	d.track(id, l, m)
@@ -98,6 +99,7 @@ func (d *Driver) relay(id string, l *live, it agent.Item) int64 {
 	if !relay {
 		return 0
 	}
+	m = agent.WithoutRefusedOptions(m)
 	orig := m.ID
 	if m.IsRequest() {
 		m.ID = genID(id, l.gen, orig)

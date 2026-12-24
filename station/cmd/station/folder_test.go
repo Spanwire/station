@@ -35,17 +35,24 @@ func folderHome(t *testing.T) (start string) {
 // consent replaces the person's confirmation and the session check for a test: yes or no, inside a session or not.
 func consent(t *testing.T, yes, inside bool) *[]string {
 	t.Helper()
+	return stubConfirm(t, &confirmFolder, "not added", yes, inside)
+}
+
+// stubConfirm replaces the confirmation *confirm and the session check for a test: the person says yes, or no with
+// refusal, inside a session or not. It returns what the person was asked, "<name> <what>" each time.
+func stubConfirm(t *testing.T, confirm *func(name, what string) error, refusal string, yes, inside bool) *[]string {
+	t.Helper()
 	var asked []string
-	c, s := confirmFolder, inSession
-	confirmFolder = func(name, dir string) error {
-		asked = append(asked, name+" "+dir)
+	c, s := *confirm, inSession
+	*confirm = func(name, what string) error {
+		asked = append(asked, name+" "+what)
 		if !yes {
-			return errors.New("not added")
+			return errors.New(refusal)
 		}
 		return nil
 	}
 	inSession = func() bool { return inside }
-	t.Cleanup(func() { confirmFolder, inSession = c, s })
+	t.Cleanup(func() { *confirm, inSession = c, s })
 	return &asked
 }
 

@@ -94,3 +94,15 @@ func TestDeviceOwnerFailsClosed(t *testing.T) {
 		t.Fatalf("no dialog: %v %v", ok, err)
 	}
 }
+
+// The dialog for a second agent names it, and the station when it isn't the only one (ADR 0035).
+func TestAgentReason(t *testing.T) {
+	r := Request{Kind: Agent, Text: "Qwen Code (/opt/qwen), which sends their code to http://127.0.0.1:8090/v1 (model m)"}
+	if got, want := r.Reason(), `let this station's sessions run "Qwen Code (/opt/qwen), which sends their code to http://127.0.0.1:8090/v1 (model m)"`; got != want {
+		t.Fatalf("reason %q", got)
+	}
+	r.Station = "work"
+	if got := r.Reason(); !strings.HasPrefix(got, "let station work's sessions run ") {
+		t.Fatalf("reason %q", got)
+	}
+}

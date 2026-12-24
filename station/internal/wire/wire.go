@@ -24,8 +24,11 @@ import "encoding/json"
 // them until it speaks ACP). Spanwire serves no older protocol. It also adds a driven session's connectors (Spanwire
 // #338, ADR 0020): the station's connectors and plugins, a session's selection, MetaSelection on session/new and
 // selection on reload.
+// Protocol 13 adds a second agent for driven sessions (Spanwire #443, ADR 0035): the station's agents (DrivenStation.
+// Agents), MetaAgent on session/new, and a session's agent ("claude-code" or "qwen-code") in the snapshot. A start
+// that names an agent the station doesn't offer is refused; one that names none is Claude Code's, as before.
 const (
-	Protocol       = 12
+	Protocol       = 13
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -147,7 +150,30 @@ type DrivenStation struct {
 	// never a command, URL, header or environment. Empty when the station can't read its Claude configuration.
 	Connectors []Connector `json:"connectors,omitempty"`
 	Plugins    []Plugin    `json:"plugins,omitempty"`
+	// Agents are the agents a driven session can run here (protocol 13, ADR 0035), Claude Code first.
+	Agents []DrivenAgent `json:"agents,omitempty"`
 }
+
+// DrivenAgent is an agent a station offers for driven sessions: what a start's MetaAgent names, and what it can do.
+type DrivenAgent struct {
+	ID    string  `json:"id"`    // AgentClaudeCode or AgentQwenCode: MetaAgent's value
+	Name  string  `json:"name"`  // for a person: "Claude Code", "Qwen Code"
+	Model *string `json:"model"` // the model it runs, when the station sets it (Qwen Code's); null: the agent's own choice
+	// Modes are the permission modes a start may name, bypass ones only where the station allows them.
+	Modes []Mode `json:"modes"`
+	// DefaultMode is what a start of it without a mode gets: the station's defaultMode for Claude Code, "default"
+	// (asks before every edit and command) for Qwen Code.
+	DefaultMode string `json:"defaultMode"`
+	// RemoteControl, Connectors: whether a session of it can have Remote Control, and a selection other than "all".
+	RemoteControl bool `json:"remoteControl"`
+	Connectors    bool `json:"connectors"`
+}
+
+// The agents a driven session can run (protocol 13).
+const (
+	AgentClaudeCode = "claude-code"
+	AgentQwenCode   = "qwen-code"
+)
 
 // Connector is an MCP server the station's Claude Code loads, by the name Claude Code gives it.
 type Connector struct {
@@ -226,7 +252,7 @@ type Session struct {
 // Driven is what the snapshot says of a driven session (Kind "driven"), beyond what every session has.
 // Its Status is "idle", "working", "waiting" (a request is open) or "stopped".
 type Driven struct {
-	Agent         string     `json:"agent"`  // "claude-code"
+	Agent         string     `json:"agent"`  // AgentClaudeCode or AgentQwenCode (protocol 13)
 	Runner        string     `json:"runner"` // "acp" or "stream-json"
 	Model         *string    `json:"model"`
 	Mode          string     `json:"mode"`
@@ -345,6 +371,9 @@ type DrivenStart struct {
 	// Selection: the connectors and plugins the session runs with; nil all (protocol 12, ADR 0020). From
 	// session/new's MetaSelection only.
 	Selection *Selection `json:"-"`
+	// Tool is the agent that runs the session, AgentClaudeCode ("" too) or AgentQwenCode (protocol 13): from
+	// session/new's MetaAgent, and the local door's. Not StartArgs.Agent, a Spanwire agent's name.
+	Tool string `json:"agent,omitempty"`
 }
 
 // IsDriven reports whether the start asks for a driven session.
@@ -586,6 +615,7 @@ const (
 	MetaAt            = "spanwire.app/at"            // on an update a session/load replays: when it happened
 	MetaParent        = "spanwire.app/parent"        // on a subagent's update: the driven session it belongs to
 	MetaSelection     = "spanwire.app/selection"     // session/new's connectors and plugins (ADR 0020); absent: all
+	MetaAgent         = "spanwire.app/agent"         // session/new's agent (protocol 13): AgentClaudeCode or AgentQwenCode; absent: Claude Code
 )
 
 // RefusedCode is the JSON-RPC error code of a message the station refuses; the error's message starts "refused: ".
@@ -620,6 +650,7 @@ type SessionNewParams struct {
 		Model         *string    `json:"spanwire.app/model"`
 		RemoteControl bool       `json:"spanwire.app/remoteControl"`
 		Selection     *Selection `json:"spanwire.app/selection,omitempty"`
+		Agent         string     `json:"spanwire.app/agent,omitempty"`
 	} `json:"_meta"`
 }
 

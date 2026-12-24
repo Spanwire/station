@@ -29,7 +29,14 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 		d.mu.Unlock()
 		seq = &n
 	}
-	page, err := d.o.History(ctx, a.SessionID, e.Folder, a.Before, a.Limit)
+	history := d.o.History
+	if agent.ToolOf(e.Agent) == agent.QwenCode {
+		history = d.o.QwenHistory
+	}
+	if history == nil {
+		return wire.HistoryPage{Entries: []wire.HistoryEntry{}, Seq: seq}, nil
+	}
+	page, err := history(ctx, a.SessionID, e.Folder, a.Before, a.Limit)
 	if err != nil {
 		return wire.HistoryPage{}, err
 	}
@@ -77,7 +84,7 @@ func (d *Driver) Reload(ctx context.Context, sessionID string, sel *wire.Selecti
 		return fmt.Errorf("%w: the session is working on a turn or waits on a request; reload it once it is idle", agent.ErrRefused)
 	}
 	if sel != nil {
-		if _, err := d.selectionSettings(e.Folder, sel, true); err != nil {
+		if _, err := d.toolSettings(e.Agent, e.Folder, sel, true); err != nil {
 			return err
 		}
 		updated, err := d.o.Registry.Update(sessionID, func(e *agent.Entry) { e.Selection = kept(sel) })
@@ -122,6 +129,7 @@ func (d *Driver) Sessions(ctx context.Context) []wire.Session {
 		return nil
 	}
 	pids := d.pids(ctx)
+	allowBypass := d.current().AllowBypass
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := []wire.Session{}
@@ -130,7 +138,23 @@ func (d *Driver) Sessions(ctx context.Context) []wire.Session {
 		if l := d.live[e.SessionID]; l != nil {
 			liveSession(&s, l, pids)
 		}
+		s.Modes = withoutBypass(s.Modes, allowBypass)
 		out = append(out, s)
+	}
+	return out
+}
+
+// withoutBypass leaves out the modes that never ask unless the station allows them: Claude Code's adapter leaves
+// bypassPermissions out itself when told so, Qwen Code offers yolo whatever the station allows.
+func withoutBypass(ms []wire.Mode, allowBypass bool) []wire.Mode {
+	if allowBypass {
+		return ms
+	}
+	out := []wire.Mode{}
+	for _, m := range ms {
+		if !agent.IsBypass(m.ID) {
+			out = append(out, m)
+		}
 	}
 	return out
 }
@@ -185,7 +209,8 @@ func liveSession(s *wire.Session, l *live, pids map[string]int) {
 	sort.Slice(dr.Subagents, func(i, j int) bool { return dr.Subagents[i].ID < dr.Subagents[j].ID })
 }
 
-var modeNames = map[string]string{"default": "Default", "acceptEdits": "Accept edits", "plan": "Plan", "auto": "Auto", "dontAsk": "Don't ask", agent.BypassMode: "Bypass permissions"}
+var modeNames = map[string]string{"default": "Default", "acceptEdits": "Accept edits", "plan": "Plan", "auto": "Auto", "dontAsk": "Don't ask", agent.BypassMode: "Bypass permissions",
+	"auto-edit": "Auto edit", agent.QwenBypassMode: "YOLO"}
 
 func modes(ids []string) []wire.Mode {
 	out := []wire.Mode{}

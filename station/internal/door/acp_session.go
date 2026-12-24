@@ -104,10 +104,11 @@ func (s *Server) sessionNew(ctx context.Context, c *conn, m acp.Message) (any, e
 	if len(p.MCPServers) > 0 {
 		return nil, errors.New("refused: session/new through the local door takes no MCP servers: a session gets Spanwire only from the hub")
 	}
-	if p.Meta.Agent != "" && p.Meta.Agent != "claude-code" {
-		return nil, fmt.Errorf("refused: this station runs no agent %q (only claude-code)", p.Meta.Agent)
-	}
+	// the agent (ADR 0035): the driver refuses one the station doesn't offer, as for the hub
 	args := map[string]any{"driven": true, "mode": p.Meta.Mode, "model": p.Meta.Model, "remoteControl": p.Meta.RemoteControl}
+	if p.Meta.Agent != "" {
+		args["agent"] = p.Meta.Agent
+	}
 	if p.Cwd != "" {
 		args["folder"] = p.Cwd
 	}

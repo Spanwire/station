@@ -1,0 +1,169 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/Spanwire/station/station/internal/approval"
+	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/service"
+)
+
+// QwenKeyEnv holds the model server's key for station install and station agent qwen-code: never a flag, which
+// other users of the machine could read in the process list.
+const QwenKeyEnv = "QWEN_CODE_API_KEY"
+
+// confirmAgent asks the person before the station's sessions may run an agent that sends their code to a model
+// server (ADR 0035), as folder add asks before a folder (ADR 0025); tests replace it.
+var confirmAgent = confirmAgentWith
+
+// errAgentInSession refuses station agent where a session of the station runs it.
+var errAgentInSession = errors.New("agent can't run inside a session the station started: the person at this machine runs it in a terminal of their own")
+
+// agentCmd sets up, removes and lists the agents the station's driven sessions can run besides Claude Code, on this
+// machine only (ADR 0035): no command from Spanwire can, since whoever sets the model server's address decides where
+// the sessions' code is sent (V13). It changes the configuration file; the station uses it from its next start.
+//
+//	station agent list
+//	station agent qwen-code --url <model server> --model <model> [--command <qwen>]   (the key in QWEN_CODE_API_KEY)
+//	station agent qwen-code --off
+func agentCmd(args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("agent needs list or qwen-code")
+	}
+	sub, args := args[0], args[1:]
+	fs := flag.NewFlagSet("agent "+sub, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
+	url := fs.String("url", "", "the model server's OpenAI-compatible API, e.g. http://127.0.0.1:8090/v1")
+	model := fs.String("model", "", "the model's name on that server")
+	command := fs.String("command", "", "Qwen Code's command, a name on PATH or a path (default: qwen on PATH)")
+	off := fs.Bool("off", false, "remove Qwen Code: new sessions can no longer run it")
+	pos, err := parseInterleaved(fs, args)
+	if err != nil {
+		return fmt.Errorf("agent %s: %w", sub, err)
+	}
+	if err := resolve(); err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("agent %s takes no %q", sub, pos[0])
+	}
+	switch sub {
+	case "list":
+		return listAgents(*cfgPath, out)
+	case "qwen-code":
+	default:
+		return fmt.Errorf("agent %s: use list or qwen-code", sub)
+	}
+	if inSession() {
+		return errAgentInSession
+	}
+	if *off {
+		return removeQwen(*name, *cfgPath, out)
+	}
+	return setQwen(*name, *cfgPath, *command, *url, *model, out)
+}
+
+// removeQwen takes Qwen Code out of the configuration at cfgPath.
+func removeQwen(name, cfgPath string, out io.Writer) error {
+	if err := config.SetQwenCode(cfgPath, home(), nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "removed Qwen Code; the station offers it no more once its service %s restarts\n", service.Name(name))
+	return nil
+}
+
+// setQwen sets Qwen Code up in the configuration at cfgPath, once the person at the machine confirmed it.
+func setQwen(name, cfgPath, command, url, model string, out io.Writer) error {
+	q, err := qwenSetting(command, url, model, os.Getenv(QwenKeyEnv), exec.LookPath)
+	if err != nil {
+		return err
+	}
+	if err := q.Check(); err != nil {
+		return err
+	}
+	if err := confirmAgent(name, "Qwen Code ("+q.Command+"), which sends their code to "+q.BaseURL+" (model "+q.Model+")"); err != nil {
+		return err
+	}
+	if err := config.SetQwenCode(cfgPath, home(), q); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "set up Qwen Code with %s at %s; the station offers it once its service %s restarts (station install again drops it unless you pass --qwen-code-url)\n", q.Model, q.BaseURL, service.Name(name))
+	return nil
+}
+
+// qwenSetting is Qwen Code's setting from the flags: its command found on PATH when not a path, the server and the
+// model required.
+func qwenSetting(command, url, model, key string, lookPath func(string) (string, error)) (*config.QwenCode, error) {
+	if url == "" || model == "" {
+		return nil, errors.New("qwen-code needs --url (the model server's OpenAI-compatible API) and --model")
+	}
+	if command == "" {
+		command = "qwen"
+	}
+	if !strings.Contains(command, "/") {
+		p, err := lookPath(command)
+		if err != nil {
+			return nil, fmt.Errorf("%s is not on PATH: install Qwen Code (npm install -g @qwen-code/qwen-code), or pass --command", command)
+		}
+		command = p
+	}
+	abs, err := filepath.Abs(command)
+	if err != nil {
+		return nil, err
+	}
+	return &config.QwenCode{Command: abs, BaseURL: url, Model: model, APIKey: key}, nil
+}
+
+// listAgents prints the agents the station's sessions can run, one per line: Claude Code, and Qwen Code with its
+// server and model (never its key).
+func listAgents(cfgPath string, out io.Writer) error {
+	cfg, err := config.Load(cfgPath, home())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "claude-code\t%s\n", cfg.Claude)
+	if q := cfg.QwenCode; q != nil {
+		fmt.Fprintf(out, "qwen-code\t%s\t%s\t%s\n", q.Command, q.BaseURL, q.Model)
+	}
+	return nil
+}
+
+// confirmAgentWith asks as folder add does: on macOS the system's dialog only, elsewhere the controlling terminal.
+func confirmAgentWith(name, what string) error {
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		ok, err := approval.DeviceOwner{}.Approve(ctx, approval.Request{Kind: approval.Agent, Text: what, Station: name})
+		switch {
+		case err != nil:
+			return fmt.Errorf("not set up: %w", err)
+		case !ok:
+			return errors.New("not set up: refused in the dialog")
+		}
+		return nil
+	}
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return errors.New("not set up: there is no terminal to confirm on; run station agent in a terminal on this machine")
+	}
+	defer tty.Close()
+	fmt.Fprintf(tty, "Sessions started through Spanwire may then run %s. Set it up? [y/N] ", what)
+	line, _ := bufio.NewReader(tty).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return nil
+	}
+	return errors.New("not set up")
+}

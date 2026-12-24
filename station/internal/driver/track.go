@@ -108,8 +108,8 @@ func (d *Driver) modeUpdated(id string, l *live, mode string) {
 		l.mode = mode
 		go d.saveMode(id, l.mode)
 	}
-	if mode == agent.BypassMode && !d.current().AllowBypass && l.why == "" {
-		l.why = "stopped: the agent switched to " + agent.BypassMode + ", which this station does not allow"
+	if agent.IsBypass(mode) && !d.current().AllowBypass && l.why == "" {
+		l.why = "stopped: the agent switched to " + mode + ", which this station does not allow"
 		go d.halt(id, l)
 	}
 }
