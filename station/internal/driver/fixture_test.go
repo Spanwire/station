@@ -122,6 +122,8 @@ func setup(t *testing.T, script fakeagent.Script, allowBypass bool, opts ...func
 		close(done)
 	}()
 	t.Cleanup(func() {
+		// a split CheckCleared began still resumes the session it goes on as: let it end before stopping them all
+		waitChecked(t, f)
 		for _, s := range f.d.Sessions(context.Background()) {
 			_ = f.d.Stop(context.Background(), s.SessionID)
 		}

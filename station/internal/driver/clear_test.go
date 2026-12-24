@@ -140,7 +140,13 @@ func TestClearWaitsWhileClaudeCodeIsBusy(t *testing.T) {
 
 	c.busy.Store(false)
 	f.d.CheckCleared()
-	waitFor(t, "the split", func() bool { return f.d.Has(outsideID) && f.session(t, id).Status == "stopped" })
+	// the new session's entry is there before the cleared one stops, and the split resumes it after: wait for the
+	// split to end, or the resume starts a process after the test (#71)
+	waitFor(t, "the split", func() bool { return f.d.Has(outsideID) && f.session(t, outsideID).Status != "stopped" })
+	waitChecked(t, f)
+	if old := f.session(t, id); old.Status != "stopped" || old.ContinuedAs != outsideID {
+		t.Fatalf("cleared session %+v", old.Driven)
+	}
 }
 
 // Reload of a session whose process runs as another one after a /clear resumes that one, never the session before
