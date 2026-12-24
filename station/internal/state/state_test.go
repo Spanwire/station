@@ -71,6 +71,39 @@ func TestDerive(t *testing.T) {
 	}
 }
 
+func TestDerive_BackgroundJobs(t *testing.T) {
+	verify := claude.Job{ID: "bqrae81am", Kind: claude.JobCommand, Description: "Verify the PBS datastore", StartedAt: ago(3 * time.Minute)}
+	agent := claude.Job{ID: "acf039e6bc1749d24", Kind: claude.JobAgent, Description: "Review station PR 84", StartedAt: ago(40 * time.Minute)}
+	monitor := claude.Job{ID: "bjvj6www2", Kind: claude.JobMonitor, StartedAt: ago(5 * time.Minute), Until: now.Add(15 * time.Minute)}
+	wakeup := claude.Job{ID: "wakeup", Kind: claude.JobWakeup, StartedAt: ago(time.Minute), Until: now.Add(25 * time.Minute)}
+	reply := tr(claude.MoveReply, 3*time.Minute, "")
+	cases := []struct {
+		name   string
+		in     Inputs
+		state  wire.State
+		reason string
+	}{
+		{"a reply while its command runs is working, not needs you", Inputs{Status: "idle", StatusSince: ago(3 * time.Minute), Transcript: reply, Jobs: []claude.Job{verify}}, wire.Working, `waiting on its background command "Verify the PBS datastore" for 3 min`},
+		{"past the done time it still waits", Inputs{Status: "idle", StatusSince: ago(5 * time.Hour), Transcript: tr(claude.MoveReply, 5*time.Hour, ""), Jobs: []claude.Job{verify}}, wire.Working, `waiting on its background command "Verify the PBS datastore" for 3 min`},
+		{"an agent, and more", Inputs{Status: "idle", StatusSince: ago(time.Minute), Transcript: reply, Jobs: []claude.Job{agent, verify}}, wire.Working, `waiting on its background agent "Review station PR 84" for 40 min; and 1 more job`},
+		{"a monitor without a description", Inputs{Status: "idle", StatusSince: ago(time.Minute), Transcript: reply, Jobs: []claude.Job{monitor}}, wire.Working, "waiting on its monitor for 5 min"},
+		{"a wake-up", Inputs{Status: "idle", StatusSince: ago(time.Minute), Transcript: reply, Jobs: []claude.Job{wakeup}}, wire.Working, "wakes itself up in 25 min"},
+		{"a job comes before a wake-up", Inputs{Status: "idle", StatusSince: ago(time.Minute), Transcript: reply, Jobs: []claude.Job{wakeup, monitor}}, wire.Working, "waiting on its monitor for 5 min; and 1 more job"},
+		{"it waits on its job, not on unsaved work", Inputs{Status: "idle", StatusSince: ago(time.Minute), Transcript: reply, Clones: []wire.Clone{dirty}, Jobs: []claude.Job{verify}}, wire.Working, `waiting on its background command "Verify the PBS datastore" for 3 min`},
+		{"a question still needs you", Inputs{Status: "idle", StatusSince: ago(time.Minute), Transcript: tr(claude.MoveQuestion, time.Minute, ""), Jobs: []claude.Job{verify}}, wire.NeedsYou, "asked a question 1 min ago"},
+		{"a permission prompt still needs you", Inputs{Status: "idle", StatusSince: ago(time.Minute), Transcript: tr(claude.MoveToolRunning, time.Minute, "Bash"), Jobs: []claude.Job{verify}}, wire.NeedsYou, "asked for permission to use Bash 1 min ago"},
+		{"a failed source is still unknown", Inputs{Status: "idle", StatusSince: ago(time.Minute), Transcript: reply, Missing: []string{"gh: x"}, Jobs: []claude.Job{verify}}, wire.Unknown, "could not read gh: x"},
+		{"busy is working as before", Inputs{Status: "busy", StatusSince: ago(2 * time.Minute), Transcript: reply, Jobs: []claude.Job{verify}}, wire.Working, "working for 2 min"},
+		{"a stopped session's jobs ended with it", Inputs{Status: "idle", Stopped: true, StatusSince: ago(20 * time.Minute), Transcript: tr(claude.MoveNone, 20*time.Minute, ""), Jobs: []claude.Job{verify}}, wire.NeedsYou, "stopped for 20 min"},
+	}
+	for _, c := range cases {
+		state, reason := Derive(c.in, now, doneAfter)
+		if state != c.state || reason != c.reason {
+			t.Errorf("%s: got %s %q, want %s %q", c.name, state, reason, c.state, c.reason)
+		}
+	}
+}
+
 func TestDerive_MissingTranscriptIsUnknown(t *testing.T) {
 	// Idle long enough to be done, nothing open, but no transcript: never done.
 	state, reason := Derive(Inputs{Status: "idle", StatusSince: ago(10 * time.Hour), Missing: []string{"transcript: open /x.jsonl: no such file or directory"}}, now, doneAfter)

@@ -47,6 +47,7 @@ type jobLine struct {
 	Type        string `json:"type"`
 	IsSidechain bool   `json:"isSidechain"`
 	Timestamp   string `json:"timestamp"`
+	Origin      origin `json:"origin"`
 	Message     struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -54,8 +55,16 @@ type jobLine struct {
 	Attachment    *struct {
 		Type   string          `json:"type"`
 		Prompt json.RawMessage `json:"prompt"`
+		Origin origin          `json:"origin"`
 	} `json:"attachment"`
 }
+
+// origin says who wrote a line; only Claude Code's own task notifications end a job, not a person quoting one.
+type origin struct {
+	Kind string `json:"kind"`
+}
+
+const notificationOrigin = "task-notification"
 
 // toolUseResult holds the fields of Claude Code's toolUseResult that say a call started background work, or stopped it.
 type toolUseResult struct {
@@ -90,10 +99,10 @@ func (st *scanned) jobs(line []byte) {
 		st.calledIn(e.Message.Content)
 	case "user":
 		at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
-		st.answeredIn(e.Message.Content, e.ToolUseResult, at)
+		st.answeredIn(e.Message.Content, e.ToolUseResult, at, e.Origin.Kind == notificationOrigin)
 	case "attachment": // a notification queued while Claude was busy reaches the conversation as an attachment
 		var text string
-		if e.Attachment != nil && e.Attachment.Type == "queued_command" && json.Unmarshal(e.Attachment.Prompt, &text) == nil {
+		if e.Attachment != nil && e.Attachment.Type == "queued_command" && e.Attachment.Origin.Kind == notificationOrigin && json.Unmarshal(e.Attachment.Prompt, &text) == nil {
 			st.notified(text)
 		}
 	}
@@ -115,11 +124,13 @@ func (st *scanned) calledIn(content json.RawMessage) {
 	}
 }
 
-// answeredIn reads a user line: a task notification, or a tool call's result.
-func (st *scanned) answeredIn(content, result json.RawMessage, at time.Time) {
+// answeredIn reads a user line: a task notification (notification), or a tool call's result.
+func (st *scanned) answeredIn(content, result json.RawMessage, at time.Time, notification bool) {
 	var text string
 	if json.Unmarshal(content, &text) == nil {
-		st.notified(text)
+		if notification {
+			st.notified(text)
+		}
 		return
 	}
 	var blocks []block
@@ -129,7 +140,9 @@ func (st *scanned) answeredIn(content, result json.RawMessage, at time.Time) {
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
-			st.notified(b.Text)
+			if notification {
+				st.notified(b.Text)
+			}
 		case "tool_result":
 			c := st.calls[b.ToolUseID]
 			delete(st.calls, b.ToolUseID)
