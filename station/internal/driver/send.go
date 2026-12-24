@@ -207,6 +207,9 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := d.recreateFolder(ctx, e); err != nil {
+		return nil, err
+	}
 	settings, err := d.selectionSettings(e.Folder, e.Selection, false)
 	if err != nil {
 		return nil, err

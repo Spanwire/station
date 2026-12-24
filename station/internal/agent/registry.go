@@ -55,6 +55,11 @@ type Entry struct {
 	// Selection: the connectors and plugins the session runs with, by name only (ADR 0020); nil all. A reload or a
 	// wake starts its process again with it.
 	Selection *wire.Selection `json:"selection,omitempty"`
+	// Origin and Branch: the folder's git origin (without user or password) and branch when the session last stopped,
+	// if the folder is a git checkout; a resume clones it again from them when the folder was deleted meanwhile (ADR
+	// 0032).
+	Origin string `json:"origin,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 type registryFile struct {
