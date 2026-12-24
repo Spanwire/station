@@ -131,7 +131,7 @@ jobs:
           message: Door on macOS coverage from ${{ github.workflow }} run ${{ github.run_id }}
   # The release, built but not published: a broken package or SBOM step shows here before a tag needs it.
   goreleaser:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest # as the release: the macOS builds need cgo for Touch ID
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -156,3 +156,8 @@ jobs:
             test -s "$archive.cdx.json" || { echo "no SBOM for $archive"; exit 1; }
           done
           ls dist/*.tar.gz dist/*.deb dist/*.cdx.json
+      - name: The macOS station has Touch ID
+        run: |
+          for bin in dist/station_darwin_*/station; do
+            otool -L "$bin" | grep -q LocalAuthentication || { echo "$bin: built without cgo, no Touch ID"; exit 1; }
+          done
