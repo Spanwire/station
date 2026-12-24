@@ -47,7 +47,6 @@
       "requests": [],
       "usage": null,
       "subagents": [],
-      "lastSeq": 42,
       "stoppedReason": "cleared: goes on as devbox-5c1e",
       "continuedAs": "5c1ea4ed-7a3b-4c2d-9e1f-0a6b2c3d4e5f"
     },
@@ -92,7 +91,6 @@
       "requests": [],
       "usage": null,
       "subagents": [],
-      "lastSeq": 0,
       "stoppedReason": ""
     }
   ],

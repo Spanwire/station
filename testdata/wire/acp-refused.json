@@ -1,0 +1,1 @@
+{ "jsonrpc": "2.0", "id": "sw-9a7e3c1d-2b4f-4e68-8d05-c1f3a6b9e270", "error": { "code": -32000, "message": "refused: bypassPermissions is not allowed on this station" } }

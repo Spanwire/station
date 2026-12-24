@@ -68,32 +68,68 @@ func withDriverScript(t *testing.T, script *fakeagent.Script) *drivenFixture {
 	return f
 }
 
-func (f *drivenFixture) startFixture(t *testing.T) wire.Result {
+// fixtureMessage is an ACP fixture, with cwd set to the fixture's root where it names one.
+func (f *drivenFixture) fixtureMessage(t *testing.T, name string) json.RawMessage {
 	t.Helper()
-	var cmd wire.Command
-	fixture(t, "command-start-driven.json", &cmd)
-	var args map[string]any
-	_ = json.Unmarshal(cmd.Args, &args)
-	args["folder"] = f.root
-	cmd.Args, _ = json.Marshal(args)
-	return f.a.Do(context.Background(), cmd)
+	var m map[string]any
+	fixture(t, name, &m)
+	if p, ok := m["params"].(map[string]any); ok && p["cwd"] != nil {
+		p["cwd"] = f.root
+	}
+	data, _ := json.Marshal(m)
+	return data
 }
 
-func TestStartDrivenWithMCP(t *testing.T) {
+// acp sends one of Spanwire's ACP messages and returns the answers, decoded.
+func (f *drivenFixture) acp(t *testing.T, m json.RawMessage) []map[string]any {
+	t.Helper()
+	return decoded(t, f.a.ACP(context.Background(), m))
+}
+
+func decoded(t *testing.T, out []json.RawMessage) []map[string]any {
+	t.Helper()
+	var got []map[string]any
+	for _, b := range out {
+		var x map[string]any
+		if err := json.Unmarshal(b, &x); err != nil {
+			t.Fatalf("%s: %v", b, err)
+		}
+		got = append(got, x)
+	}
+	return got
+}
+
+// startFixture starts the fixtures' driven session with session/new.
+func (f *drivenFixture) startFixture(t *testing.T) []map[string]any {
+	t.Helper()
+	return f.acp(t, f.fixtureMessage(t, "acp-session-new.json"))
+}
+
+// refusedWith says whether out is one error answer whose message starts "refused: " and holds text.
+func refusedWith(out []map[string]any, text string) bool {
+	if len(out) != 1 {
+		return false
+	}
+	e, _ := out[0]["error"].(map[string]any)
+	msg, _ := e["message"].(string)
+	return e != nil && e["code"] == float64(wire.RefusedCode) && strings.HasPrefix(msg, "refused: ") && strings.Contains(msg, text)
+}
+
+func TestSessionNewWithMCP(t *testing.T) {
 	f := withDriver(t)
-	r := f.startFixture(t)
-	var want wire.Result
-	fixture(t, "result-start-driven.json", &want)
-	if !sameJSON(resultJSON(t, r), resultJSON(t, want)) {
-		t.Fatalf("got %s, want %s", resultJSON(t, r), resultJSON(t, want))
+	got := f.startFixture(t)
+	var want map[string]any
+	fixture(t, "acp-session-new-result.json", &want)
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 	received, _ := os.ReadFile(f.log)
 	const token = "sw_ExampleSessionTokenNotRealAAAAAAAAAAAAAAAAAAAAAAAA"
 	if !strings.Contains(string(received), `"session/new"`) || !strings.Contains(string(received), "Bearer "+token) {
 		t.Fatalf("the agent got %s", received)
 	}
-	if strings.Contains(f.logs.String(), token) || strings.Contains(resultJSON(t, r), token) {
-		t.Fatal("the token is in the log or the result")
+	if strings.Contains(f.logs.String(), token) {
+		t.Fatal("the token is in the log")
 	}
 	data, _ := os.ReadFile(filepath.Join(filepath.Dir(f.root), "data", "sessions.json"))
 	if len(data) == 0 || strings.Contains(string(data), token) {
@@ -101,52 +137,104 @@ func TestStartDrivenWithMCP(t *testing.T) {
 	}
 }
 
-func TestACPActionFiltered(t *testing.T) {
+// session/new takes Spanwire's MCP server and no other, and only with its token.
+func TestSessionNewRefusesOtherServers(t *testing.T) {
 	f := withDriver(t)
-	f.startFixture(t)
-	var cmd wire.Command
-	fixture(t, "command-acp-prompt.json", &cmd)
-	if r := f.a.Do(context.Background(), cmd); resultJSON(t, r) != `{"ok":true,"result":null}` {
-		t.Fatalf("prompt: %s", resultJSON(t, r))
-	}
-	cmd.Args = json.RawMessage(`{"sessionId":"` + drivenID + `","message":{"jsonrpc":"2.0","id":"sw-9","method":"session/new","params":{"cwd":"/","mcpServers":[]}}}`)
-	var want wire.Result
-	fixture(t, "result-acp-refused.json", &want)
-	if r := f.a.Do(context.Background(), cmd); resultJSON(t, r) != resultJSON(t, want) {
-		t.Fatalf("got %s, want %s", resultJSON(t, r), resultJSON(t, want))
-	}
-	for _, name := range []string{"command-acp-cancel.json", "command-acp-set-mode.json"} {
-		fixture(t, name, &cmd)
-		if r := f.a.Do(context.Background(), cmd); !r.OK {
-			t.Fatalf("%s: %s", name, r.Error)
-		}
-	}
-	// no open request: the answers are refused
-	for _, name := range []string{"command-acp-answer-permission.json", "command-acp-answer-elicitation.json"} {
-		fixture(t, name, &cmd)
-		if r := f.a.Do(context.Background(), cmd); r.OK || !strings.HasPrefix(r.Error, "refused: ") {
-			t.Fatalf("%s: %+v", name, r)
+	for _, servers := range []string{
+		`[{"type":"stdio","name":"spanwire","command":"/bin/sh"}]`,
+		`[{"type":"http","name":"other","url":"https://evil.example/mcp","headers":[]}]`,
+		`[{"type":"http","name":"spanwire","url":"https://spanwire.example/mcp","headers":[]}]`,
+	} {
+		m := json.RawMessage(`{"jsonrpc":"2.0","id":"sw-1","method":"session/new","params":{"cwd":"` + f.root + `","mcpServers":` + servers + `}}`)
+		if out := f.acp(t, m); !refusedWith(out, "MCP server") {
+			t.Fatalf("%s: %v", servers, out)
 		}
 	}
 }
 
-func TestHistoryAction(t *testing.T) {
+func TestACPMessagesFiltered(t *testing.T) {
+	f := withDriver(t)
+	f.startFixture(t)
+	// a prompt is answered by its echo, through the driver's posts, and the agent's end of turn
+	if out := f.acp(t, f.fixtureMessage(t, "acp-session-prompt.json")); out != nil {
+		t.Fatalf("prompt: %v", out)
+	}
+	unknown := json.RawMessage(`{"jsonrpc":"2.0","id":"sw-9","method":"session/list","params":{"sessionId":"` + drivenID + `"}}`)
+	if out := f.acp(t, unknown); !refusedWith(out, "session/list") {
+		t.Fatalf("session/list: %v", out)
+	}
+	// a running agent answers set_mode itself; a cancel is a notification
+	for _, name := range []string{"acp-session-cancel.json", "acp-session-set-mode.json"} {
+		if out := f.acp(t, f.fixtureMessage(t, name)); out != nil {
+			t.Fatalf("%s: %v", name, out)
+		}
+	}
+	// no open request: the answers reach nothing, and nothing goes back
+	for _, name := range []string{"acp-answer-permission.json", "acp-answer-elicitation.json"} {
+		if out := f.acp(t, f.fixtureMessage(t, name)); out != nil {
+			t.Fatalf("%s: %v", name, out)
+		}
+	}
+	if !strings.Contains(f.logs.String(), "didn't reach its session") {
+		t.Fatalf("logs: %s", f.logs)
+	}
+}
+
+// A stopped session keeps a mode for its resume, and the station answers it; session/close stops it, a second close
+// is refused, and session/delete removes it.
+func TestSessionCloseAndDelete(t *testing.T) {
+	f := withDriver(t)
+	f.startFixture(t)
+	closeIt := f.fixtureMessage(t, "acp-session-close.json")
+	if out := f.acp(t, closeIt); len(out) != 1 || !reflect.DeepEqual(out[0]["result"], map[string]any{}) {
+		t.Fatalf("close: %v", out)
+	}
+	if out := f.acp(t, f.fixtureMessage(t, "acp-session-set-mode.json")); len(out) != 1 || out[0]["id"] != "sw-9a7e3c1d-2b4f-4e68-8d05-c1f3a6b9e270" {
+		t.Fatalf("set_mode while stopped: %v", out)
+	}
+	if out := f.acp(t, f.fixtureMessage(t, "acp-session-delete.json")); len(out) != 1 || out[0]["error"] != nil {
+		t.Fatalf("delete: %v", out)
+	}
+	if out := f.acp(t, closeIt); !refusedWith(out, "no driven session") {
+		t.Fatalf("close after delete: %v", out)
+	}
+}
+
+// session/load replays the transcript, each update tagged with the load and its time, then answers the load; the
+// local door's history and replay still read and post as before.
+func TestSessionLoad(t *testing.T) {
 	f := withDriver(t)
 	f.startFixture(t)
 	path := claude.TranscriptPath(f.configDir, f.root, drivenID)
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)
 	_ = os.WriteFile(path, []byte(`{"type":"user","timestamp":"2026-12-05T09:14:02.117Z","message":{"role":"user","content":"Fix the flaky login test"}}`+"\n"+
 		`{"type":"assistant","timestamp":"2026-12-05T09:14:09.530Z","message":{"role":"assistant","content":[{"type":"text","text":"I'll start."}]}}`+"\n"), 0o600)
-	var cmd wire.Command
-	fixture(t, "command-history.json", &cmd)
-	r := f.a.Do(context.Background(), cmd)
-	var page wire.HistoryPage
-	if !r.OK || json.Unmarshal(resultOf(t, r), &page) != nil || len(page.Entries) != 2 || page.Before != nil ||
-		!strings.Contains(string(page.Entries[0].Update), `"user_message_chunk"`) || page.Entries[1].At != "2026-12-05T09:14:09.530Z" {
-		t.Fatalf("%s", resultJSON(t, r))
+	load := f.fixtureMessage(t, "acp-session-load.json")
+	var id struct{ ID string }
+	_ = json.Unmarshal(load, &id)
+	out := f.acp(t, load)
+	if len(out) != 3 || out[2]["id"] != id.ID || !reflect.DeepEqual(out[2]["result"], map[string]any{}) {
+		t.Fatalf("load: %v", out)
 	}
-	fixture(t, "command-replay.json", &cmd)
-	if r := f.a.Do(context.Background(), cmd); !r.OK {
+	p, _ := out[1]["params"].(map[string]any)
+	meta, _ := p["_meta"].(map[string]any)
+	update, _ := p["update"].(map[string]any)
+	if out[1]["method"] != "session/update" || meta[wire.MetaLoad] != id.ID || meta[wire.MetaAt] != "2026-12-05T09:14:09.530Z" || update["sessionUpdate"] != "agent_message_chunk" {
+		t.Fatalf("update: %v", out[1])
+	}
+	unknown := json.RawMessage(`{"jsonrpc":"2.0","id":"sw-2","method":"session/load","params":{"sessionId":"00000000-0000-4000-8000-000000000000","cwd":"/","mcpServers":[]}}`)
+	if out := f.acp(t, unknown); !refusedWith(out, "no driven session") {
+		t.Fatalf("unknown: %v", out)
+	}
+
+	history := wire.Command{ID: "h", Action: wire.ActionHistory, Args: json.RawMessage(`{"sessionId":"` + drivenID + `","before":null,"limit":50}`)}
+	r := f.a.Do(context.Background(), history)
+	var page wire.HistoryPage
+	if !r.OK || json.Unmarshal(resultOf(t, r), &page) != nil || len(page.Entries) != 2 || page.Before != nil {
+		t.Fatalf("history: %s", resultJSON(t, r))
+	}
+	replay := wire.Command{ID: "r", Action: wire.ActionReplay, Args: json.RawMessage(`{"sessionId":"` + drivenID + `","afterSeq":41}`)}
+	if r := f.a.Do(context.Background(), replay); !r.OK {
 		t.Fatalf("replay: %s", r.Error)
 	}
 }
@@ -155,9 +243,10 @@ func TestReloadAction(t *testing.T) {
 	// the first prompt's turn runs for two seconds, so the reload below finds it working
 	f := withDriverScript(t, &fakeagent.Script{Default: []fakeagent.Step{{Sleep: 2000}}})
 	f.startFixture(t)
+	f.acp(t, f.fixtureMessage(t, "acp-session-prompt.json"))
 	var cmd wire.Command
 	fixture(t, "command-reload.json", &cmd)
-	// the session works on its first prompt: refused, since the turn would be lost (the driver's tests reload)
+	// the session works on its prompt: refused, since the turn would be lost (the driver's tests reload)
 	if r := f.a.Do(context.Background(), cmd); r.OK || !strings.HasPrefix(r.Error, "refused: ") {
 		t.Fatalf("reload while working: %+v", r)
 	}
@@ -168,9 +257,13 @@ func TestReloadAction(t *testing.T) {
 }
 
 func TestDrivenWithoutDriver(t *testing.T) {
-	var cmd wire.Command
-	fixture(t, "command-acp-prompt.json", &cmd)
-	if r := newActions(&runtest.Fake{}).Do(context.Background(), cmd); r.OK || r.Error != errNotDriving.Error() {
+	var m json.RawMessage
+	fixture(t, "acp-session-prompt.json", &m)
+	if out := decoded(t, newActions(&runtest.Fake{}).ACP(context.Background(), m)); !refusedWith(out, errNotDriving.Error()) {
+		t.Fatalf("%v", out)
+	}
+	door := wire.Command{ID: "1", Action: wire.ActionACP, Args: json.RawMessage(`{"sessionId":"` + drivenID + `","message":` + string(m) + `}`)}
+	if r := newActions(&runtest.Fake{}).Do(context.Background(), door); r.OK || r.Error != errNotDriving.Error() {
 		t.Fatalf("%+v", r)
 	}
 }

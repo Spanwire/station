@@ -72,7 +72,7 @@ func (d *Driver) repinned(id string, l *live, it agent.Item) {
 		return
 	}
 	orig := m.ID
-	m.ID = genID(l.gen, orig)
+	m.ID = genID(id, l.gen, orig)
 	d.track(id, l, m)
 	r := l.requests[acp.IDKey(m.ID)]
 	r.line, r.orig = it.Seq, orig
@@ -100,7 +100,7 @@ func (d *Driver) relay(id string, l *live, it agent.Item) int64 {
 	}
 	orig := m.ID
 	if m.IsRequest() {
-		m.ID = genID(l.gen, orig)
+		m.ID = genID(id, l.gen, orig)
 	}
 	d.track(id, l, m)
 	d.enqueue(id, l, m)

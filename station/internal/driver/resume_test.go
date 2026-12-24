@@ -233,17 +233,28 @@ func TestResumeChecksTokenURL(t *testing.T) {
 	}
 }
 
-// A stopped session keeps a mode or model set meanwhile, for its resume.
+// A stopped session keeps a mode or model set meanwhile, for its resume, and Deliver says so; a running one gives it
+// to its agent, which answers.
 func TestStoppedSessionKeepsSettings(t *testing.T) {
 	f := setup(t, fakeagent.Script{}, false)
 	id := f.start(t, "")
+	running, _ := acp.NewRequest(json.RawMessage(`"sw-r"`), agent.MethodSetMode, map[string]string{"sessionId": id, "modeId": "default"})
+	raw, _ := running.Marshal()
+	if kept, err := f.d.Deliver(context.Background(), id, raw); err != nil || kept {
+		t.Fatalf("running: kept %v, %v", kept, err)
+	}
 	if err := f.d.Stop(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	mode, _ := acp.NewRequest(json.RawMessage(`"sw-m"`), agent.MethodSetMode, map[string]string{"sessionId": id, "modeId": "plan"})
-	f.send(t, id, mode)
 	model, _ := acp.NewRequest(json.RawMessage(`"sw-c"`), agent.MethodSetConfigOption, map[string]string{"sessionId": id, "configId": "model", "value": "opus"})
-	f.send(t, id, model)
+	for _, m := range []acp.Message{mode, model} {
+		raw, _ := m.Marshal()
+		kept, err := f.d.Deliver(context.Background(), id, raw)
+		if err != nil || !kept {
+			t.Fatalf("%s: kept %v, %v", m.Method, kept, err)
+		}
+	}
 	e, _ := f.d.entry(id)
 	if e.Mode != "plan" || e.Model == nil || *e.Model != "opus" {
 		t.Fatalf("entry %+v", e)

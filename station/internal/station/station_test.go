@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -241,4 +242,17 @@ func TestLoop_PostedOnlyAfterTheSnapshotArrived(t *testing.T) {
 	}
 	notify(false)
 	eventually(t, "Posted after the resend", func() bool { return posted.Load() == 1 })
+}
+
+// An ACP message from Spanwire is carried out and what answers it is posted (protocol 12).
+func TestLoop_PostsWhatAnswersAnACPMessage(t *testing.T) {
+	h := newHub()
+	l := &Loop{Actions: &fakeActions{}, Hub: h, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	l.init()
+	var wg sync.WaitGroup
+	l.handleACP(context.Background(), &wg, json.RawMessage(`{"jsonrpc":"2.0","id":"sw-1","method":"session/load","params":{}}`))
+	wg.Wait()
+	if got := h.posts(); len(got) != 1 || !strings.Contains(string(got[0]), `"id":"sw-1"`) {
+		t.Fatalf("posted %s", got)
+	}
 }

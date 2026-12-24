@@ -42,9 +42,14 @@ func newActions(fake *runtest.Fake) *Actions {
 	return &Actions{Claude: claude.CLI{Runner: fake}, Tmux: tmux.Tmux{Runner: fake}, Runner: fake, StartDir: "/home/you/projects", Hostname: "devbox.lan"}
 }
 
+// A background start without Spanwire's MCP server (a session that works as no agent).
 func TestStart_FixtureCommand(t *testing.T) {
 	var cmd wire.Command
-	fixture(t, "command-start.json", &cmd)
+	fixture(t, "command-start-mcp.json", &cmd)
+	var plain map[string]any
+	_ = json.Unmarshal(cmd.Args, &plain)
+	delete(plain, "mcp")
+	cmd.Args, _ = json.Marshal(plain)
 	var args wire.StartArgs
 	_ = json.Unmarshal(cmd.Args, &args)
 	fake := &runtest.Fake{Func: func(c run.Cmd) (runtest.Reply, bool) {

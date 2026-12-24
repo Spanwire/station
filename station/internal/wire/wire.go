@@ -16,8 +16,13 @@ import "encoding/json"
 // Protocol 9 adds the idle stop (station #64, ADR 0021): stopIdleAfterMinutes in the station and in settings.
 // Protocol 10 adds a presence-only station's named sessions (#375, ADR 0077): it asks for their agents with
 // AgentRequest, and Spanwire wakes them by key (WakeKeyArgs).
+// Protocol 11 adds switching Remote Control (Spanwire #293).
+// Protocol 12 makes the wire to the hub plain ACP plus a control channel (Spanwire ADR 0082, ADR 0027): Spanwire's ACP
+// messages come as `acp` events on the command stream, the station posts a plain array of JSON-RPC messages to
+// PathACP without seq, and the driven start, acp, history and replay go from the hub's wire (the local door keeps
+// them until it speaks ACP). Spanwire serves no older protocol.
 const (
-	Protocol       = 10
+	Protocol       = 12
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -47,7 +52,7 @@ const (
 	PathSnapshot = "/station/v1/snapshot" // POST a Snapshot: 204
 	PathResults  = "/station/v1/results/" // POST a Result to PathResults + <command id>: 204
 	// Protocol 4 adds these.
-	PathACP          = "/station/v1/acp"           // POST an ACPBatch: 204
+	PathACP          = "/station/v1/acp"           // POST a JSON array of ACP messages (protocol 12): 204
 	PathSessionToken = "/station/v1/session-token" // POST a SessionTokenRequest: a SessionTokenResult
 	// Protocol 8 adds this.
 	PathPresence = "/station/v1/presence" // POST a Presence: 204; only a presence-only station
@@ -177,7 +182,7 @@ type Driven struct {
 	Requests      []Request  `json:"requests"` // open permission requests and questions
 	Usage         *Usage     `json:"usage"`
 	Subagents     []Subagent `json:"subagents"`
-	LastSeq       int64      `json:"lastSeq"` // the last seq posted
+	LastSeq       int64      `json:"lastSeq,omitempty"` // the last seq posted: the local door's only, the hub numbers itself (protocol 12)
 	StoppedReason string     `json:"stoppedReason"`
 	ContinuedAs   string     `json:"continuedAs,omitempty"` // protocol 7: the session it goes on as after /clear
 	// ReachableAs: the agent a presence-only station's session works as; only the door's list carries it (door
@@ -354,7 +359,8 @@ type ReplayResult struct {
 	OldestSeq *int64 `json:"oldestSeq,omitempty"`
 }
 
-// ACPBatch is the body of POST PathACP: agent→client messages, seq counting per driven session from 1.
+// ACPBatch is driven sessions' agent→client messages as the driver gives them, seq counting per driven session from 1:
+// the local door's acp frame takes them so; the hub's PathACP takes their messages alone (HubMessages).
 type ACPBatch struct {
 	Messages []ACPItem `json:"messages"`
 }
@@ -488,4 +494,89 @@ func Str(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// Spanwire's fields in ACP's _meta on the hub's wire (protocol 12, Spanwire ADR 0082).
+const (
+	MetaName          = "spanwire.app/name"          // session/new's name, and its result's
+	MetaMode          = "spanwire.app/mode"          // session/new's permission mode
+	MetaModel         = "spanwire.app/model"         // session/new's model; null: the agent's default
+	MetaRemoteControl = "spanwire.app/remoteControl" // session/new's Remote Control
+	MetaPrompt        = "spanwire.app/prompt"        // on the echo of a prompt the station took: the prompt's id
+	MetaLoad          = "spanwire.app/load"          // on an update a session/load replays: the load's id
+	MetaAt            = "spanwire.app/at"            // on an update a session/load replays: when it happened
+	MetaParent        = "spanwire.app/parent"        // on a subagent's update: the driven session it belongs to
+)
+
+// RefusedCode is the JSON-RPC error code of a message the station refuses; the error's message starts "refused: ".
+const RefusedCode = -32000
+
+// MaxPostMessages and MaxPostBytes bound one POST to PathACP.
+const (
+	MaxPostMessages = 500
+	MaxPostBytes    = 8 << 20
+)
+
+// SessionNewParams is what the station reads of Spanwire's session/new: a driven start.
+type SessionNewParams struct {
+	Cwd        string      `json:"cwd"`
+	MCPServers []MCPServer `json:"mcpServers"`
+	Meta       struct {
+		Name          *string `json:"spanwire.app/name"`
+		Mode          string  `json:"spanwire.app/mode"`
+		Model         *string `json:"spanwire.app/model"`
+		RemoteControl bool    `json:"spanwire.app/remoteControl"`
+	} `json:"_meta"`
+}
+
+// MCPServer is one of session/new's MCP servers, as ACP names an http one.
+type MCPServer struct {
+	Type    string       `json:"type"`
+	Name    string       `json:"name"`
+	URL     string       `json:"url"`
+	Headers []HTTPHeader `json:"headers"`
+}
+
+// HTTPHeader is a header of an http MCP server. Its value may hold an agent token: never log it.
+type HTTPHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// HubMessages is what PostACP sends the hub of a batch: each message alone, a subagent's update naming the driven
+// session it belongs to in MetaParent.
+func HubMessages(b ACPBatch) []json.RawMessage {
+	out := make([]json.RawMessage, 0, len(b.Messages))
+	for _, it := range b.Messages {
+		out = append(out, withParent(it))
+	}
+	return out
+}
+
+// withParent adds MetaParent to a message whose params name another session than the driven one it came from.
+func withParent(it ACPItem) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(it.Message, &m) != nil || m["params"] == nil {
+		return it.Message
+	}
+	var params map[string]json.RawMessage
+	if json.Unmarshal(m["params"], &params) != nil {
+		return it.Message
+	}
+	var sessionID string
+	if json.Unmarshal(params["sessionId"], &sessionID) != nil || sessionID == "" || sessionID == it.SessionID {
+		return it.Message
+	}
+	meta := map[string]json.RawMessage{}
+	if params["_meta"] != nil && json.Unmarshal(params["_meta"], &meta) != nil {
+		return it.Message
+	}
+	meta[MetaParent], _ = json.Marshal(it.SessionID)
+	params["_meta"], _ = json.Marshal(meta)
+	m["params"], _ = json.Marshal(params)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return it.Message
+	}
+	return out
 }

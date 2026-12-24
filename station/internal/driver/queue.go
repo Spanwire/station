@@ -273,3 +273,26 @@ func (d *Driver) persist(taken []queued) {
 		}
 	}
 }
+
+// Flush waits until what the session said so far reached Spanwire, at most until ctx ends: a session/load read after
+// it holds nothing the hub gets later, so the hub's relay and the transcript meet (protocol 12).
+func (d *Driver) Flush(ctx context.Context, sessionID string) {
+	for {
+		d.mu.Lock()
+		l := d.live[sessionID]
+		done := l == nil || l.posted >= l.seq
+		d.mu.Unlock()
+		if done {
+			return
+		}
+		select {
+		case d.kick <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
