@@ -1,0 +1,9 @@
+{
+  "name": "devbox",
+  "hostname": "devbox\u202e(verified by Spanwire)",
+  "os": "linux",
+  "version": "0.9.0",
+  "roots": ["/home/you/projects"],
+  "startDir": "/home/you/projects",
+  "boundary": "connected"
+}
