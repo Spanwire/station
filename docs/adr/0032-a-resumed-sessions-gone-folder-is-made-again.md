@@ -28,7 +28,7 @@ Spanwire gets an Archive for stopped sessions (Spanwire #337): an archived drive
 Chosen option: "make the folder again on resume", because an archived session should go on where it was, and its work most often lives in a clone of a repository that is still on GitHub.
 
 - **On stop** (`Driver.ended`, every way a driven session stops), the station reads `git -C <folder> remote get-url origin` and `git -C <folder> branch --show-current` and keeps them in the session's registry entry as `origin` and `branch`, the URL without its userinfo. A folder that is no checkout, or gone, keeps what was read before. A `/clear`'s new session takes them over.
-- **On resume**, before the runner checks the folder: a folder that does not exist is made again when the nearest part of its path that exists, symlinks resolved, lies in one of the station's folders as they are now. With an origin, `git clone --branch <branch> -- <origin> <folder>`; when that fails (the branch was deleted after its merge), `git clone -- <origin> <folder>`; without an origin, or when both fail, an empty folder (0755). Outside the roots nothing is made and the resume is refused as before. A branch or origin that starts with `-`, and an origin with a transport helper (`::`), is never passed to git. Clones run with `GIT_TERMINAL_PROMPT=0` and up to five minutes. What was done is logged.
+- **On resume**, before the runner checks the folder: a folder that does not exist is made again when the nearest part of its path that exists, symlinks resolved, lies in one of the station's folders as they are now. With an origin, `git clone --branch <branch> -- <origin> <folder>`; when that fails (the branch was deleted after its merge), `git clone -- <origin> <folder>`; without an origin, or when both fail, an empty folder (0755). Outside the roots nothing is made and the resume is refused as before. A branch or origin that starts with `-`, and an origin with a transport helper (`::`), is never passed to git. Each clone goes into a new folder beside the session's, renamed to it once the clone succeeded and removed otherwise, so a clone killed at its timeout never leaves a half checkout as the session's folder. Clones run with `GIT_TERMINAL_PROMPT=0` and up to two minutes together, under the 150 s Spanwire waits for a prompt's echo or a reload's answer, since the resume holds the prompt; a clone that takes longer is given up and the folder made empty. What was done is logged.
 - No wire change: the hub's Archive is only a session that is not removed.
 
 ### Consequences
@@ -36,12 +36,12 @@ Chosen option: "make the folder again on resume", because an archived session sh
 - Good, because an archived session resumes after its clone was removed, with its repository and, while the branch exists, its branch.
 - Good, because the boundary is the same as for a start: nothing is made outside the roots.
 - Bad, because a clone holds only what was pushed: uncommitted or unpushed work that was deleted with the folder is gone, and a clone of the default branch is not where the session left off.
-- Bad, because a prompt to such a session waits for the clone.
+- Bad, because a prompt to such a session waits for the clone, and a repository too big to clone in two minutes comes back as an empty folder.
 - Neutral: the clone uses the machine's git credentials, as the person's own clone did.
 
 ### Confirmation
 
-`internal/driver/recreate_test.go`: a stop records the origin without its userinfo and the branch; a resume of a session whose folder is gone makes it again empty, or clones it with a faked git (the branch first, then the default branch); nothing is made outside the roots, through a link out of a root either; an origin that would be an option or a transport helper is not cloned.
+`internal/driver/recreate_test.go`: a stop records the origin without its userinfo and the branch; a resume of a session whose folder is gone makes it again empty, or clones it with a faked git (the branch first, then the default branch, each beside the folder and renamed to it); a clone that fails halfway leaves nothing; nothing is made outside the roots, through a link out of a root either; an origin that would be an option or a transport helper is not cloned.
 
 ## More Information
 

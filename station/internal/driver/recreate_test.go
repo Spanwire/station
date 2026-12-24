@@ -91,7 +91,7 @@ func TestResumeClonesGoneFolder(t *testing.T) {
 		if slices.Contains(c.Args, "--branch") {
 			return false
 		}
-		return os.Mkdir(c.Args[len(c.Args)-1], 0o755) == nil
+		return os.WriteFile(filepath.Join(c.Args[len(c.Args)-1], "README.md"), []byte("cloned"), 0o644) == nil
 	})
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Run = fake })
 	id, dir := startStopped(t, f, "task/clone")
@@ -99,14 +99,48 @@ func TestResumeClonesGoneFolder(t *testing.T) {
 	waitFor(t, "the echo", f.post.has("echo: after"))
 	var clones []string
 	for _, c := range fake.Called("git clone") {
-		clones = append(clones, c.String())
+		into := c.Args[len(c.Args)-1]
+		if filepath.Dir(into) != filepath.Dir(dir) || !strings.HasPrefix(filepath.Base(into), ".clone.clone-") {
+			t.Fatalf("cloned into %s, not a folder beside %s", into, dir)
+		}
+		clones = append(clones, strings.Join(c.Args[:len(c.Args)-1], " "))
 	}
-	want := []string{"git clone --branch merged -- git@github.com:o/r.git " + dir, "git clone -- git@github.com:o/r.git " + dir}
+	want := []string{"clone --branch merged -- git@github.com:o/r.git", "clone -- git@github.com:o/r.git"}
 	if !slices.Equal(clones, want) {
 		t.Fatalf("clones\n%q\nwant\n%q", clones, want)
 	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		t.Fatalf("folder %v", err)
+	if data, err := os.ReadFile(filepath.Join(dir, "README.md")); err != nil || string(data) != "cloned" {
+		t.Fatalf("the clone isn't the folder: %v", err)
+	}
+	onlyFolder(t, dir)
+}
+
+// A clone that fails halfway (killed at its timeout, say) leaves nothing of it: the folder is made again empty, never
+// as a half checkout, and nothing is left beside it.
+func TestHalfCloneLeavesNothing(t *testing.T) {
+	fake := gitFake("git@github.com:o/r.git", "feature", func(c run.Cmd) bool {
+		_ = os.MkdirAll(filepath.Join(c.Args[len(c.Args)-1], ".git", "objects"), 0o755)
+		return false
+	})
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Run = fake })
+	id, dir := startStopped(t, f, "task/clone")
+	f.send(t, id, prompt(id, "sw-1", "after"))
+	waitFor(t, "the echo", f.post.has("echo: after"))
+	if len(fake.Called("git clone")) != 2 {
+		t.Fatalf("clones %v", fake.Called("git clone"))
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("the folder holds %v (%v), want it empty", entries, err)
+	}
+	onlyFolder(t, dir)
+}
+
+// onlyFolder fails unless dir is the only entry of its parent: no clone was left beside it.
+func onlyFolder(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(dir) {
+		t.Fatalf("beside %s: %v (%v)", dir, entries, err)
 	}
 }
 
@@ -136,7 +170,7 @@ func TestRecreateOnlyInsideRoots(t *testing.T) {
 			t.Fatalf("%s: %v", e.Folder, err)
 		}
 	}
-	if got := f.d.cloneArgs("-x", "https://github.com/o/r.git", "/t"); len(got) != 1 || slices.Contains(got[0], "-x") {
+	if got := f.d.cloneBranches("-x"); !slices.Equal(got, []string{""}) {
 		t.Fatalf("%q", got)
 	}
 }

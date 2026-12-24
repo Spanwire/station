@@ -15,10 +15,12 @@ import (
 	"github.com/Spanwire/station/station/internal/run"
 )
 
-// How long reading a folder's checkout and cloning it again may take.
+// How long reading a folder's checkout and cloning it again may take. Both clones together stay under the 150 s
+// Spanwire waits for a prompt's echo (and a reload's answer), since the resume they belong to holds the prompt; a
+// clone that takes longer is given up and the folder made empty.
 var (
 	ReadCheckoutTimeout = 5 * time.Second
-	CloneTimeout        = 5 * time.Minute
+	CloneTimeout        = 2 * time.Minute
 )
 
 // checkout is the git origin and branch of a session's folder, kept when the session stops so a resume can clone the
@@ -102,31 +104,60 @@ func (d *Driver) recreateFolder(ctx context.Context, e agent.Entry) error {
 }
 
 // cloneAgain clones the session's recorded origin into target, on its branch, else (the branch was deleted after its
-// merge) on the default branch; false when there is no origin or neither clone worked.
+// merge) on the default branch; false when there is no origin or neither clone worked. Each clone goes into a new
+// folder beside target, renamed to target once it succeeded and removed otherwise: a clone killed at its timeout
+// leaves half a checkout, which must never become the session's folder.
 func (d *Driver) cloneAgain(ctx context.Context, e agent.Entry, target string) bool {
 	if !cloneable(e.Origin) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, CloneTimeout)
 	defer cancel()
-	for _, args := range d.cloneArgs(e.Branch, e.Origin, target) {
-		_, err := d.git(ctx, args...) // a failed clone removes what it made
-		if err == nil {
-			d.o.Log.Info("driven session: its folder was gone, cloned it again", "session", e.SessionID, "folder", target, "origin", e.Origin, "args", strings.Join(args, " "))
+	for _, branch := range d.cloneBranches(e.Branch) {
+		if d.cloneOnce(ctx, e, branch, target) {
 			return true
 		}
-		d.o.Log.Warn("driven session: cloning its folder again", "session", e.SessionID, "folder", target, "args", strings.Join(args, " "), "error", agent.Redact(run.Output(err)))
 	}
 	return false
 }
 
-// cloneArgs are the clones to try, in turn: on branch (when it is one and not an option), then on the default branch.
-func (d *Driver) cloneArgs(branch, origin, target string) [][]string {
-	var tries [][]string
-	if branch != "" && !strings.HasPrefix(branch, "-") {
-		tries = append(tries, []string{"clone", "--branch", branch, "--", origin, target})
+// cloneOnce clones origin on branch ("" its default) into a folder beside target and renames it to target; false,
+// with nothing left of it, when that failed.
+func (d *Driver) cloneOnce(ctx context.Context, e agent.Entry, branch, target string) bool {
+	tmp, err := os.MkdirTemp(filepath.Dir(target), "."+filepath.Base(target)+".clone-")
+	if err != nil {
+		d.o.Log.Warn("driven session: a folder to clone into", "session", e.SessionID, "folder", target, "error", err)
+		return false
 	}
-	return append(tries, []string{"clone", "--", origin, target})
+	args := cloneArgs(branch, e.Origin, tmp)
+	_, err = d.git(ctx, args...)
+	if err == nil {
+		err = os.Rename(tmp, target)
+	}
+	if err != nil {
+		_ = os.RemoveAll(tmp)
+		d.o.Log.Warn("driven session: cloning its folder again", "session", e.SessionID, "folder", target, "args", strings.Join(args, " "), "error", agent.Redact(run.Output(err)))
+		return false
+	}
+	d.o.Log.Info("driven session: its folder was gone, cloned it again", "session", e.SessionID, "folder", target, "origin", e.Origin, "branch", branch)
+	return true
+}
+
+// cloneBranches are the branches to clone, in turn: branch (when it is one and not an option), then the default
+// branch ("").
+func (d *Driver) cloneBranches(branch string) []string {
+	if branch != "" && !strings.HasPrefix(branch, "-") {
+		return []string{branch, ""}
+	}
+	return []string{""}
+}
+
+// cloneArgs clone origin on branch ("" its default) into dir.
+func cloneArgs(branch, origin, dir string) []string {
+	if branch == "" {
+		return []string{"clone", "--", origin, dir}
+	}
+	return []string{"clone", "--branch", branch, "--", origin, dir}
 }
 
 // cloneable is an origin the station clones from: not an option, and no transport helper ("ext::…"), which runs a
