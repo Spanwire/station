@@ -47,11 +47,33 @@ var stationOnly = []string{"initialize", "authenticate", "session/new", "session
 // ConfigOptions are the session settings a person may change; every other one is refused.
 var ConfigOptions = []string{"model", "effort"}
 
-// BypassMode is the mode that never asks: offered only with allowBypass in the station's configuration.
+// The agents (tools) a driven session can run (ADR 0035): Claude Code, the default, and Qwen Code. Not a Spanwire
+// agent's name (StartArgs.Agent): the program that does the work.
+const (
+	ClaudeCode = "claude-code"
+	QwenCode   = "qwen-code"
+)
+
+// ToolOf is the agent a registry entry or a start names; "" is Claude Code, as before there was a choice.
+func ToolOf(tool string) string {
+	if tool == "" {
+		return ClaudeCode
+	}
+	return tool
+}
+
+// BypassMode is Claude Code's mode that never asks: offered only with allowBypass in the station's configuration.
 const BypassMode = "bypassPermissions"
 
-// BypassOptions are the answers to leaving plan mode that switch the session to bypassPermissions (the adapter's
-// ExitPlanMode options): refused like the mode itself.
+// QwenBypassMode is Qwen Code's mode that never asks; it counts as BypassMode everywhere (IsBypass).
+const QwenBypassMode = "yolo"
+
+// IsBypass reports whether mode never asks for permission, in any agent: off unless the station allows bypass.
+func IsBypass(mode string) bool { return mode == BypassMode || mode == QwenBypassMode }
+
+// BypassOptions are the answers to leaving plan mode that switch the session to a mode that never asks (the
+// adapter's ExitPlanMode options, and Qwen Code's "proceed always", which leaves plan mode for yolo): refused like
+// the mode itself.
 var BypassOptions = []string{"exit-plan-bypass", "exit-plan-clear-bypass"}
 
 // DefaultMode is the mode a driven session starts in when none is chosen.
@@ -60,13 +82,26 @@ const DefaultMode = "auto"
 // KnownModes are Claude Code's permission modes, used while the agent has not said which it offers.
 var KnownModes = []string{"default", "acceptEdits", "plan", "auto", "dontAsk", BypassMode}
 
+// QwenModes are Qwen Code's approval modes (0.31.1), used while it has not said which it offers.
+var QwenModes = []string{"plan", "default", "auto-edit", "auto", QwenBypassMode}
+
+// ModesOf are the modes the agent tool knows, before a session of it said which it offers.
+func ModesOf(tool string) []string {
+	if ToolOf(tool) == QwenCode {
+		return QwenModes
+	}
+	return KnownModes
+}
+
 // Filter decides what a driven session may receive and send.
 type Filter struct {
 	AllowBypass bool
 	// NoSlashCommands refuses a prompt that starts with "/": the station's owner turned the agent's own commands off.
 	NoSlashCommands bool
-	// Modes are the modes the agent offers (from session/new); KnownModes when nil or empty.
+	// Modes are the modes the agent offers (from session/new); Known when nil or empty.
 	Modes func() []string
+	// Known are the modes of the session's agent before it said which it offers; KnownModes (Claude Code's) when nil.
+	Known []string
 }
 
 // PendingRequests are the agent's requests still waiting for an answer, by id.
@@ -76,10 +111,13 @@ type PendingRequests interface {
 
 // CheckMode refuses a mode the agent doesn't offer, and bypass unless the station allows it.
 func (f Filter) CheckMode(mode string) error {
-	if mode == BypassMode && !f.AllowBypass {
-		return refuse("the mode %s is off on this station; its owner can allow it with --allow-bypass", BypassMode)
+	if IsBypass(mode) && !f.AllowBypass {
+		return refuse("the mode %s is off on this station; its owner can allow it with --allow-bypass", mode)
 	}
 	modes := KnownModes
+	if f.Known != nil {
+		modes = f.Known
+	}
 	if f.Modes != nil {
 		if offered := f.Modes(); len(offered) > 0 {
 			modes = offered

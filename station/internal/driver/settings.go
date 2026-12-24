@@ -244,8 +244,8 @@ func (d *Driver) stopBypassed() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for id, l := range d.live {
-		if l.mode == agent.BypassMode && l.why == "" {
-			l.why = "stopped: " + agent.BypassMode + " is no longer allowed on this station"
+		if agent.IsBypass(l.mode) && l.why == "" {
+			l.why = "stopped: " + l.mode + " is no longer allowed on this station"
 			go d.halt(id, l)
 		}
 	}

@@ -1,6 +1,8 @@
-// Package acprunner runs Claude Code through the ACP adapter (@agentclientprotocol/claude-agent-acp), a Node
-// program the station installs into its data directory (Ensure). The adapter speaks ACP on stdio, so this runner
-// only does what the station does itself: the handshake, the session's settings, and nothing else.
+// Package acprunner runs an agent that speaks ACP on stdio: Claude Code through the ACP adapter
+// (@agentclientprotocol/claude-agent-acp), a Node program the station installs into its data directory (Ensure), or
+// Qwen Code (`qwen --acp`, ADR 0035), which the person installs. This runner only does what the station does itself:
+// the handshake, the session's settings, and nothing else. What is Claude Code's own (CLAUDE_CODE_EXECUTABLE, the
+// adapter's _meta.claudeCode, the flags for an old Claude Code, Remote Control) is done only for Claude Code.
 package acprunner
 
 import (
@@ -21,7 +23,9 @@ import (
 
 // Config is how the runner starts the adapter.
 type Config struct {
-	Command []string // the adapter: node and its entry script
+	// Tool is the agent the runner runs: agent.ClaudeCode ("" too) or agent.QwenCode.
+	Tool    string
+	Command []string // the agent: node and the adapter's entry script, or qwen and its flags
 	Claude  string   // the Claude Code command, passed as CLAUDE_CODE_EXECUTABLE
 	Env     []string // more environment: CLAUDE_CONFIG_DIR, PATH
 	Roots   []string // folders a session may work in, or below
@@ -88,6 +92,9 @@ type runner struct {
 
 func (r *runner) Name() string { return "acp" }
 
+// claude reports whether the runner runs Claude Code through the adapter.
+func (r *runner) claude() bool { return agent.ToolOf(r.cfg.Tool) == agent.ClaudeCode }
+
 // delivery is how a session hands Claude Code its MCP servers and settings: over stdin, or as flags for a Claude Code
 // older than claude.MinStdinDelivery (ADR 0023).
 type delivery struct {
@@ -98,7 +105,7 @@ type delivery struct {
 // deliveryFor reads Claude's version and says how the session's MCP servers and settings reach it. A version it
 // can't read in VersionTimeout keeps stdin, where the adapter's own error says what is wrong.
 func (r *runner) deliveryFor(ctx context.Context, mcp *wire.SessionMCP) delivery {
-	if r.cfg.Claude == "" || r.cfg.ClaudeVersion == nil {
+	if !r.claude() || r.cfg.Claude == "" || r.cfg.ClaudeVersion == nil {
 		return delivery{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, VersionTimeout)
@@ -123,7 +130,7 @@ func (r *runner) deliveryFor(ctx context.Context, mcp *wire.SessionMCP) delivery
 
 func (r *runner) env(d delivery) []string {
 	env := append([]string{}, r.cfg.Env...)
-	if r.cfg.Claude != "" {
+	if r.claude() && r.cfg.Claude != "" {
 		env = append(env, "CLAUDE_CODE_EXECUTABLE="+r.cfg.Claude)
 	}
 	if d.token != "" {
@@ -138,7 +145,7 @@ func (r *runner) check(folder, mode string, mcp *wire.SessionMCP) (string, error
 	if err != nil {
 		return "", err
 	}
-	if err := (agent.Filter{AllowBypass: r.cfg.AllowBypass}).CheckMode(mode); err != nil {
+	if err := (agent.Filter{AllowBypass: r.cfg.AllowBypass, Known: agent.ModesOf(r.cfg.Tool)}).CheckMode(mode); err != nil {
 		return "", err
 	}
 	if mcp != nil && !agent.ValidToken(mcp.Token) {
@@ -191,6 +198,7 @@ func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, re
 		return nil, err
 	}
 	s := newSessionEnding(proc, key, id, rel.release)
+	s.claude = r.claude()
 	err = s.initialize(ctx, r.cfg.Version)
 	if err == nil {
 		err = handshake(s)
@@ -233,6 +241,7 @@ func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq
 		return nil, err
 	}
 	s := newSession(proc, procKey, sessionID)
+	s.claude = r.claude()
 	return s, nil
 }
 
@@ -240,8 +249,11 @@ func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq
 // the switch that leaves bypassPermissions out of the session (its modes and its "exit plan mode" options), which
 // the adapter offers unless told so; the station's settings, which the adapter hands Claude Code as its flag
 // settings, with the session's own on top (its selection, ADR 0020); and, for a Claude Code too old for stdin, that
-// both go as flags (ADR 0023).
+// both go as flags (ADR 0023). Only for Claude Code: another agent gets plain ACP.
 func (r *runner) sessionParams(p map[string]any, d delivery, own map[string]any) map[string]any {
+	if !r.claude() {
+		return p
+	}
 	options := map[string]any{}
 	if d.flags {
 		options["mcpServersDelivery"] = "argv"

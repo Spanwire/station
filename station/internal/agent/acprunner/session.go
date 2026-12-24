@@ -16,7 +16,8 @@ import (
 // session is a driven session through the adapter: the process's lines are ACP already.
 type session struct {
 	*agent.ProcSession
-	key string
+	key    string
+	claude bool // Claude Code through the adapter: Remote Control is set with its /remote-control prompt
 
 	mu    sync.Mutex
 	id    string
@@ -34,7 +35,7 @@ func newSession(proc agent.Proc, key, id string) *session {
 
 // newSessionEnding is a session that runs onEnd once its process ended.
 func newSessionEnding(proc agent.Proc, key, id string, onEnd func()) *session {
-	s := &session{ProcSession: agent.NewProcSession(proc), key: key, id: id, calls: map[string]chan acp.Message{}, onEnd: onEnd}
+	s := &session{ProcSession: agent.NewProcSession(proc), key: key, claude: true, id: id, calls: map[string]chan acp.Message{}, onEnd: onEnd}
 	go s.read()
 	return s
 }
@@ -178,7 +179,8 @@ func (s *session) setID(id string, modes *modeState) {
 }
 
 // settle sets the session's mode, model and Remote Control explicitly: the adapter starts in its own default mode,
-// and turns Remote Control on by itself after a resume when Claude Code's settings ask for it.
+// and turns Remote Control on by itself after a resume when Claude Code's settings ask for it. Remote Control is
+// Claude Code's alone: another agent is never sent the prompt (the driver refuses it on for one).
 func (s *session) settle(ctx context.Context, mode string, model *string, remoteControl bool, modes *modeState) error {
 	s.quiet.Store(true)
 	defer s.quiet.Store(false)
@@ -193,12 +195,18 @@ func (s *session) settle(ctx context.Context, mode string, model *string, remote
 			return err
 		}
 	}
+	if !s.claude {
+		return nil
+	}
 	return s.remoteControl(ctx, remoteControl)
 }
 
 // SetRemoteControl switches Remote Control of the running session with the adapter's /remote-control prompt; what
 // the agent says to it is not relayed. The driver sends it only while no turn runs (RemoteControlByPrompt).
 func (s *session) SetRemoteControl(ctx context.Context, on bool) error {
+	if !s.claude {
+		return fmt.Errorf("%w: Remote Control is Claude Code's; this session runs another agent", agent.ErrRefused)
+	}
 	s.quiet.Store(true)
 	defer s.quiet.Store(false)
 	return s.remoteControl(ctx, on)

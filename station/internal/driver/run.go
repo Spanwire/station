@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,11 +27,12 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err := d.checkRemoteControl(ctx, a.RemoteControl); err != nil {
 		return wire.StartResult{}, err
 	}
-	settings, err := d.selectionSettings(folder, a.Selection, true)
+	settings, err := d.toolSettings(a.Tool, folder, a.Selection, true)
 	if err != nil {
 		return wire.StartResult{}, err
 	}
-	runner, err := d.startRunner()
+	tool := agent.ToolOf(a.Tool)
+	runner, err := d.startRunner(tool)
 	if err != nil {
 		return wire.StartResult{}, err
 	}
@@ -54,7 +56,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 		return wire.StartResult{}, err
 	}
 	dir, _ := agent.CheckFolder(folder, d.roots.Get())
-	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: dir, Agent: "claude-code", Runner: runner.Name(), Mode: mode, Model: a.Model,
+	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1,
 		AgentName: agentName, Key: key, AgentReason: reason, Selection: kept(a.Selection)}
 	if err := d.o.Registry.Put(e); err != nil {
@@ -85,9 +87,16 @@ func (d *Driver) checkStart(ctx context.Context, a wire.StartArgs) (folder, mode
 	if err := filter.CheckPromptText(a.Prompt); err != nil {
 		return "", "", err
 	}
+	if err := d.checkTool(a); err != nil {
+		return "", "", err
+	}
+	filter.Known = agent.ModesOf(a.Tool)
 	mode = a.Mode
 	if mode == "" {
 		mode = set.DefaultMode
+		if !slices.Contains(filter.Known, mode) {
+			mode = "default" // an agent without the station's default mode starts in the one that asks for everything
+		}
 	}
 	if err := filter.CheckMode(mode); err != nil {
 		return "", "", err
@@ -162,8 +171,54 @@ func shellWord(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// startRunner is the runner new sessions start with: stream-json while the ACP adapter installs.
-func (d *Driver) startRunner() (agent.Agent, error) {
+// checkTool refuses a start for an agent the station doesn't offer, and what only Claude Code has for another: Remote
+// Control, and connectors and plugins (a selection other than "all"), ADR 0035.
+func (d *Driver) checkTool(a wire.StartArgs) error {
+	tool := agent.ToolOf(a.Tool)
+	if !d.offered(tool) {
+		return fmt.Errorf("%w: this station runs no agent %q (it offers %s)", agent.ErrRefused, a.Tool, strings.Join(d.offeredIDs(), ", "))
+	}
+	if tool == agent.ClaudeCode {
+		return nil
+	}
+	if a.RemoteControl {
+		return fmt.Errorf("%w: Remote Control is Claude Code's; a %s session has none", agent.ErrRefused, tool)
+	}
+	if !a.Selection.IsAll() {
+		return fmt.Errorf("%w: connectors and plugins are Claude Code's; a %s session runs with only Spanwire's MCP server", agent.ErrRefused, tool)
+	}
+	return nil
+}
+
+// offeredIDs are the ids of the agents the station offers.
+func (d *Driver) offeredIDs() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var ids []string
+	for _, o := range d.offers(true) {
+		ids = append(ids, o.ID)
+	}
+	return ids
+}
+
+// toolSettings are a session's own flag settings: its selection's for Claude Code; another agent has no connectors
+// to turn off, so none (checkTool refused a selection other than "all" for it).
+func (d *Driver) toolSettings(tool, folder string, s *wire.Selection, check bool) (map[string]any, error) {
+	if agent.ToolOf(tool) != agent.ClaudeCode {
+		if check && !s.IsAll() {
+			return nil, fmt.Errorf("%w: connectors and plugins are Claude Code's", agent.ErrRefused)
+		}
+		return nil, nil
+	}
+	return d.selectionSettings(folder, s, check)
+}
+
+// startRunner is the runner new sessions of tool start with: Qwen Code's, or for Claude Code stream-json while the
+// ACP adapter installs.
+func (d *Driver) startRunner(tool string) (agent.Agent, error) {
+	if tool == agent.QwenCode {
+		return d.runnerOf(agent.Entry{Agent: tool})
+	}
 	d.mu.Lock()
 	name := d.o.Runner
 	d.mu.Unlock()
@@ -189,7 +244,7 @@ func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) er
 
 // adopt follows a session with a process.
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
-	l := &live{id: e.SessionID, sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
+	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now(), active: d.o.Now()}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
@@ -282,13 +337,14 @@ func (d *Driver) recoverable(e agent.Entry) bool {
 	d.mu.Lock()
 	_, running := d.live[e.SessionID]
 	d.mu.Unlock()
-	return !running && (e.Runner != RunnerACP || !d.installing()) // ACP ones are taken over once the adapter is ready
+	// Claude Code's ACP ones are taken over once the adapter is ready
+	return !running && (e.Runner != RunnerACP || agent.ToolOf(e.Agent) != agent.ClaudeCode || !d.installing())
 }
 
 // reattach attaches to the session's process if the supervisor still holds it, or else resumes the session; a
 // session that can't be either is stopped, with the reason.
 func (d *Driver) reattach(ctx context.Context, e agent.Entry) {
-	runner, err := d.runnerFor(e.Runner)
+	runner, err := d.runnerOf(e)
 	if err == nil && e.ProcKey != "" {
 		var sess agent.Session
 		if sess, err = runner.Attach(ctx, e.ProcKey, e.SessionID, e.LineSeq); err == nil {

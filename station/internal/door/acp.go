@@ -38,7 +38,7 @@ const (
 	MetaModel         = "spanwire.app/model"         // session/new's model (null: the agent's default); a listed session's
 	MetaRemoteControl = "spanwire.app/remoteControl" // session/new's Remote Control
 	MetaReachableAs   = "spanwire.app/reachableAs"   // session/new's agent on a presence station; its result's ReachableAs
-	MetaAgent         = "spanwire.app/agent"         // session/new's agent: only claude-code so far
+	MetaAgent         = "spanwire.app/agent"         // session/new's agent: claude-code (absent too) or qwen-code where the station offers it
 	MetaLoad          = "spanwire.app/load"          // on an update a session/load replays: the load's id
 	MetaAt            = "spanwire.app/at"            // on an update a session/load replays: when it happened
 	MetaStatus        = "spanwire.app/status"        // a listed session's status: idle, working, waiting or stopped

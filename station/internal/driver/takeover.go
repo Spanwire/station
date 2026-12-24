@@ -28,7 +28,7 @@ func (d *Driver) TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder
 	if err != nil {
 		return wire.StartResult{}, d.addHint(err, folder)
 	}
-	runner, err := d.startRunner()
+	runner, err := d.startRunner(agent.ClaudeCode)
 	if err != nil {
 		return wire.StartResult{}, err
 	}
@@ -42,7 +42,7 @@ func (d *Driver) TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder
 	if err != nil {
 		return wire.StartResult{}, fmt.Errorf("the terminal session ended, but its conversation did not resume: %w", err)
 	}
-	e := agent.Entry{SessionID: a.SessionID, Name: name, Folder: dir, Agent: "claude-code", Runner: runner.Name(), Mode: mode, Model: a.Model,
+	e := agent.Entry{SessionID: a.SessionID, Name: name, Folder: dir, Agent: agent.ClaudeCode, Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1}
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)

@@ -203,14 +203,14 @@ func (d *Driver) resumeOnce(ctx context.Context, e agent.Entry) (*live, error) {
 // resume starts a stopped session's process again with a fresh token, and sends the prompt it was working on when
 // its process ended.
 func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
-	runner, err := d.runnerFor(e.Runner)
+	runner, err := d.runnerOf(e)
 	if err != nil {
 		return nil, err
 	}
 	if err := d.recreateFolder(ctx, e); err != nil {
 		return nil, err
 	}
-	settings, err := d.selectionSettings(e.Folder, e.Selection, false)
+	settings, err := d.toolSettings(e.Agent, e.Folder, e.Selection, false)
 	if err != nil {
 		return nil, err
 	}
