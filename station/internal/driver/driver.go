@@ -83,7 +83,8 @@ type Options struct {
 	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
 	AwaitListing bool
 	History      streamjson.History
-	Spawner      agent.Spawner // for the processes' pids
+	QwenHistory  streamjson.History // Qwen Code's sessions' (ADR 0035); nil: they show none
+	Spawner      agent.Spawner      // for the processes' pids
 	// RunningAs says which Claude Code session the process pid (or one under it) runs as now, its name and whether
 	// Claude Code works on a turn; a zero Running when it can't tell. /clear changes the session (split, ADR 0015,
 	// 0016). Nil: the station never looks.

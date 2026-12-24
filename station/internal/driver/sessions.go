@@ -29,7 +29,14 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 		d.mu.Unlock()
 		seq = &n
 	}
-	page, err := d.o.History(ctx, a.SessionID, e.Folder, a.Before, a.Limit)
+	history := d.o.History
+	if agent.ToolOf(e.Agent) == agent.QwenCode {
+		history = d.o.QwenHistory
+	}
+	if history == nil {
+		return wire.HistoryPage{Entries: []wire.HistoryEntry{}, Seq: seq}, nil
+	}
+	page, err := history(ctx, a.SessionID, e.Folder, a.Before, a.Limit)
 	if err != nil {
 		return wire.HistoryPage{}, err
 	}

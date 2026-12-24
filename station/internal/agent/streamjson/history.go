@@ -30,12 +30,30 @@ type History func(ctx context.Context, sessionID, folder string, before *string,
 // oldest transcript line a page holds, so the next page reads backwards from there and a long transcript costs no
 // more than the page.
 func TranscriptHistory(configDir string) History {
+	return LineHistory(func(sessionID, folder string) string { return claude.FindTranscript(configDir, folder, sessionID) },
+		func(data []byte) int { return len(entriesOf(data)) },
+		func(sessionID string) func([]byte) []wire.HistoryEntry {
+			tr := NewTranslator(sessionID)
+			tr.History = true
+			return func(data []byte) []wire.HistoryEntry { return translate(tr, data) }
+		})
+}
+
+// LineHistory reads pages of a history kept one JSON line per record, in the file path names ("" or a missing file:
+// nothing yet), backwards as TranscriptHistory does: count guesses how many entries a line yields, to fill a page,
+// and translator gives a session's translation of its lines, oldest first. Claude Code's transcripts and Qwen Code's
+// chats (ADR 0035) both read this way.
+func LineHistory(path func(sessionID, folder string) string, count func([]byte) int, translator func(sessionID string) func([]byte) []wire.HistoryEntry) History {
 	return func(ctx context.Context, sessionID, folder string, before *string, limit int) (wire.HistoryPage, error) {
 		page := wire.HistoryPage{Entries: []wire.HistoryEntry{}}
 		if limit <= 0 {
 			limit = HistoryLimit
 		}
-		f, err := os.Open(claude.FindTranscript(configDir, folder, sessionID))
+		p := path(sessionID, folder)
+		if p == "" {
+			return page, nil
+		}
+		f, err := os.Open(p)
 		if errors.Is(err, os.ErrNotExist) {
 			return page, nil // nothing written yet
 		}
@@ -43,14 +61,13 @@ func TranscriptHistory(configDir string) History {
 			return page, err
 		}
 		defer f.Close()
-		lines, oldest, err := readPage(ctx, f, before, min(limit, HistoryMaxLimit))
+		lines, oldest, err := readPage(ctx, f, before, min(limit, HistoryMaxLimit), count)
 		if err != nil {
 			return page, err
 		}
-		tr := NewTranslator(sessionID)
-		tr.History = true
+		tr := translator(sessionID)
 		for i := len(lines) - 1; i >= 0; i-- {
-			page.Entries = append(page.Entries, translate(tr, lines[i])...)
+			page.Entries = append(page.Entries, tr(lines[i])...)
 		}
 		if oldest > 0 {
 			c := strconv.FormatInt(oldest, 10)
@@ -62,7 +79,7 @@ func TranscriptHistory(configDir string) History {
 
 // readPage reads the transcript's lines backwards from before (its end when nil) until they hold limit entries:
 // the lines, newest first, and the offset of the oldest.
-func readPage(ctx context.Context, f *os.File, before *string, limit int) ([][]byte, int64, error) {
+func readPage(ctx context.Context, f *os.File, before *string, limit int, count func([]byte) int) ([][]byte, int64, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, 0, err
@@ -76,15 +93,15 @@ func readPage(ctx context.Context, f *os.File, before *string, limit int) ([][]b
 		end = b
 	}
 	var lines [][]byte
-	count, oldest := 0, end
+	n, oldest := 0, end
 	err = linesBackward(f, end, func(at int64, data []byte) bool {
 		if ctx.Err() != nil {
 			return false
 		}
 		lines = append(lines, append([]byte(nil), data...))
 		oldest = at
-		count += len(entriesOf(data))
-		return count < limit
+		n += count(data)
+		return n < limit
 	})
 	if err != nil {
 		return nil, 0, err
@@ -118,16 +135,16 @@ func translate(tr *Translator, data []byte) []wire.HistoryEntry {
 	}
 	var out []wire.HistoryEntry
 	for _, m := range msgs {
-		if u := entryUpdate(m); u != nil {
+		if u := EntryUpdate(m); u != nil {
 			out = append(out, wire.HistoryEntry{At: l.Timestamp, Update: u})
 		}
 	}
 	return out
 }
 
-// entryUpdate is a session/update's update for a history entry, its long texts cut and marked truncated; nil for
+// EntryUpdate is a session/update's update for a history entry, its long texts cut and marked truncated; nil for
 // any other message.
-func entryUpdate(m acp.Message) json.RawMessage {
+func EntryUpdate(m acp.Message) json.RawMessage {
 	var p struct {
 		Update map[string]any `json:"update"`
 	}
