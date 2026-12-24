@@ -196,7 +196,10 @@ func TestPollerRunsUntilCancelled(t *testing.T) {
 		return nil, ErrNoSignIn
 	}}
 	done := make(chan struct{})
-	go func() { p.Run(ctx); close(done) }()
+	go func() {
+		p.Run(ctx)
+		close(done)
+	}()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
