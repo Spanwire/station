@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"strings"
 	"time"
 
@@ -268,7 +267,7 @@ func refusalCode(m acp.Message, err error) string {
 		return wire.RefusalOutside
 	case errors.Is(err, agent.ErrNotFolder):
 		return wire.RefusalNotFolder
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, agent.ErrMissing):
 		return wire.RefusalMissing
 	}
 	return ""

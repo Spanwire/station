@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
 	"github.com/Spanwire/station/station/internal/agent/fakeagent"
@@ -173,6 +176,11 @@ func TestSessionNewRefusalCodes(t *testing.T) {
 	unknown := json.RawMessage(`{"jsonrpc":"2.0","id":"sw-9","method":"session/list","params":{"sessionId":"` + drivenID + `"}}`)
 	if got := refusalCodeIn(f.acp(t, unknown)); got != "" {
 		t.Fatalf("session/list: code %q", got)
+	}
+	// A not-found error that isn't the folder's (an adapter missing on spawn) gets no code.
+	spawn := fmt.Errorf("start the adapter: %w", fs.ErrNotExist)
+	if got := refusalCode(acp.Message{Method: MethodNew}, spawn); got != "" {
+		t.Fatalf("a missing adapter: code %q", got)
 	}
 }
 
