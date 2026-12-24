@@ -1,0 +1,5 @@
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "error": { "code": -32000, "message": "refused: session/new through the local door takes no MCP servers: a session gets Spanwire only from the hub" }
+}

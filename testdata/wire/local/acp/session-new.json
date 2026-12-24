@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "session/new",
+  "params": {
+    "cwd": "/home/you/projects/webapp",
+    "mcpServers": [],
+    "_meta": { "spanwire.app/name": "devbox-4b19", "spanwire.app/mode": "auto", "spanwire.app/model": null, "spanwire.app/remoteControl": false }
+  }
+}

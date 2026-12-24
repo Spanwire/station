@@ -1,0 +1,25 @@
+{
+  "jsonrpc": "2.0",
+  "id": 0,
+  "result": {
+    "protocolVersion": 1,
+    "agentCapabilities": { "loadSession": true, "promptCapabilities": {}, "sessionCapabilities": { "list": {}, "resume": {}, "close": {} } },
+    "authMethods": [],
+    "agentInfo": { "name": "spanwire-station", "title": "devbox", "version": "0.1.0" },
+    "_meta": {
+      "spanwire.app/protocol": 4,
+      "spanwire.app/name": "devbox",
+      "spanwire.app/boundary": "presence",
+      "spanwire.app/tokenPrefix": "Xk3pQ9vR",
+      "spanwire.app/approve": true,
+      "spanwire.app/settings": {
+        "allowSlashCommands": true,
+        "allowBypass": false,
+        "defaultMode": "auto",
+        "roots": ["/home/you/projects"],
+        "stopIdleAfterMinutes": 60
+      },
+      "spanwire.app/limits": { "allowSlashCommands": true, "allowBypass": false, "roots": ["/home/you/projects"] }
+    }
+  }
+}
