@@ -46,8 +46,8 @@ func (d *Driver) filterNow() agent.Filter {
 func (d *Driver) filterOf(tool string) agent.Filter {
 	f := d.filterNow()
 	f.Known = agent.ModesOf(tool)
-	if agent.ToolOf(tool) == agent.QwenCode {
-		f.Model = d.o.QwenModel
+	if k := agent.KindOf(tool); k.StationModel {
+		f.Model = d.o.Models[k.ID]
 	}
 	return f
 }
