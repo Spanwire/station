@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -116,3 +117,17 @@ var sessionIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 
 // ValidSessionID reports whether id is a Claude Code session id (a UUID): it names files and goes into argv.
 func ValidSessionID(id string) bool { return sessionIDRe.MatchString(id) }
+
+var agentSessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$`)
+
+// ValidAgentSessionID reports whether id is an id an agent may give a session besides a UUID (OpenCode's ses_…):
+// letters, digits, _ and -, never first a -, so it is never read as a flag or a path.
+func ValidAgentSessionID(id string) bool { return agentSessionIDRe.MatchString(id) }
+
+// NewSessionID is a random UUID (version 4), the id the station gives a session whose agent's id isn't one.
+func NewSessionID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

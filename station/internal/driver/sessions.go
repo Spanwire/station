@@ -30,8 +30,8 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 		seq = &n
 	}
 	history := d.o.History
-	if agent.ToolOf(e.Agent) == agent.QwenCode {
-		history = d.o.QwenHistory
+	if tool := agent.ToolOf(e.Agent); tool != agent.ClaudeCode {
+		history = d.o.Histories[tool]
 	}
 	if history == nil {
 		return wire.HistoryPage{Entries: []wire.HistoryEntry{}, Seq: seq}, nil
@@ -209,17 +209,10 @@ func liveSession(s *wire.Session, l *live, pids map[string]int) {
 	sort.Slice(dr.Subagents, func(i, j int) bool { return dr.Subagents[i].ID < dr.Subagents[j].ID })
 }
 
-var modeNames = map[string]string{"default": "Default", "acceptEdits": "Accept edits", "plan": "Plan", "auto": "Auto", "dontAsk": "Don't ask", agent.BypassMode: "Bypass permissions",
-	"auto-edit": "Auto edit", agent.QwenBypassMode: "YOLO"}
-
 func modes(ids []string) []wire.Mode {
 	out := []wire.Mode{}
 	for _, id := range ids {
-		name := modeNames[id]
-		if name == "" {
-			name = id
-		}
-		out = append(out, wire.Mode{ID: id, Name: name})
+		out = append(out, wire.Mode{ID: id, Name: agent.ModeName(id)})
 	}
 	return out
 }

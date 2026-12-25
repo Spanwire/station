@@ -64,6 +64,39 @@ type Config struct {
 	// only (station install --qwen-code-url, station agent qwen-code): no command from Spanwire sets or changes it,
 	// since whoever sets the model server's address decides where the sessions' code is sent (V13).
 	QwenCode *QwenCode `json:"qwenCode,omitempty"`
+	// OpenCode, when set, offers OpenCode for driven sessions (ADR 0036), on this machine only, as QwenCode.
+	OpenCode *OpenCode `json:"openCode,omitempty"`
+}
+
+// OpenCode is how the station runs OpenCode: its command and the OpenAI-compatible model server it asks, as Qwen
+// Code's, and the commands its sessions in the work mode may run without asking besides the station's own list.
+type OpenCode struct {
+	QwenCode
+	// AllowCommands are commands (a command and its first words, such as "make check") that run without asking in
+	// the work mode, with any arguments: added by the machine's owner only, never by a project or Spanwire.
+	AllowCommands []string `json:"allowCommands,omitempty"`
+}
+
+// Check refuses an OpenCode setting the station can't run sessions with.
+func (o OpenCode) Check() error {
+	if err := o.QwenCode.check("openCode", "opencode"); err != nil {
+		return err
+	}
+	for _, c := range o.AllowCommands {
+		if err := CheckAllowCommand(c); err != nil {
+			return fmt.Errorf("openCode.allowCommands: %w", err)
+		}
+	}
+	return nil
+}
+
+// CheckAllowCommand refuses a command to allow that is empty, a wildcard or chained: one plain command and its first
+// words, without OpenCode's wildcards (* ?) or a character of the shell's that chains or redirects.
+func CheckAllowCommand(c string) error {
+	if strings.TrimSpace(c) == "" || strings.ContainsAny(c, "*?|&;<>$`\"'\\\n\r(){}") {
+		return fmt.Errorf("%q: one plain command and its first words, such as \"make check\"", c)
+	}
+	return nil
 }
 
 // QwenCode is how the station runs Qwen Code: its command, and the OpenAI-compatible model server it asks.
@@ -77,18 +110,21 @@ type QwenCode struct {
 }
 
 // Check refuses a Qwen Code setting the station can't run sessions with.
-func (q QwenCode) Check() error {
+func (q QwenCode) Check() error { return q.check("qwenCode", "qwen") }
+
+// check refuses the setting of an agent that asks a model server, named field in the file, whose program is program.
+func (q QwenCode) check(field, program string) error {
 	if !filepath.IsAbs(q.Command) {
-		return fmt.Errorf("qwenCode.command %q: an absolute path to qwen", q.Command)
+		return fmt.Errorf("%s.command %q: an absolute path to %s", field, q.Command, program)
 	}
 	if err := CheckURL(q.BaseURL, true); err != nil {
-		return fmt.Errorf("qwenCode.baseUrl: %w", err)
+		return fmt.Errorf("%s.baseUrl: %w", field, err)
 	}
 	if strings.TrimSpace(q.Model) == "" || len(q.Model) > 200 {
-		return errors.New("qwenCode.model: the model's name on the model server")
+		return fmt.Errorf("%s.model: the model's name on the model server", field)
 	}
 	if strings.ContainsAny(q.APIKey, "\x00\n\r") {
-		return errors.New("qwenCode.apiKey: one line")
+		return fmt.Errorf("%s.apiKey: one line", field)
 	}
 	return nil
 }
@@ -102,6 +138,11 @@ func (c Config) Redacted() Config {
 		q := *c.QwenCode
 		q.APIKey = "…"
 		c.QwenCode = &q
+	}
+	if c.OpenCode != nil && c.OpenCode.APIKey != "" {
+		o := *c.OpenCode
+		o.APIKey = "…"
+		c.OpenCode = &o
 	}
 	return c
 }
@@ -269,7 +310,12 @@ func (c Config) validateDriven() error {
 		}
 	}
 	if c.QwenCode != nil {
-		return c.QwenCode.Check()
+		if err := c.QwenCode.Check(); err != nil {
+			return err
+		}
+	}
+	if c.OpenCode != nil {
+		return c.OpenCode.Check()
 	}
 	return nil
 }

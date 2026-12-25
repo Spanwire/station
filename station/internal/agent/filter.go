@@ -47,39 +47,38 @@ var stationOnly = []string{"initialize", "authenticate", "session/new", "session
 // ConfigOptions are the session settings a person may change; every other one is refused.
 var ConfigOptions = []string{"model", "effort"}
 
-// The agents (tools) a driven session can run (ADR 0035): Claude Code, the default, and Qwen Code. Not a Spanwire
-// agent's name (StartArgs.Agent): the program that does the work.
-const (
-	ClaudeCode = "claude-code"
-	QwenCode   = "qwen-code"
-)
-
-// ToolOf is the agent a registry entry or a start names; "" is Claude Code, as before there was a choice.
-func ToolOf(tool string) string {
-	if tool == "" {
-		return ClaudeCode
-	}
-	return tool
-}
-
 // BypassMode is Claude Code's mode that never asks: offered only with allowBypass in the station's configuration.
 const BypassMode = "bypassPermissions"
 
 // QwenBypassMode is Qwen Code's mode that never asks; it counts as BypassMode everywhere (IsBypass).
 const QwenBypassMode = "yolo"
 
-// IsBypass reports whether mode never asks for permission, in any agent: off unless the station allows bypass.
-func IsBypass(mode string) bool { return mode == BypassMode || mode == QwenBypassMode }
+// IsBypass reports whether mode never asks for permission, in any agent's kind: off unless the station allows
+// bypass.
+func IsBypass(mode string) bool {
+	for _, k := range kinds {
+		if slices.Contains(k.Bypass, mode) {
+			return true
+		}
+	}
+	return false
+}
 
 // BypassOptions are the answers to leaving plan mode that switch the session to a mode that never asks (the
 // adapter's ExitPlanMode options): refused like the mode itself. Qwen Code's plan mode offers none.
 var BypassOptions = []string{"exit-plan-bypass", "exit-plan-clear-bypass"}
 
-// RefusedOptions are permission answers no client may give: Qwen Code's "always allow in this project" and "always
-// allow for this user" write allow rules into the project's or the user's .qwen/settings.json, which would loosen
-// every later session there, and the user's own terminal too. They are taken out of the request that is relayed
-// (WithoutRefusedOptions), so no page shows them, and refused as an answer.
-var RefusedOptions = []string{"proceed_always_project", "proceed_always_user"}
+// RefusedOptions are permission answers no client may give, those of every agent's kind (Kind.Refused). They are
+// taken out of the request that is relayed (WithoutRefusedOptions), so no page shows them, and refused as an answer.
+var RefusedOptions = refusedOptions()
+
+func refusedOptions() []string {
+	var out []string
+	for _, k := range kinds {
+		out = append(out, k.Refused...)
+	}
+	return out
+}
 
 // DefaultMode is the mode a driven session starts in when none is chosen.
 const DefaultMode = "auto"
@@ -91,12 +90,7 @@ var KnownModes = []string{"default", "acceptEdits", "plan", "auto", "dontAsk", B
 var QwenModes = []string{"plan", "default", "auto-edit", "auto", QwenBypassMode}
 
 // ModesOf are the modes the agent tool knows, before a session of it said which it offers.
-func ModesOf(tool string) []string {
-	if ToolOf(tool) == QwenCode {
-		return QwenModes
-	}
-	return KnownModes
-}
+func ModesOf(tool string) []string { return KindOf(tool).Modes }
 
 // Filter decides what a driven session may receive and send.
 type Filter struct {

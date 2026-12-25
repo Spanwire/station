@@ -16,6 +16,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/service"
 	"github.com/Spanwire/station/station/internal/station"
@@ -24,6 +25,9 @@ import (
 // QwenKeyEnv holds the model server's key for station install and station agent qwen-code: never a flag, which
 // other users of the machine could read in the process list.
 const QwenKeyEnv = "QWEN_CODE_API_KEY"
+
+// OpenCodeKeyEnv holds the model server's key for station agent opencode, as QwenKeyEnv.
+const OpenCodeKeyEnv = "STATION_OPENCODE_API_KEY"
 
 // confirmAgent asks the person before the station's sessions may run an agent that sends their code to a model
 // server (ADR 0035), as folder add asks before a folder (ADR 0025); tests replace it.
@@ -39,9 +43,11 @@ var errAgentInSession = errors.New("agent can't run inside a session the station
 //	station agent list
 //	station agent qwen-code --url <model server> --model <model> [--command <qwen>]   (the key in QWEN_CODE_API_KEY)
 //	station agent qwen-code --off
+//	station agent opencode --url <model server> --model <model> [--command <opencode>] [--allow-command "<command>"]…   (the key in STATION_OPENCODE_API_KEY)
+//	station agent opencode --off
 func agentCmd(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("agent needs list or qwen-code")
+		return errors.New("agent needs list, qwen-code or opencode")
 	}
 	sub, args := args[0], args[1:]
 	fs := flag.NewFlagSet("agent "+sub, flag.ContinueOnError)
@@ -49,8 +55,10 @@ func agentCmd(args []string, out io.Writer) error {
 	name, cfgPath, resolve := instanceFlags(fs, "the configuration file")
 	url := fs.String("url", "", "the model server's OpenAI-compatible API, e.g. http://127.0.0.1:8090/v1")
 	model := fs.String("model", "", "the model's name on that server")
-	command := fs.String("command", "", "Qwen Code's command, a name on PATH or a path (default: qwen on PATH)")
-	off := fs.Bool("off", false, "remove Qwen Code: new sessions can no longer run it")
+	command := fs.String("command", "", "the agent's command, a name on PATH or a path (default: qwen or opencode on PATH)")
+	off := fs.Bool("off", false, "remove the agent: new sessions can no longer run it")
+	var allow commandList
+	fs.Var(&allow, "allow-command", "opencode: a command that runs without asking in the work mode, with any arguments (repeat it)")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return fmt.Errorf("agent %s: %w", sub, err)
@@ -64,17 +72,70 @@ func agentCmd(args []string, out io.Writer) error {
 	switch sub {
 	case "list":
 		return listAgents(*name, *cfgPath, out)
-	case "qwen-code":
+	case "qwen-code", "opencode":
 	default:
-		return fmt.Errorf("agent %s: use list or qwen-code", sub)
+		return fmt.Errorf("agent %s: use list, qwen-code or opencode", sub)
 	}
 	if inSession() {
 		return errAgentInSession
 	}
-	if *off {
+	switch {
+	case sub == "opencode" && *off:
+		return removeOpenCode(*name, *cfgPath, out)
+	case sub == "opencode":
+		return setOpenCode(*name, *cfgPath, *command, *url, *model, allow, out)
+	case len(allow) > 0:
+		return errors.New("agent qwen-code takes no --allow-command")
+	case *off:
 		return removeQwen(*name, *cfgPath, out)
 	}
 	return setQwen(*name, *cfgPath, *command, *url, *model, out)
+}
+
+// commandList is a flag given once per command.
+type commandList []string
+
+func (c *commandList) String() string {
+	return strings.Join(*c, ", ")
+}
+
+func (c *commandList) Set(v string) error {
+	*c = append(*c, strings.TrimSpace(v))
+	return nil
+}
+
+// removeOpenCode takes OpenCode out of the configuration at cfgPath.
+func removeOpenCode(name, cfgPath string, out io.Writer) error {
+	if err := config.SetOpenCode(cfgPath, home(), nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "removed OpenCode; the station offers it no more once its service %s restarts\n", service.Name(name))
+	return nil
+}
+
+// setOpenCode sets OpenCode up in the configuration at cfgPath, with the commands its work mode may run without
+// asking, once the person at the machine confirmed it.
+func setOpenCode(name, cfgPath, command, url, model string, allow []string, out io.Writer) error {
+	s, err := modelAgentSetting("opencode", command, url, model, os.Getenv(OpenCodeKeyEnv), exec.LookPath)
+	if err != nil {
+		return err
+	}
+	o := &config.OpenCode{QwenCode: *s, AllowCommands: allow}
+	if err := o.Check(); err != nil {
+		return err
+	}
+	what := "OpenCode (" + o.Command + "), which sends their code to " + o.BaseURL + " (model " + o.Model + ")"
+	if len(allow) > 0 {
+		what += " and runs " + strings.Join(allow, ", ") + " without asking"
+	}
+	if err := confirmAgent(name, what); err != nil {
+		return err
+	}
+	if err := config.SetOpenCode(cfgPath, home(), o); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "set up OpenCode with %s at %s; the station offers it once its service %s restarts\n", o.Model, o.BaseURL, service.Name(name))
+	return nil
 }
 
 // removeQwen takes Qwen Code out of the configuration at cfgPath.
@@ -108,16 +169,29 @@ func setQwen(name, cfgPath, command, url, model string, out io.Writer) error {
 // qwenSetting is Qwen Code's setting from the flags: its command found on PATH when not a path, the server and the
 // model required.
 func qwenSetting(command, url, model, key string, lookPath func(string) (string, error)) (*config.QwenCode, error) {
+	return modelAgentSetting("qwen-code", command, url, model, key, lookPath)
+}
+
+// agentPrograms are the agents that ask a model server: their default command and how to install it.
+var agentPrograms = map[string]struct{ command, install string }{
+	"qwen-code": {"qwen", "install Qwen Code (npm install -g @qwen-code/qwen-code)"},
+	"opencode":  {"opencode", "install OpenCode " + driver.OpenCodeMinVersion + " (its release archive from github.com/anomalyco/opencode)"},
+}
+
+// modelAgentSetting is the setting of an agent that asks a model server, from the flags: its command found on PATH
+// when not a path, the server and the model required.
+func modelAgentSetting(id, command, url, model, key string, lookPath func(string) (string, error)) (*config.QwenCode, error) {
 	if url == "" || model == "" {
-		return nil, errors.New("qwen-code needs --url (the model server's OpenAI-compatible API) and --model")
+		return nil, fmt.Errorf("%s needs --url (the model server's OpenAI-compatible API) and --model", id)
 	}
+	program := agentPrograms[id]
 	if command == "" {
-		command = "qwen"
+		command = program.command
 	}
 	if !strings.Contains(command, "/") {
 		p, err := lookPath(command)
 		if err != nil {
-			return nil, fmt.Errorf("%s is not on PATH: install Qwen Code (npm install -g @qwen-code/qwen-code), or pass --command", command)
+			return nil, fmt.Errorf("%s is not on PATH: %s, or pass --command", command, program.install)
 		}
 		command = p
 	}
@@ -144,6 +218,9 @@ func listAgents(name, cfgPath string, out io.Writer) error {
 		} else {
 			fmt.Fprintf(out, "qwen-code\t%s\t%s\t%s\n", q.Command, q.BaseURL, q.Model)
 		}
+	}
+	if o := cfg.OpenCode; o != nil {
+		fmt.Fprintf(out, "opencode\t%s\t%s\t%s\t%s\n", o.Command, o.BaseURL, o.Model, strings.Join(o.AllowCommands, ", "))
 	}
 	return nil
 }

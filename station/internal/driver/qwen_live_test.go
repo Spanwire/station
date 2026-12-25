@@ -19,6 +19,7 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
+	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -88,9 +89,9 @@ func startQwenDriver(t *testing.T, base string, mcp *fakeMCP) *liveQwen {
 	cfg := RunnerConfig{Roots: []string{root}, Version: "live", Qwen: q}
 	agents, _, _ := Agents(cfg, agent.Direct())
 	post := &poster{}
-	d := New(Options{Registry: &agent.Registry{Path: filepath.Join(base, "sessions.json")}, Agents: agents, QwenModel: model,
+	d := New(Options{Registry: &agent.Registry{Path: filepath.Join(base, "sessions.json")}, Agents: agents, Models: map[string]string{agent.QwenCode: model},
 		Runner: RunnerStreamJSON, Roots: []string{root}, AllowHTTP: true, Spawner: agent.Direct(), Post: post, Tokens: &tokens{url: mcp.url()},
-		QwenHistory: acprunner.QwenHistory(home)})
+		Histories: map[string]streamjson.History{agent.QwenCode: acprunner.QwenHistory(home)}})
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &liveQwen{t: t, d: d, post: post, mcp: mcp, root: root, base: base, cancel: cancel, done: make(chan struct{})}
 	go func() {

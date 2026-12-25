@@ -54,11 +54,12 @@ var (
 
 // Options is what a driver is built from.
 type Options struct {
-	Registry     *agent.Registry
-	Agents       map[string]agent.Agent // by runner name; Qwen Code's under agent.QwenCode (ADR 0035)
-	QwenModel    string                 // the model Qwen Code runs, for the station's offer
-	Runner       string                 // the runner new sessions start with
-	RunnerReason string                 // why it is not ACP
+	Registry *agent.Registry
+	Agents   map[string]agent.Agent // by runner name for Claude Code; another agent's under its kind's id (ADR 0035, 0036)
+	// Models are the models the agents whose kind has StationModel run, by kind id: set on the machine only.
+	Models       map[string]string
+	Runner       string // the runner new sessions start with
+	RunnerReason string // why it is not ACP
 	Roots        []string
 	// LiveRoots, when set, are the roots as they hold now, shared with the runners: SetRoots changes them while the
 	// station runs (station folder add, ADR 0025). Nil: the driver keeps Roots in a set of its own.
@@ -83,8 +84,9 @@ type Options struct {
 	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
 	AwaitListing bool
 	History      streamjson.History
-	QwenHistory  streamjson.History // Qwen Code's sessions' (ADR 0035); nil: they show none
-	Spawner      agent.Spawner      // for the processes' pids
+	// Histories read another agent's sessions' history, by kind id (ADR 0035, 0036); none: they show none.
+	Histories map[string]streamjson.History
+	Spawner   agent.Spawner // for the processes' pids
 	// RunningAs says which Claude Code session the process pid (or one under it) runs as now, its name and whether
 	// Claude Code works on a turn; a zero Running when it can't tell. /clear changes the session (split, ADR 0015,
 	// 0016). Nil: the station never looks.
@@ -165,6 +167,7 @@ type live struct {
 	lostAgent bool   // taken over after a restart on a station that relays: its Spanwire server ended with the station
 	id        string // the session's id
 	other     bool   // runs another agent than Claude Code: Claude Code's session files say nothing of it (ADR 0035)
+	kind      string // the agent it runs (its registry entry's), agent.ToolOfd
 	sess      agent.Session
 	agent     agent.Agent
 	seq       int64 // the last seq given
@@ -259,25 +262,29 @@ func (d *Driver) Station() *wire.DrivenStation {
 		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}, Agents: d.offers(set.AllowBypass, set.DefaultMode)}
 }
 
-// offers are the agents a driven session can run here (protocol 13): Claude Code, and Qwen Code when the station's
-// configuration sets it up. With d.mu held.
+// offers are the agents a driven session can run here (protocol 13): Claude Code, and every other kind the station's
+// configuration sets up (a runner under its id). With d.mu held.
 func (d *Driver) offers(allowBypass bool, defaultMode string) []wire.DrivenAgent {
-	out := []wire.DrivenAgent{{ID: agent.ClaudeCode, Name: "Claude Code", Modes: offeredModes(agent.KnownModes, allowBypass), DefaultMode: defaultModeOf(agent.ClaudeCode, defaultMode), RemoteControl: true, Connectors: true}}
-	if _, ok := d.o.Agents[agent.QwenCode]; ok {
-		out = append(out, wire.DrivenAgent{ID: agent.QwenCode, Name: "Qwen Code", Model: wire.Str(d.o.QwenModel), Modes: offeredModes(agent.QwenModes, allowBypass), DefaultMode: defaultModeOf(agent.QwenCode, defaultMode)})
+	var out []wire.DrivenAgent
+	for _, k := range agent.Kinds() {
+		if _, ok := d.o.Agents[k.ID]; !ok && k.ID != agent.ClaudeCode {
+			continue
+		}
+		a := wire.DrivenAgent{ID: k.ID, Name: k.Name, Modes: offeredModes(k.Modes, allowBypass), DefaultMode: defaultModeOf(k.ID, defaultMode),
+			RemoteControl: k.RemoteControl, Connectors: k.Connectors}
+		if k.StationModel {
+			a.Model = wire.Str(d.o.Models[k.ID])
+		}
+		out = append(out, a)
 	}
 	return out
 }
 
-// QwenDefaultMode is the mode a Qwen Code session starts in when none is chosen, whatever the station's defaultMode:
-// the one that asks before every edit and command (Qwen Code's auto ran rm -rf and curl unasked, ADR 0035).
-const QwenDefaultMode = "default"
-
-// defaultModeOf is the mode a start of the agent tool without a mode gets; stationDefault is the station's
-// defaultMode, which is Claude Code's.
+// defaultModeOf is the mode a start of the agent tool without a mode gets: its kind's, else stationDefault, the
+// station's defaultMode (Claude Code's). Qwen Code's asks before every edit and command (ADR 0035).
 func defaultModeOf(tool, stationDefault string) string {
-	if agent.ToolOf(tool) == agent.QwenCode {
-		return QwenDefaultMode
+	if m := agent.KindOf(tool).DefaultMode; m != "" {
+		return m
 	}
 	return stationDefault
 }
@@ -298,21 +305,24 @@ func (d *Driver) offered(tool string) bool {
 	if agent.ToolOf(tool) == agent.ClaudeCode {
 		return true
 	}
+	if _, known := agent.LookupKind(tool); !known {
+		return false
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, ok := d.o.Agents[tool]
-	return ok && tool == agent.QwenCode
+	return ok
 }
 
-// runnerOf is the runner a session of the registry runs with: Qwen Code's for its sessions, else by the runner it
-// started with.
+// runnerOf is the runner a session of the registry runs with: its agent's for another agent than Claude Code, else
+// by the runner it started with.
 func (d *Driver) runnerOf(e agent.Entry) (agent.Agent, error) {
-	if agent.ToolOf(e.Agent) == agent.QwenCode {
+	if tool := agent.ToolOf(e.Agent); tool != agent.ClaudeCode {
 		d.mu.Lock()
-		a, ok := d.o.Agents[agent.QwenCode]
+		a, ok := d.o.Agents[tool]
 		d.mu.Unlock()
 		if !ok {
-			return nil, fmt.Errorf("%w: Qwen Code is no longer set up on this station (station agent qwen-code on its machine)", agent.ErrRefused)
+			return nil, fmt.Errorf("%w: %s is no longer set up on this station (station agent %s on its machine)", agent.ErrRefused, agent.KindOf(tool).Name, tool)
 		}
 		return a, nil
 	}
@@ -387,8 +397,5 @@ func (d *Driver) runnerFor(name string) (agent.Agent, error) {
 
 // tool is the agent the live session runs.
 func (l *live) tool() string {
-	if l.other {
-		return agent.QwenCode
-	}
-	return agent.ClaudeCode
+	return agent.ToolOf(l.kind)
 }

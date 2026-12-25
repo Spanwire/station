@@ -26,14 +26,15 @@ type StartSpec struct {
 
 // ResumeSpec continues a session whose process ended: its folder, mode and Remote Control as they were.
 type ResumeSpec struct {
-	SessionID     string
-	Folder        string
-	Mode          string
-	Model         *string
-	MCP           *wire.SessionMCP
-	RemoteControl bool
-	AgentName     string
-	Settings      map[string]any // as StartSpec's
+	SessionID      string
+	AgentSessionID string // the agent's own id of it, where it differs (Entry.AgentSessionID)
+	Folder         string
+	Mode           string
+	Model          *string
+	MCP            *wire.SessionMCP
+	RemoteControl  bool
+	AgentName      string
+	Settings       map[string]any // as StartSpec's
 }
 
 // Agent runs driven sessions of one tool and speaks ACP to the station, whatever it speaks underneath.
@@ -68,6 +69,15 @@ type RemoteSwitch interface {
 	SetRemoteControl(ctx context.Context, on bool) error
 	// RemoteControlByPrompt: the switch is a prompt, which can't join a running turn, so it waits for an idle session.
 	RemoteControlByPrompt() bool
+}
+
+// Mapped is a session whose agent names it by an id of its own that is not a UUID (OpenCode's ses_…, ADR 0036).
+// Spanwire wakes and lists sessions by UUID, so the station gives the session one (ID) and maps the agent's
+// (AgentSessionID) in every message both ways; the agent's id never leaves the station.
+type Mapped interface {
+	AgentSessionID() string
+	// MapAgentSessionID tells a session taken over after a restart (Attach) the agent's id of it.
+	MapAgentSessionID(id string)
 }
 
 // Pinner keeps process lines for a later Attach.

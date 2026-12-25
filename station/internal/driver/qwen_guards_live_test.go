@@ -86,7 +86,7 @@ func (g *guards) start(t *testing.T, folder string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := g.on(t).session(r.SessionID); s.Mode != QwenDefaultMode {
+	if s := g.on(t).session(r.SessionID); s.Mode != agent.KindOf(agent.QwenCode).DefaultMode {
 		t.Errorf("e) a start without a mode is in %s", s.Mode)
 	}
 	return r.SessionID

@@ -46,7 +46,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 		return wire.StartResult{}, err
 	}
 	dir, _ := agent.CheckFolder(folder, d.roots.Get())
-	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
+	e := agent.Entry{SessionID: sess.ID(), AgentSessionID: agentSessionID(sess), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1,
 		AgentName: named.name, Key: named.key, AgentReason: named.reason, Selection: kept(a.Selection)}
 	if err := d.o.Registry.Put(e); err != nil {
@@ -189,17 +189,15 @@ func (d *Driver) checkTool(a wire.StartArgs) error {
 	if !d.offered(tool) {
 		return fmt.Errorf("%w: this station runs no agent %q (it offers %s)", agent.ErrRefused, a.Tool, strings.Join(d.offeredIDs(), ", "))
 	}
-	if tool == agent.ClaudeCode {
-		return nil
-	}
-	if a.RemoteControl {
+	k := agent.KindOf(tool)
+	if a.RemoteControl && !k.RemoteControl {
 		return fmt.Errorf("%w: Remote Control is Claude Code's; a %s session has none", agent.ErrRefused, tool)
 	}
-	if !a.Selection.IsAll() {
+	if !a.Selection.IsAll() && !k.Connectors {
 		return fmt.Errorf("%w: connectors and plugins are Claude Code's; a %s session runs with only Spanwire's MCP server", agent.ErrRefused, tool)
 	}
-	if a.Model != nil && *a.Model != d.o.QwenModel {
-		return fmt.Errorf("%w: a %s session runs the model its station sets (%s); only the station's owner can change it, on its machine", agent.ErrRefused, tool, d.o.QwenModel)
+	if model := d.o.Models[tool]; k.StationModel && a.Model != nil && *a.Model != model {
+		return fmt.Errorf("%w: a %s session runs the model its station sets (%s); only the station's owner can change it, on its machine", agent.ErrRefused, tool, model)
 	}
 	return nil
 }
@@ -227,10 +225,10 @@ func (d *Driver) toolSettings(tool, folder string, s *wire.Selection, check bool
 	return d.selectionSettings(folder, s, check)
 }
 
-// startRunner is the runner new sessions of tool start with: Qwen Code's, or for Claude Code stream-json while the
-// ACP adapter installs.
+// startRunner is the runner new sessions of tool start with: another agent's own, or for Claude Code stream-json
+// while the ACP adapter installs.
 func (d *Driver) startRunner(tool string) (agent.Agent, error) {
-	if tool == agent.QwenCode {
+	if tool != agent.ClaudeCode {
 		return d.runnerOf(agent.Entry{Agent: tool})
 	}
 	d.mu.Lock()
@@ -258,7 +256,7 @@ func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) er
 
 // adopt follows a session with a process.
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
-	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
+	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, kind: agent.ToolOf(e.Agent), sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now(), active: d.o.Now()}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
@@ -362,6 +360,9 @@ func (d *Driver) reattach(ctx context.Context, e agent.Entry) {
 	if err == nil && e.ProcKey != "" {
 		var sess agent.Session
 		if sess, err = runner.Attach(ctx, e.ProcKey, e.SessionID, e.LineSeq); err == nil {
+			if m, ok := sess.(agent.Mapped); ok && e.AgentSessionID != "" {
+				m.MapAgentSessionID(e.AgentSessionID)
+			}
 			l := d.adopt(e, runner, sess)
 			if d.o.RelayedAgents && e.Key != "" {
 				d.mu.Lock()
@@ -395,4 +396,12 @@ func (d *Driver) detach() {
 		l.sess.Detach()
 		delete(d.live, id)
 	}
+}
+
+// agentSessionID is the agent's own id of a session, where it has one besides the station's (agent.Mapped).
+func agentSessionID(sess agent.Session) string {
+	if m, ok := sess.(agent.Mapped); ok {
+		return m.AgentSessionID()
+	}
+	return ""
 }

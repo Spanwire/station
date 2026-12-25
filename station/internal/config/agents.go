@@ -11,6 +11,17 @@ import (
 // SetQwenCode sets Qwen Code in the configuration file at path, or removes it with nil (ADR 0035), changing no other
 // field: the file keeps what this version of the station doesn't know. The configuration must still validate.
 func SetQwenCode(path, home string, q *QwenCode) error {
+	return setAgent(path, home, "qwenCode", q == nil, q, func(c *Config) { c.QwenCode = q })
+}
+
+// SetOpenCode sets OpenCode in the configuration file at path, or removes it with nil (ADR 0036), as SetQwenCode.
+func SetOpenCode(path, home string, o *OpenCode) error {
+	return setAgent(path, home, "openCode", o == nil, o, func(c *Config) { c.OpenCode = o })
+}
+
+// setAgent sets the configuration file's field key to value, or removes it when off, changing no other field;
+// apply sets it in the loaded configuration, which must still validate.
+func setAgent(path, home, key string, off bool, value any, apply func(*Config)) error {
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target
 	}
@@ -25,7 +36,7 @@ func SetQwenCode(path, home string, q *QwenCode) error {
 	if err != nil {
 		return err
 	}
-	cfg.QwenCode = q
+	apply(&cfg)
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -37,9 +48,9 @@ func SetQwenCode(path, home string, q *QwenCode) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	if q == nil {
-		delete(fields, "qwenCode")
-	} else if fields["qwenCode"], err = json.Marshal(q); err != nil {
+	if off {
+		delete(fields, key)
+	} else if fields[key], err = json.Marshal(value); err != nil {
 		return err
 	}
 	out, err := json.MarshalIndent(fields, "", "  ")

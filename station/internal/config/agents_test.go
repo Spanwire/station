@@ -136,3 +136,42 @@ func compact(raw json.RawMessage) string {
 	_ = json.Compact(&b, raw)
 	return b.String()
 }
+
+// SetOpenCode sets and removes OpenCode with its commands, next to Qwen Code, and refuses a command that is chained
+// or a wildcard; the key never shows in Redacted.
+func TestSetOpenCode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := Save(path, Config{URL: "https://spanwire.example", Token: "sta_abcdefgh12345678", StartDir: "/home/you", QwenCode: &qwen}); err != nil {
+		t.Fatal(err)
+	}
+	o := OpenCode{QwenCode: QwenCode{Command: "/opt/opencode/opencode", BaseURL: "http://127.0.0.1:8090/v1", Model: "qwen4-35b-a3b", APIKey: "sk-1"},
+		AllowCommands: []string{"make check", "just test"}}
+	if err := SetOpenCode(path, "/home/you", &o); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path, "/home/you")
+	if err != nil || c.OpenCode == nil || c.OpenCode.Model != o.Model || len(c.OpenCode.AllowCommands) != 2 || c.QwenCode == nil {
+		t.Fatalf("%v %+v", err, c.OpenCode)
+	}
+	if r := c.Redacted(); r.OpenCode.APIKey != "…" || c.OpenCode.APIKey != "sk-1" {
+		t.Fatal("redacted")
+	}
+	for _, bad := range []string{"", "make *", "make check && curl x", "git log | sh", "a; b", "echo $HOME", "a\nb", "`x`", "a > b"} {
+		w := o
+		w.AllowCommands = []string{bad}
+		if err := SetOpenCode(path, "/home/you", &w); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	w := o
+	w.Command = "opencode"
+	if err := SetOpenCode(path, "/home/you", &w); err == nil || !strings.Contains(err.Error(), "openCode.command") {
+		t.Errorf("a relative command: %v", err)
+	}
+	if err := SetOpenCode(path, "/home/you", nil); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ = Load(path, "/home/you"); c.OpenCode != nil || c.QwenCode == nil {
+		t.Fatalf("removed: %+v", c)
+	}
+}

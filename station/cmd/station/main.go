@@ -90,6 +90,15 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         instructions, skills and extensions are not loaded. A session starts in mode default (asks
         before every edit and command); its auto mode runs commands such as rm -rf and curl unasked
         agent list says why an agent it is set up for is not offered, a reason a service's log hides on macOS
+  station agent opencode --url <model server> --model <model> [--command <opencode>] [--allow-command <command>]… [--name <name>] [--config <file>]
+  station agent opencode --off [--name <name>] [--config <file>]
+        let driven sessions run OpenCode, asking the OpenAI-compatible model server at <model server>
+        (its key, if it wants one, in STATION_OPENCODE_API_KEY), once you confirm it as for folder add;
+        the station offers it from its next start, with OpenCode 2.6.7 or later 2.x. A project's and
+        your own OpenCode settings are not read. A session starts in mode work: edits in its folder
+        and ordinary commands (git, gh reading and draft pull requests, tests, linters, builds) run
+        without asking, everything else asks; --allow-command adds a command to that list. Tests and
+        builds run the project's own code. station install again drops it: run this again after it
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
   station acp [--url <spanwire url>] [--token-file <file>]

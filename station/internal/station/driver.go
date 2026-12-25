@@ -65,8 +65,8 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	d = driver.New(driver.Options{
 		LiveRoots: roots, AddFolder: addCommand(f.Name), OutsideFolder: outside,
-		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason, QwenModel: qwenModel(cfg),
-		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), QwenHistory: acprunner.QwenHistory(cfg.Home), Spawner: sp,
+		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason, Models: agentModels(cfg),
+		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Histories: map[string]streamjson.History{agent.QwenCode: acprunner.QwenHistory(cfg.Home)}, Spawner: sp,
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
 		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
@@ -103,6 +103,15 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 			log.Warn("driven sessions: Qwen Code is not offered", "reason", err.Error())
 		}
 	}
+	if o := cfg.OpenCode; o != nil {
+		oc := &driver.OpenCode{Command: o.Command, BaseURL: o.BaseURL, Model: o.Model, APIKey: o.APIKey, AllowCommands: o.AllowCommands,
+			DataDir: cfg.DataDir, Env: otherAgentEnv(cfg)}
+		if err := driver.CheckOpenCode(ctx, run.Exec{}, *oc); err != nil {
+			log.Warn("driven sessions: OpenCode is not offered", "reason", err.Error())
+		} else {
+			rc.OpenCode = oc
+		}
+	}
 	if exe, err := os.Executable(); err == nil {
 		rc.Settings = appstop.Settings(exe, stopDir)
 	} else {
@@ -119,24 +128,34 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 // as `station agent list`, passes "" and writes nothing (Spanwire #101).
 // The station logs a reason it does not offer one, and `station agent list` shows the same.
 func OfferQwen(ctx context.Context, cfg config.Config, q config.QwenCode, systemSettings string, r run.Runner) (*driver.Qwen, error) {
-	// Qwen Code gets the sessions' environment without Claude Code's configuration folder
-	env := []string{config.SessionEnv + "=1"}
-	if cfg.Path != "" {
-		env = append(env, "PATH="+cfg.Path)
-	}
-	qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: env, SystemSettings: systemSettings}
+	qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: otherAgentEnv(cfg), SystemSettings: systemSettings}
 	if err := driver.CheckQwen(ctx, r, *qc); err != nil {
 		return nil, err
 	}
 	return qc, nil
 }
 
-// qwenModel is the model Qwen Code runs, for the station's offer; "" without Qwen Code.
-func qwenModel(cfg config.Config) string {
-	if cfg.QwenCode == nil {
-		return ""
+// otherAgentEnv is the environment of an agent other than Claude Code: the sessions' marker and PATH, without Claude
+// Code's configuration folder.
+func otherAgentEnv(cfg config.Config) []string {
+	env := []string{config.SessionEnv + "=1"}
+	if cfg.Path != "" {
+		env = append(env, "PATH="+cfg.Path)
 	}
-	return cfg.QwenCode.Model
+	return env
+}
+
+// agentModels are the models the station's owner set for the agents that run the station's model, by kind id, for
+// the station's offer and the filter: Qwen Code's, when it is set up.
+func agentModels(cfg config.Config) map[string]string {
+	models := map[string]string{}
+	if cfg.QwenCode != nil {
+		models[agent.QwenCode] = cfg.QwenCode.Model
+	}
+	if cfg.OpenCode != nil {
+		models[agent.OpenCode] = driver.OpenCodeModel(cfg.OpenCode.Model)
+	}
+	return models
 }
 
 // connectorsFor is the Claude configuration the station's Claude Code runs with, where the offer of connectors and
