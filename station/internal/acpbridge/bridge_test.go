@@ -402,7 +402,9 @@ func TestALinkStillReplayingPassesAnswersOn(t *testing.T) {
 				}()
 				continue
 			}
-			send(r.Context(), c, answerTo(msg))
+			if msg["id"] != nil && msg["method"] != nil { // a reply to the client's answer would block the bridge: nobody reads it
+				send(r.Context(), c, answerTo(msg))
+			}
 		}
 	}))
 	t.Cleanup(s.Close)
@@ -428,9 +430,18 @@ func TestALinkStillReplayingPassesAnswersOn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	received := func() map[string]any {
+		select {
+		case m := <-second:
+			return m
+		case <-time.After(10 * time.Second):
+			t.Fatal("the hub got nothing for 10 seconds")
+			return nil
+		}
+	}
 	write(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 	next()
-	first := <-second
+	first := received()
 	if first["method"] != "initialize" {
 		t.Fatalf("first on the new link: %v", first)
 	}
@@ -441,7 +452,7 @@ func TestALinkStillReplayingPassesAnswersOn(t *testing.T) {
 	}
 	write(`{"jsonrpc":"2.0","id":"2:7","result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`)
 	write(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"st~a"}}`)
-	got := []any{(<-second)["id"], (<-second)["method"]}
+	got := []any{received()["id"], received()["method"]}
 	close(release)
 	if fmt.Sprint(got) != "[2:7 session/cancel]" {
 		t.Errorf("passed on while replaying: %v", got)
