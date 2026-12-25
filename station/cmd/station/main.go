@@ -89,6 +89,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         in Qwen Code's safe mode, so a project's settings can't loosen it: QWEN.md, the project's other
         instructions, skills and extensions are not loaded. A session starts in mode default (asks
         before every edit and command); its auto mode runs commands such as rm -rf and curl unasked
+        agent list says why an agent it is set up for is not offered, a reason a service's log hides on macOS
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
   station acp [--url <spanwire url>] [--token-file <file>]

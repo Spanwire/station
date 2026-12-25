@@ -92,18 +92,7 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 		Relay:         relayFor(ctx, cfg, version, ap, log)}
 	if q := cfg.QwenCode; q != nil {
-		// Qwen Code gets the sessions' environment without Claude Code's configuration folder
-		qenv := []string{config.SessionEnv + "=1"}
-		if cfg.Path != "" {
-			qenv = append(qenv, "PATH="+cfg.Path)
-		}
-		qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: qenv}
-		path, err := driver.WriteQwenSettings(cfg.DataDir)
-		if err == nil {
-			qc.SystemSettings = path
-			err = driver.CheckQwen(ctx, run.Exec{}, *qc)
-		}
-		if err != nil {
+		if qc, err := OfferQwen(ctx, cfg, *q, run.Exec{}); err != nil {
 			log.Warn("driven sessions: Qwen Code is not offered", "reason", err.Error())
 		} else {
 			rc.Qwen = qc
@@ -116,6 +105,27 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 		stopDir = ""
 	}
 	return rc, stopDir
+}
+
+// OfferQwen is Qwen Code as this station's driven sessions run it, or the reason they can't run it: the station's own
+// settings, written into the data folder, and a Qwen Code that runs and is new enough (driver.CheckQwen, ADR 0035).
+// The station logs a reason it does not offer one, and `station agent list` shows the same (Spanwire #101).
+func OfferQwen(ctx context.Context, cfg config.Config, q config.QwenCode, r run.Runner) (*driver.Qwen, error) {
+	// Qwen Code gets the sessions' environment without Claude Code's configuration folder
+	env := []string{config.SessionEnv + "=1"}
+	if cfg.Path != "" {
+		env = append(env, "PATH="+cfg.Path)
+	}
+	qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: env}
+	path, err := driver.WriteQwenSettings(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	qc.SystemSettings = path
+	if err := driver.CheckQwen(ctx, r, *qc); err != nil {
+		return nil, err
+	}
+	return qc, nil
 }
 
 // qwenModel is the model Qwen Code runs, for the station's offer; "" without Qwen Code.
