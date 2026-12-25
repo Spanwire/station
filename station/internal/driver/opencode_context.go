@@ -53,7 +53,7 @@ func (o OpenCode) withContext(ctx context.Context) OpenCode {
 			continue
 		}
 		if o.Context = m.MaxModelLen; o.Context == 0 {
-			o.Context = m.Meta.Ctx / 2 // so that two long sessions fit beside each other
+			o.Context = m.Meta.Ctx / 3 // so that three long sessions fit beside each other
 		}
 	}
 	return o

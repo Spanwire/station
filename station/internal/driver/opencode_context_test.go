@@ -16,7 +16,7 @@ func TestOpenCodeContext(t *testing.T) {
 		body   string
 		want   int
 	}{
-		"llama.cpp": {200, `{"data":[{"id":"other","meta":{"n_ctx":8}},{"id":"m","meta":{"n_ctx":262144}}]}`, 131072},
+		"llama.cpp": {200, `{"data":[{"id":"other","meta":{"n_ctx":8}},{"id":"m","meta":{"n_ctx":262144}}]}`, 87381},
 		"vLLM":      {200, `{"data":[{"id":"m","max_model_len":65536}]}`, 65536},
 		"says none": {200, `{"data":[{"id":"m"}]}`, 0},
 		"no list":   {200, `[]`, 0},
