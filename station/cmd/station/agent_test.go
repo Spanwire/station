@@ -34,6 +34,14 @@ func qwenStub(t *testing.T, version string) string {
 	return p
 }
 
+// wroteQwenSettings says whether the station's Qwen settings file is in its data folder, which only the station's
+// own start writes, never `station agent list` (Spanwire #101).
+func wroteQwenSettings(t *testing.T) bool {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(config.DataDirFor(root(), os.Getenv("HOME"), "work"), "qwen", "system-settings.json"))
+	return err == nil
+}
+
 func qwenOf(t *testing.T) *config.QwenCode {
 	t.Helper()
 	c, err := config.Load(config.PathFor(root(), os.Getenv("HOME"), "work"), os.Getenv("HOME"))
@@ -75,8 +83,8 @@ func TestQwenSetting(t *testing.T) {
 }
 
 // station agent qwen-code asks the person once and writes the setting, the key from QWEN_CODE_API_KEY only; list
-// shows it without the key, and the station's own reason when it does not offer it; --off removes it. Inside a
-// session, or when the person says no, nothing changes.
+// writes nothing, and shows the setting without its key or the station's own reason when it does not offer it;
+// --off removes it. Inside a session, or when the person says no, nothing changes.
 func TestAgentCommands(t *testing.T) {
 	folderHome(t)
 	qwen := qwenStub(t, "1.0.0")
@@ -109,6 +117,9 @@ func TestAgentCommands(t *testing.T) {
 		!strings.HasPrefix(out, "claude-code\t") || strings.Contains(out, "sk-secret") {
 		t.Fatalf("list: %q %v", out, err)
 	}
+	if wroteQwenSettings(t) {
+		t.Fatal("list wrote the station's Qwen settings into its data folder")
+	}
 	if _, err := runAgent("qwen-code", "--name", "work", "--url", "127.0.0.1:8090", "--model", "m", "--command", qwen); err == nil || qwenOf(t).BaseURL != "http://127.0.0.1:8090/v1" {
 		t.Fatalf("a bad url: %v", err)
 	}
@@ -128,6 +139,9 @@ func TestAgentCommands(t *testing.T) {
 	if out, err := runAgent("list", "--name", "work"); err != nil || !strings.Contains(out, "qwen-code\tnot offered\t") ||
 		!strings.Contains(out, "older than "+driver.QwenMinVersion+",") || strings.Contains(out, "127.0.0.1") {
 		t.Fatalf("list of an old Qwen Code: %q %v", out, err)
+	}
+	if wroteQwenSettings(t) {
+		t.Fatal("list of an agent it does not offer wrote the station's Qwen settings")
 	}
 	wrong := [][]string{{}, {"codex", "--name", "work"}, {"list", "extra", "--name", "work"}, {"list", "--bogus"}}
 	for _, args := range wrong {

@@ -131,7 +131,7 @@ func qwenSetting(command, url, model, key string, lookPath func(string) (string,
 // listAgents prints the agents the station's sessions can run, one per line: Claude Code, and Qwen Code with its
 // server and model (never its key). Qwen Code the station does not offer, because it doesn't run or is older than
 // driver.QwenMinVersion, gets the reason instead, the one the station logs at its start and a service's log hides
-// on macOS (Spanwire #101).
+// on macOS (Spanwire #101). It writes nothing, so it asks for no system settings.
 func listAgents(name, cfgPath string, out io.Writer) error {
 	cfg, err := loadInstance(cfgPath, name)
 	if err != nil {
@@ -139,7 +139,7 @@ func listAgents(name, cfgPath string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "claude-code\t%s\n", cfg.Claude)
 	if q := cfg.QwenCode; q != nil {
-		if _, err := station.OfferQwen(context.Background(), cfg, *q, run.Exec{}); err != nil {
+		if _, err := station.OfferQwen(context.Background(), cfg, *q, "", run.Exec{}); err != nil {
 			fmt.Fprintf(out, "qwen-code\tnot offered\t%s\n", strings.Join(strings.Fields(err.Error()), " "))
 		} else {
 			fmt.Fprintf(out, "qwen-code\t%s\t%s\t%s\n", q.Command, q.BaseURL, q.Model)

@@ -92,10 +92,15 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 		Relay:         relayFor(ctx, cfg, version, ap, log)}
 	if q := cfg.QwenCode; q != nil {
-		if qc, err := OfferQwen(ctx, cfg, *q, run.Exec{}); err != nil {
+		path, err := driver.WriteQwenSettings(cfg.DataDir) // the station's own settings, above the person's, in its data folder
+		if err == nil {
+			var qc *driver.Qwen
+			if qc, err = OfferQwen(ctx, cfg, *q, path, run.Exec{}); err == nil {
+				rc.Qwen = qc
+			}
+		}
+		if err != nil {
 			log.Warn("driven sessions: Qwen Code is not offered", "reason", err.Error())
-		} else {
-			rc.Qwen = qc
 		}
 	}
 	if exe, err := os.Executable(); err == nil {
@@ -107,21 +112,19 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 	return rc, stopDir
 }
 
-// OfferQwen is Qwen Code as this station's driven sessions run it, or the reason they can't run it: the station's own
-// settings, written into the data folder, and a Qwen Code that runs and is new enough (driver.CheckQwen, ADR 0035).
-// The station logs a reason it does not offer one, and `station agent list` shows the same (Spanwire #101).
-func OfferQwen(ctx context.Context, cfg config.Config, q config.QwenCode, r run.Runner) (*driver.Qwen, error) {
+// OfferQwen is Qwen Code as this station's driven sessions would run it, or the reason they can't: it builds the
+// Qwen Code from the configuration and checks that it runs and is new enough (driver.CheckQwen, ADR 0035). It writes
+// nothing: systemSettings is the station's own settings file, which only the station writes (driver.WriteQwenSettings)
+// and passes here so that the check reads the station's settings and not the person's; a person's own command, such
+// as `station agent list`, passes "" and writes nothing (Spanwire #101).
+// The station logs a reason it does not offer one, and `station agent list` shows the same.
+func OfferQwen(ctx context.Context, cfg config.Config, q config.QwenCode, systemSettings string, r run.Runner) (*driver.Qwen, error) {
 	// Qwen Code gets the sessions' environment without Claude Code's configuration folder
 	env := []string{config.SessionEnv + "=1"}
 	if cfg.Path != "" {
 		env = append(env, "PATH="+cfg.Path)
 	}
-	qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: env}
-	path, err := driver.WriteQwenSettings(cfg.DataDir)
-	if err != nil {
-		return nil, err
-	}
-	qc.SystemSettings = path
+	qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: env, SystemSettings: systemSettings}
 	if err := driver.CheckQwen(ctx, r, *qc); err != nil {
 		return nil, err
 	}
