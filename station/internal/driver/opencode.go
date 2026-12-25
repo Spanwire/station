@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Spanwire/station/station/internal/agent"
@@ -55,8 +56,12 @@ var OpenCodeCommands = []string{
 	"pytest", "python -m pytest", "python3 -m pytest", "uv run pytest", "ruff check", "ruff format",
 	"cargo test", "cargo build", "cargo check", "cargo clippy", "cargo fmt",
 	"make test", "make lint", "make build", "make check",
-	"bin/task start", "bin/task run",
+	"bin/task start",
 }
+
+// openCodeTaskRun is how bin/task runs a command in a task: in the work mode only a command on the list or the
+// owner's runs this way without asking.
+const openCodeTaskRun = "bin/task run * -- "
 
 // openCodePatterns are commands of the list that need a pattern of their own: a pull request runs without asking
 // only as a draft.
@@ -65,10 +70,23 @@ var openCodePatterns = []string{"gh pr create *--draft", "gh pr create *--draft 
 // openCodeAskAfter are the shell patterns that ask in the work mode though a command on the list matches: they come
 // after the list, and in OpenCode the last rule that matches wins. A pipe, a redirect, a chain, a substitution, a
 // variable or a line break could run something else than the command on the list (OpenCode splits &&, ; and $(…),
-// but not a pipe or a redirect); a forced push rewrites what others have.
+// but not a pipe or a redirect); a second "--" could hide another command behind bin/task run. A path that goes up
+// (../, ..), starts at the root (/) or at home (~) could reach a file outside the session's folder: OpenCode asks for
+// one with its read and edit tools, but not in a command (ADR 0036). ./... (Go's packages) is none of them.
 var openCodeAskAfter = []string{
-	"*|*", "*>*", "*<*", "*&*", "*;*", "*$*", "*`*", "*\n*", "*\r*",
-	"gh pr create *--draft=*", "git push *-f", "git push *-f *", "git push *--force*", "git push *+*", "git push *--mirror*", "git push *--delete*", "git push *-d *",
+	"*|*", "*>*", "*<*", "*&*", "*;*", "*$*", "*`*", "*\n*", "*\r*", openCodeTaskRun + "* -- *",
+	"*../*", "* ..", "*/..", "* /*", "*=/*", `*"/*`, "*'/*", "* ~*", "*=~*", `*"~*`, "*'~*",
+}
+
+// openCodeCommandAsks ask in the work mode for a command on the list, also behind bin/task run: a pull request that
+// isn't a draft; a push that rewrites or deletes what others have, pushes every branch, or names main, master, HEAD
+// or a refspec with a colon (a push without one fails, see openCodeEnv); an option that runs a program of its choice
+// (--upload-pack, --receive-pack, --exec, rg's --pre) or writes a file anywhere (--output).
+var openCodeCommandAsks = []string{
+	"gh pr create *--draft=*",
+	"git push *-f", "git push *-f *", "git push *--force*", "git push *+*", "git push *--mirror*", "git push *--delete*", "git push *-d *",
+	"git push *--all*", "git push *:*", "git push *main*", "git push *master*", "git push *HEAD*", "git push *@*",
+	"git push *--receive-pack*", "git push *--exec*", "git fetch *--upload-pack*", "git fetch *-u *", "rg *--pre*", "* --output*",
 }
 
 // openCodeRule is one of OpenCode's permission rules.
@@ -94,9 +112,15 @@ func openCodeConfig(o OpenCode) map[string]any {
 	work := append([]openCodeRule{}, edit...)
 	for _, c := range append(append([]string{}, OpenCodeCommands...), o.AllowCommands...) {
 		work = append(work, rule("shell", c, "allow"), rule("shell", c+" *", "allow"))
+		if !strings.HasPrefix(c, "bin/task ") {
+			work = append(work, rule("shell", openCodeTaskRun+c, "allow"), rule("shell", openCodeTaskRun+c+" *", "allow"))
+		}
 	}
 	for _, p := range openCodePatterns {
-		work = append(work, rule("shell", p, "allow"))
+		work = append(work, rule("shell", p, "allow"), rule("shell", openCodeTaskRun+p, "allow"))
+	}
+	for _, p := range openCodeCommandAsks {
+		work = append(work, rule("shell", p, "ask"), rule("shell", openCodeTaskRun+p, "ask"))
 	}
 	for _, p := range openCodeAskAfter {
 		work = append(work, rule("shell", p, "ask"))
@@ -139,7 +163,7 @@ func OpenCodeModel(model string) string { return OpenCodeProvider + "/" + model 
 // openCodeEnv is OpenCode's environment on top of the station's: its configuration; a project's configuration off
 // (opencode.json, .opencode/ with its plugins, agents and commands, AGENTS.md); the person's configuration, data and
 // Claude Code's files not read, since their rules and "always allow" answers would hold; OpenCode's free cloud
-// models, updates and the models.dev fetch off; and the model server's key.
+// models, updates and the models.dev fetch off; git's push.default nothing; and the model server's key.
 func openCodeEnv(o OpenCode) []string {
 	cfg, _ := json.Marshal(openCodeConfig(o)) // strings, lists and maps of them only
 	key := o.APIKey
@@ -158,6 +182,9 @@ func openCodeEnv(o OpenCode) []string {
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
 		"OPENCODE_DISABLE_MODELS_FETCH=1",
 		"OPENCODE_DISABLE_FREE_MODELS=1",
+		// a push names what it pushes, so the rules see it: without a refspec it fails instead of pushing the current
+		// branch, main perhaps
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=push.default", "GIT_CONFIG_VALUE_0=nothing",
 		OpenCodeKeyEnv+"="+key,
 	)
 }

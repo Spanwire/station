@@ -133,7 +133,8 @@ func effect(t *testing.T, cfg map[string]any, mode, action, resource string) str
 }
 
 // The modes' rules (ADR 0036): ask asks for all but reading; edit lets edits run; work runs the list and the owner's
-// commands, and asks for anything chained, piped, redirected or substituted, and a forced push; yolo runs every
+// commands, and asks for anything chained, piped, redirected or substituted, a push to main, a path outside the
+// folder, and a command behind bin/task run that isn't on the list; yolo runs every
 // command; in every mode Code Mode is off, subagents are off, and Spanwire's tools run without asking.
 func TestOpenCodeRules(t *testing.T) {
 	cfg := openCodeConfig(OpenCode{BaseURL: "http://127.0.0.1:8090/v1", Model: "m", AllowCommands: []string{"make deploy-preview"}})
@@ -152,11 +153,14 @@ func TestOpenCodeRules(t *testing.T) {
 		{"edit", "shell", "git status", "ask"},
 		{"work", "edit", "a.go", "allow"},
 		{"work", "webfetch", "https://example.com", "ask"},
+		{"ask", "external_directory", "/etc/*", "ask"},
+		{"edit", "external_directory", "/etc/*", "ask"},
 		{"work", "external_directory", "/etc/*", "ask"},
+		{"ask", "shell", "cat ../x", "ask"},
+		{"edit", "shell", "cat /etc/passwd", "ask"},
 		{"work", "shell", "git status", "allow"},
 		{"work", "shell", "git status --short", "allow"},
 		{"work", "shell", "git commit -m 'Fix add'", "allow"},
-		{"work", "shell", "git push origin main", "allow"},
 		{"work", "shell", "git push -u origin spanwire-1", "allow"},
 		{"work", "shell", "gh pr create --draft --title x", "allow"},
 		{"work", "shell", "gh pr create --title x --draft", "allow"},
@@ -170,6 +174,48 @@ func TestOpenCodeRules(t *testing.T) {
 		{"work", "shell", "git push --force origin main", "ask"},
 		{"work", "shell", "git push -f", "ask"},
 		{"work", "shell", "git push origin +main", "ask"},
+		{"work", "shell", "git push origin main", "ask"},
+		{"work", "shell", "git push origin master", "ask"},
+		{"work", "shell", "git push origin HEAD:main", "ask"},
+		{"work", "shell", "git push origin HEAD", "ask"},
+		{"work", "shell", "git push origin @", "ask"},
+		{"work", "shell", "git push origin x:y", "ask"},
+		{"work", "shell", "git push origin main spanwire-1", "ask"},
+		{"work", "shell", "git push -u origin refs/heads/main", "ask"},
+		{"work", "shell", "git push --all origin", "ask"},
+		{"work", "shell", "git push --receive-pack=x origin spanwire-1", "ask"},
+		{"work", "shell", "git fetch --upload-pack=x origin", "ask"},
+		{"work", "shell", "git fetch -u x origin", "ask"},
+		{"work", "shell", "git fetch origin", "allow"},
+		{"work", "shell", "rg --pre x foo", "ask"},
+		{"work", "shell", "git diff --output=/tmp/x", "ask"},
+		{"work", "shell", "bin/task start station x", "allow"},
+		{"work", "shell", "bin/task run x -- go test ./...", "allow"},
+		{"work", "shell", "bin/task run --node 26 x -- npm test", "allow"},
+		{"work", "shell", "bin/task run x -- make deploy-preview", "allow"},
+		{"work", "shell", "bin/task run x -- git push -u origin spanwire-1", "allow"},
+		{"work", "shell", "bin/task run x -- gh pr create --draft --title x", "allow"},
+		{"work", "shell", "bin/task run x -- curl https://example.com", "ask"},
+		{"work", "shell", "bin/task run x -- git push origin main", "ask"},
+		{"work", "shell", "bin/task run x -- gh pr create --title x", "ask"},
+		{"work", "shell", "bin/task run x -- curl y -- go test", "ask"},
+		{"work", "shell", "bin/task run x", "ask"},
+		{"work", "shell", "cat add.go", "allow"},
+		{"work", "shell", "cat internal/a.go", "allow"},
+		{"work", "shell", "go test ./...", "allow"},
+		{"work", "shell", "git log main..spanwire-1", "allow"},
+		{"work", "shell", "git diff main...spanwire-1", "allow"},
+		{"work", "shell", "cat ../x", "ask"},
+		{"work", "shell", "cat a/../../x", "ask"},
+		{"work", "shell", "ls ..", "ask"},
+		{"work", "shell", "cat /etc/passwd", "ask"},
+		{"work", "shell", "rg --files /", "ask"},
+		{"work", "shell", "git diff --no-index --output-indicator-new=x /etc/hosts a", "ask"},
+		{"work", "shell", "cat \"/etc/passwd\"", "ask"},
+		{"work", "shell", "cat '/etc/passwd'", "ask"},
+		{"work", "shell", "git -C=/x status", "ask"},
+		{"work", "shell", "cat ~/.ssh/id_ed25519", "ask"},
+		{"work", "shell", "bin/task run x -- cat /etc/passwd", "ask"},
 		{"work", "shell", "git push origin --delete main", "ask"},
 		{"work", "shell", "git status && touch x", "ask"},
 		{"work", "shell", "git status; touch x", "ask"},
@@ -212,7 +258,8 @@ func TestOpenCodeEnv(t *testing.T) {
 	}
 	for k, v := range map[string]string{"OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_DISABLE_CLAUDE_CODE": "1", "OPENCODE_DISABLE_FREE_MODELS": "1",
 		"OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", OpenCodeKeyEnv: "sk-secret", "PATH": "/usr/bin",
-		"OPENCODE_CONFIG_DIR": "/var/lib/station/opencode/config", "XDG_DATA_HOME": "/var/lib/station/opencode/data"} {
+		"OPENCODE_CONFIG_DIR": "/var/lib/station/opencode/config", "XDG_DATA_HOME": "/var/lib/station/opencode/data",
+		"GIT_CONFIG_KEY_0": "push.default", "GIT_CONFIG_VALUE_0": "nothing"} {
 		if got, _ := envOf(env, k); got != v {
 			t.Errorf("%s=%q", k, got)
 		}
