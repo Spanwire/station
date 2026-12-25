@@ -67,6 +67,8 @@ type Options struct {
 	// AddFolder is the command that adds a folder to this station's roots on its machine, named in the refusal of a
 	// start outside them: "station folder add" (with --name for a named station). Empty: that command.
 	AddFolder string
+	// ManagedFolders says that the machine's administrator sets the roots (ADR 0037): a refusal then names no command.
+	ManagedFolders bool
 	// OutsideFolder, on a station set to approve, asks the person on the machine whether a start may go to dir, a
 	// folder outside the roots, and on a yes adds it to them (SetRoots) before it answers true (ADR 0025). It fails
 	// closed: nobody to ask is an error. Nil: such a start is refused.

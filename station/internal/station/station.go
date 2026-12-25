@@ -66,7 +66,7 @@ func build(cfg config.Config, version string, runner run.Runner) *Parts {
 // cfgPath is its configuration file, which it follows for the station's folders (ADR 0025).
 func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, log *slog.Logger) error {
 	setEnv(cfg)
-	held, f := approvals(cfg), Folders{Path: cfgPath, Name: name, DataDir: cfg.DataDir, Home: home(cfg)}
+	held, f := approvals(cfg), Folders{Path: cfgPath, Name: name, DataDir: cfg.DataDir, Home: home(cfg), Managed: cfg.ManagedFolders}
 	cfg.Roots = f.startRoots(cfg.Roots, log) // only the approved roots (ADR 0025)
 	p := Build(cfg, version)
 	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log, Boundary: cfg.Bound()}

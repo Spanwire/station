@@ -79,6 +79,9 @@ func agentCmd(args []string, out io.Writer) error {
 	if inSession() {
 		return errAgentInSession
 	}
+	if err := adminSets(*name, sub); err != nil {
+		return err
+	}
 	switch {
 	case sub == "opencode" && *off:
 		return removeOpenCode(*name, *cfgPath, out)
@@ -162,7 +165,7 @@ func setQwen(name, cfgPath, command, url, model string, out io.Writer) error {
 	if err := config.SetQwenCode(cfgPath, home(), q); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "set up Qwen Code with %s at %s; the station offers it once its service %s restarts (station install again drops it unless you pass --qwen-code-url)\n", q.Model, q.BaseURL, service.Name(name))
+	fmt.Fprintf(out, "set up Qwen Code with %s at %s; the station offers it once its service %s restarts\n", q.Model, q.BaseURL, service.Name(name))
 	return nil
 }
 
@@ -211,6 +214,7 @@ func listAgents(name, cfgPath string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	cfg, managedErr := withManaged(cfg, name)
 	fmt.Fprintf(out, "claude-code\t%s\n", cfg.Claude)
 	if q := cfg.QwenCode; q != nil {
 		if _, err := station.OfferQwen(context.Background(), cfg, *q, "", run.Exec{}); err != nil {
@@ -222,7 +226,7 @@ func listAgents(name, cfgPath string, out io.Writer) error {
 	if o := cfg.OpenCode; o != nil {
 		fmt.Fprintf(out, "opencode\t%s\t%s\t%s\t%s\n", o.Command, o.BaseURL, o.Model, strings.Join(o.AllowCommands, ", "))
 	}
-	return nil
+	return managedErr
 }
 
 // confirmAgentWith asks as folder add does: on macOS the system's dialog only, elsewhere the controlling terminal.

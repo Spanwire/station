@@ -79,7 +79,7 @@ func savedConfig(t *testing.T) (string, config.Config) {
 // shortTempDir is a folder with a path short enough for a Unix socket in it.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "st")
+	dir, err := os.MkdirTemp("/tmp", "st") // not $TMPDIR: on macOS it leaves a socket below it no room (104 bytes)
 	if err != nil {
 		t.Fatal(err)
 	}

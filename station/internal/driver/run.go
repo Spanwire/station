@@ -112,6 +112,9 @@ func (d *Driver) checkStart(ctx context.Context, a wire.StartArgs) (folder, mode
 	if err := filter.CheckMode(mode); err != nil {
 		return "", "", err
 	}
+	if len(set.Roots) == 0 && d.o.ManagedFolders {
+		return "", "", fmt.Errorf("%w: the machine's administrator allows this station no folder, or their file can't be used (the station's log says why), so no session can start", agent.ErrRefused)
+	}
 	if len(set.Roots) == 0 {
 		return "", "", fmt.Errorf("%w: this station has no approved folders, so no session can start; only the person at this machine can add one, there, with `%s <folder>`, or install the station again", agent.ErrRefused, d.o.AddFolder)
 	}
@@ -163,6 +166,9 @@ func (d *Driver) outside(ctx context.Context, folder string, err error) (string,
 func (d *Driver) addHint(err error, folder string) error {
 	if !errors.Is(err, agent.ErrOutside) {
 		return err
+	}
+	if d.o.ManagedFolders {
+		return fmt.Errorf("%w. The machine's administrator sets them, in a file only root can write", err)
 	}
 	return fmt.Errorf("%w. Only the person at this machine can allow it, there, with `%s %s`, which asks them to confirm", err, d.o.AddFolder, shellWord(folder))
 }

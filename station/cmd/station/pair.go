@@ -296,6 +296,10 @@ func dropped(paired bool, err error) error {
 // pairForInstall pairs the station install is about to save, through the client its configuration calls for, until
 // approved, refused, expired or Ctrl-C.
 func pairForInstall(cfg config.Config, name string, want expectation, out io.Writer) (string, error) {
+	cfg, err := withManaged(cfg, name) // the page shows the folders that hold
+	if err != nil {
+		return "", err
+	}
 	req, err := pairingRequest(cfg, name)
 	if err != nil {
 		return "", err
