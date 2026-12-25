@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/driver"
 )
 
 // agreeAgent replaces the person's confirmation and the session check for a test: yes or no, inside a session or not.
@@ -21,6 +22,24 @@ func runAgent(args ...string) (string, error) {
 	var out bytes.Buffer
 	err := agentCmd(args, &out)
 	return out.String(), err
+}
+
+// qwenStub is a Qwen Code that prints version to `--version`, as the station's offer checks it.
+func qwenStub(t *testing.T, version string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "qwen")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho "+version+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// wroteQwenSettings says whether the station's Qwen settings file is in its data folder, which only the station's
+// own start writes, never `station agent list` (Spanwire #101).
+func wroteQwenSettings(t *testing.T) bool {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(config.DataDirFor(root(), os.Getenv("HOME"), "work"), "qwen", "system-settings.json"))
+	return err == nil
 }
 
 func qwenOf(t *testing.T) *config.QwenCode {
@@ -64,13 +83,11 @@ func TestQwenSetting(t *testing.T) {
 }
 
 // station agent qwen-code asks the person once and writes the setting, the key from QWEN_CODE_API_KEY only; list
-// shows it without the key; --off removes it. Inside a session, or when the person says no, nothing changes.
+// writes nothing, and shows the setting without its key or the station's own reason when it does not offer it;
+// --off removes it. Inside a session, or when the person says no, nothing changes.
 func TestAgentCommands(t *testing.T) {
 	folderHome(t)
-	qwen := filepath.Join(t.TempDir(), "qwen")
-	if err := os.WriteFile(qwen, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	qwen := qwenStub(t, "1.0.0")
 	t.Setenv(QwenKeyEnv, "sk-secret")
 	set := []string{"qwen-code", "--name", "work", "--url", "http://127.0.0.1:8090/v1", "--model", "qwen4-35b-a3b", "--command", qwen}
 
@@ -100,6 +117,9 @@ func TestAgentCommands(t *testing.T) {
 		!strings.HasPrefix(out, "claude-code\t") || strings.Contains(out, "sk-secret") {
 		t.Fatalf("list: %q %v", out, err)
 	}
+	if wroteQwenSettings(t) {
+		t.Fatal("list wrote the station's Qwen settings into its data folder")
+	}
 	if _, err := runAgent("qwen-code", "--name", "work", "--url", "127.0.0.1:8090", "--model", "m", "--command", qwen); err == nil || qwenOf(t).BaseURL != "http://127.0.0.1:8090/v1" {
 		t.Fatalf("a bad url: %v", err)
 	}
@@ -108,6 +128,20 @@ func TestAgentCommands(t *testing.T) {
 	}
 	if out, _ := runAgent("list", "--name", "work"); strings.Contains(out, "qwen-code") {
 		t.Fatalf("list after off: %q", out)
+	}
+	// An agent the station does not offer gets the reason it logs at its start, not its setting (Spanwire #101).
+	agreeAgent(t, true, false)
+	old := qwenStub(t, "0.20.0")
+	if _, err := runAgent("qwen-code", "--name", "work", "--url", "http://127.0.0.1:8090/v1", "--model", "qwen4",
+		"--command", old); err != nil {
+		t.Fatalf("set an old Qwen Code: %v", err)
+	}
+	if out, err := runAgent("list", "--name", "work"); err != nil || !strings.Contains(out, "qwen-code\tnot offered\t") ||
+		!strings.Contains(out, "older than "+driver.QwenMinVersion+",") || strings.Contains(out, "127.0.0.1") {
+		t.Fatalf("list of an old Qwen Code: %q %v", out, err)
+	}
+	if wroteQwenSettings(t) {
+		t.Fatal("list of an agent it does not offer wrote the station's Qwen settings")
 	}
 	wrong := [][]string{{}, {"codex", "--name", "work"}, {"list", "extra", "--name", "work"}, {"list", "--bogus"}}
 	for _, args := range wrong {

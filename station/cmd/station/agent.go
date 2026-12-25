@@ -17,7 +17,9 @@ import (
 	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/driver"
+	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/service"
+	"github.com/Spanwire/station/station/internal/station"
 )
 
 // QwenKeyEnv holds the model server's key for station install and station agent qwen-code: never a flag, which
@@ -69,7 +71,7 @@ func agentCmd(args []string, out io.Writer) error {
 	}
 	switch sub {
 	case "list":
-		return listAgents(*cfgPath, out)
+		return listAgents(*name, *cfgPath, out)
 	case "qwen-code", "opencode":
 	default:
 		return fmt.Errorf("agent %s: use list, qwen-code or opencode", sub)
@@ -201,15 +203,21 @@ func modelAgentSetting(id, command, url, model, key string, lookPath func(string
 }
 
 // listAgents prints the agents the station's sessions can run, one per line: Claude Code, and Qwen Code with its
-// server and model (never its key).
-func listAgents(cfgPath string, out io.Writer) error {
-	cfg, err := config.Load(cfgPath, home())
+// server and model (never its key). Qwen Code the station does not offer, because it doesn't run or is older than
+// driver.QwenMinVersion, gets the reason instead, the one the station logs at its start and a service's log hides
+// on macOS (Spanwire #101). It writes nothing, so it asks for no system settings.
+func listAgents(name, cfgPath string, out io.Writer) error {
+	cfg, err := loadInstance(cfgPath, name)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "claude-code\t%s\n", cfg.Claude)
 	if q := cfg.QwenCode; q != nil {
-		fmt.Fprintf(out, "qwen-code\t%s\t%s\t%s\n", q.Command, q.BaseURL, q.Model)
+		if _, err := station.OfferQwen(context.Background(), cfg, *q, "", run.Exec{}); err != nil {
+			fmt.Fprintf(out, "qwen-code\tnot offered\t%s\n", strings.Join(strings.Fields(err.Error()), " "))
+		} else {
+			fmt.Fprintf(out, "qwen-code\t%s\t%s\t%s\n", q.Command, q.BaseURL, q.Model)
+		}
 	}
 	if o := cfg.OpenCode; o != nil {
 		fmt.Fprintf(out, "opencode\t%s\t%s\t%s\t%s\n", o.Command, o.BaseURL, o.Model, strings.Join(o.AllowCommands, ", "))
