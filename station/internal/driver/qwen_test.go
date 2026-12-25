@@ -25,7 +25,7 @@ func withQwen(log string, reads *atomic.Int32) func(*Options) {
 		sc, _ := json.Marshal(fakeagent.Script{Modes: agent.QwenModes})
 		o.Agents[agent.QwenCode] = acprunner.New(acprunner.Config{Tool: agent.QwenCode, Command: []string{exe}, Roots: o.Roots, LiveRoots: o.LiveRoots,
 			AllowBypass: o.AllowBypass, Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + log, fakeagent.EnvScript + "=" + string(sc)}}, o.Spawner)
-		o.QwenModel = "qwen4-35b-a3b"
+		o.Models = map[string]string{agent.QwenCode: "qwen4-35b-a3b"}
 		o.RunningAs = func(context.Context, int) Running {
 			reads.Add(1)
 			return Running{}
@@ -130,7 +130,7 @@ func TestQwenStartChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := f.session(t, r.SessionID); s.Mode != QwenDefaultMode {
+	if s := f.session(t, r.SessionID); s.Mode != agent.KindOf(agent.QwenCode).DefaultMode {
 		t.Fatalf("mode %s", s.Mode)
 	}
 	// a Claude Code start is as before

@@ -65,8 +65,8 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	d = driver.New(driver.Options{
 		LiveRoots: roots, AddFolder: addCommand(f.Name), OutsideFolder: outside,
-		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason, QwenModel: qwenModel(cfg),
-		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), QwenHistory: acprunner.QwenHistory(cfg.Home), Spawner: sp,
+		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason, Models: agentModels(cfg),
+		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Histories: map[string]streamjson.History{agent.QwenCode: acprunner.QwenHistory(cfg.Home)}, Spawner: sp,
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
 		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
@@ -118,12 +118,14 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 	return rc, stopDir
 }
 
-// qwenModel is the model Qwen Code runs, for the station's offer; "" without Qwen Code.
-func qwenModel(cfg config.Config) string {
-	if cfg.QwenCode == nil {
-		return ""
+// agentModels are the models the station's owner set for the agents that run the station's model, by kind id, for
+// the station's offer and the filter: Qwen Code's, when it is set up.
+func agentModels(cfg config.Config) map[string]string {
+	models := map[string]string{}
+	if cfg.QwenCode != nil {
+		models[agent.QwenCode] = cfg.QwenCode.Model
 	}
-	return cfg.QwenCode.Model
+	return models
 }
 
 // connectorsFor is the Claude configuration the station's Claude Code runs with, where the offer of connectors and
