@@ -235,6 +235,27 @@ func TestInstallAgainKeepsAgents(t *testing.T) {
 	}
 }
 
+// Installing again keeps a Qwen Code the person set up with station agent qwen-code, key and all.
+func TestInstallAgainKeepsQwenCode(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	var out strings.Builder
+	if err := install(f.args, &out); err != nil {
+		t.Fatal(err)
+	}
+	q := &config.QwenCode{Command: "/opt/qwen", BaseURL: "http://127.0.0.1:8090/v1", Model: "qwen4-35b-a3b", APIKey: "sk-secret"}
+	if err := config.SetQwenCode(f.cfgPath, os.Getenv("HOME"), q); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(f.args, &out); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil || cfg.QwenCode == nil || *cfg.QwenCode != *q || strings.Contains(out.String(), "not kept") {
+		t.Fatalf("%v %+v\n%s", err, cfg.QwenCode, out.String())
+	}
+}
+
 // The station reads the file of the user it runs as and of its own name; without one nothing is set.
 func TestReadManagedIsThisStations(t *testing.T) {
 	m, path, err := realReadManaged("no-such-station-of-a-test")
