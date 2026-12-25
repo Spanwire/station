@@ -333,14 +333,41 @@ func liveASecondSessionSeesNoOtherSessionsServer(t *testing.T, l *liveQwen, mcp 
 
 // liveCancel: cancel.
 func liveCancel(t *testing.T, l *liveQwen, mcp *fakeMCP, id, base string) {
+	from := len(l.post.items())
 	l.send(id, prompt(id, "p-long", "Write the numbers from 1 to 2000 in words, one per line. Use no tools."))
-	l.wait("the long turn to start", 3*time.Minute, `"agent_message_chunk"`, id)
+	waitNew(l, from, "the long turn to start", 5*time.Minute, `"session/update"`, id)
 	c, _ := acp.NewNotification(agent.MethodCancel, map[string]string{"sessionId": id})
 	l.send(id, c)
 	end := l.wait("the cancelled turn to end", 2*time.Minute, `"id":"p-long"`, `"stopReason"`)
 	if !strings.Contains(string(end.Message), `"cancelled"`) {
 		t.Errorf("the cancelled turn ended %s", end.Message)
 	}
+}
+
+// waitNew waits for a message holding every part among those posted after the first from,
+// so that an earlier turn's chunk doesn't count.
+func waitNew(l *liveQwen, from int, what string, limit time.Duration, parts ...string) {
+	l.t.Helper()
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		items := l.post.items()
+		for _, it := range items[min(from, len(items)):] {
+			if containsAll(string(it.Message), parts) {
+				return
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	l.t.Fatalf("timed out waiting for %s", what)
+}
+
+func containsAll(s string, parts []string) bool {
+	for _, p := range parts {
+		if !strings.Contains(s, p) {
+			return false
+		}
+	}
+	return true
 }
 
 // liveModeSwitch: mode switch.
