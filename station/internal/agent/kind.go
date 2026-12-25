@@ -27,7 +27,17 @@ type Kind struct {
 const (
 	ClaudeCode = "claude-code"
 	QwenCode   = "qwen-code"
+	OpenCode   = "opencode"
 )
+
+// OpenCodeModes are the modes the station gives OpenCode (ADR 0036): OpenCode agents of the station's own, each a
+// set of permission rules. ask asks for everything but reading; edit lets edits in the folder run; work, the
+// default, edits and a list of ordinary commands; yolo every command, bypass.
+var OpenCodeModes = []string{"ask", "edit", "work", OpenCodeBypassMode}
+
+// OpenCodeBypassMode is OpenCode's mode that never asks for a command: named as Qwen Code's, which Spanwire already
+// treats as bypass.
+const OpenCodeBypassMode = "yolo"
 
 // kinds are the agents the station knows how to run, Claude Code first. Whether a station offers one is its
 // configuration's matter (the driver's runners).
@@ -41,6 +51,11 @@ var kinds = []Kind{
 	{ID: QwenCode, Name: "Qwen Code", Modes: QwenModes, Bypass: []string{QwenBypassMode}, DefaultMode: "default", StationModel: true,
 		Refused:   []string{"proceed_always_project", "proceed_always_user"},
 		ModeNames: map[string]string{"default": "Default", "plan": "Plan", "auto": "Auto", "auto-edit": "Auto edit", QwenBypassMode: "YOLO"}},
+	// OpenCode (ADR 0036): its "always allow" writes an allow rule into its database, for every later session of the
+	// project.
+	{ID: OpenCode, Name: "OpenCode", Modes: OpenCodeModes, Bypass: []string{OpenCodeBypassMode}, DefaultMode: "work", StationModel: true,
+		Refused:   []string{"always"},
+		ModeNames: map[string]string{"ask": "Ask", "edit": "Edit", "work": "Work", OpenCodeBypassMode: "YOLO"}},
 }
 
 // Kinds are the agents the station knows how to run, Claude Code first.

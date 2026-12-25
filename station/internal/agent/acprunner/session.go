@@ -18,15 +18,21 @@ type session struct {
 	*agent.ProcSession
 	key    string
 	claude bool // Claude Code through the adapter: Remote Control is set with its /remote-control prompt
+	// modeOption, when set, is the config option that holds the agent's mode (OpenCode's "mode", ADR 0036): it
+	// offers no ACP modes, so session/set_mode is sent as session/set_config_option of this option.
+	modeOption string
 
-	mu    sync.Mutex
-	id    string
-	modes []string
-	next  int64
-	calls map[string]chan acp.Message
-	quiet atomic.Bool // while the station settles the session: what the agent says to the station's commands is not relayed
-	ended bool        // the process ended: no more calls
-	onEnd func()      // once the process ended
+	mu sync.Mutex
+	id string
+	// agentID is the agent's own id of the session where it isn't a UUID (agent.Mapped): every message's sessionId is
+	// mapped between it and id, so Spanwire sees only id.
+	agentID string
+	modes   []string
+	next    int64
+	calls   map[string]chan acp.Message
+	quiet   atomic.Bool // while the station settles the session: what the agent says to the station's commands is not relayed
+	ended   bool        // the process ended: no more calls
+	onEnd   func()      // once the process ended
 }
 
 func newSession(proc agent.Proc, key, id string) *session {
@@ -60,6 +66,8 @@ func (s *session) route(l agent.Line) {
 	if m.IsResponse() && s.answered(m) {
 		return
 	}
+	s.learnID(m)
+	m = s.mapID(m, s.agentSID(), s.ID())
 	if s.quiet.Load() && chatter(m) {
 		s.Pipe.Put(agent.Item{Seq: l.Seq, Last: true}) // handled, nothing for the client
 		return
@@ -184,9 +192,10 @@ func (s *session) setID(id string, modes *modeState) {
 func (s *session) settle(ctx context.Context, mode string, model *string, remoteControl bool, modes *modeState) error {
 	s.quiet.Store(true)
 	defer s.quiet.Store(false)
-	id := s.ID()
+	id := s.agentSID()
 	if modes == nil || modes.CurrentModeID != mode {
-		if err := s.call(ctx, "session/set_mode", map[string]string{"sessionId": id, "modeId": mode}, nil); err != nil {
+		method, params := s.modeCall(id, mode)
+		if err := s.call(ctx, method, params, nil); err != nil {
 			return err
 		}
 	}
@@ -251,7 +260,95 @@ func (s *session) Modes() []string {
 	return append([]string(nil), s.modes...)
 }
 
-func (s *session) Send(_ context.Context, m acp.Message) error { return s.write(m) }
+// Send writes a client's message, filtered already; a set_mode goes as the call modeCall says, with its id.
+func (s *session) Send(_ context.Context, m acp.Message) error {
+	m = s.mapID(m, s.ID(), s.agentSID())
+	if s.modeOption != "" && m.Method == agent.MethodSetMode {
+		var p struct {
+			SessionID string `json:"sessionId"`
+			ModeID    string `json:"modeId"`
+		}
+		if err := json.Unmarshal(m.Params, &p); err != nil {
+			return err
+		}
+		method, params := s.modeCall(p.SessionID, p.ModeID)
+		rewritten, err := acp.NewRequest(m.ID, method, params)
+		if err != nil {
+			return err
+		}
+		m = rewritten
+	}
+	return s.write(m)
+}
+
+// mapID is m with its params' sessionId from replaced by to, for a session whose agent has an id of its own; any
+// other message as it is.
+func (s *session) mapID(m acp.Message, from, to string) acp.Message {
+	if from == to || len(m.Params) == 0 {
+		return m
+	}
+	var p map[string]json.RawMessage
+	if json.Unmarshal(m.Params, &p) != nil {
+		return m
+	}
+	var id string
+	if json.Unmarshal(p["sessionId"], &id) != nil || id != from {
+		return m
+	}
+	p["sessionId"], _ = json.Marshal(to)
+	m.Params, _ = json.Marshal(p)
+	return m
+}
+
+// learnID takes the agent's own id of the session from what the agent says, when it isn't the session's id and not
+// a UUID: one process serves one session, so it can only be this one's. A session taken over after a restart
+// (Attach) maps the lines handed over before the driver told it the id (MapAgentSessionID).
+func (s *session) learnID(m acp.Message) {
+	var p struct {
+		SessionID string `json:"sessionId"`
+	}
+	if len(m.Params) == 0 || json.Unmarshal(m.Params, &p) != nil || agent.ValidSessionID(p.SessionID) || !agent.ValidAgentSessionID(p.SessionID) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agentID == "" && agent.ValidSessionID(s.id) {
+		s.agentID = p.SessionID
+	}
+}
+
+// agentSID is the agent's id of the session: its own where it has one (agent.Mapped), else the session's.
+func (s *session) agentSID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agentID != "" {
+		return s.agentID
+	}
+	return s.id
+}
+
+// AgentSessionID is the agent's own id of the session, "" where it is the session's id.
+func (s *session) AgentSessionID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.agentID
+}
+
+// MapAgentSessionID sets the agent's own id of a session taken over after a restart.
+func (s *session) MapAgentSessionID(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.agentID = id
+}
+
+// modeCall is how the session's mode is set: session/set_mode, or for an agent whose mode is a config option,
+// session/set_config_option of that option.
+func (s *session) modeCall(id, mode string) (string, any) {
+	if s.modeOption != "" {
+		return agent.MethodSetConfigOption, map[string]string{"sessionId": id, "configId": s.modeOption, "value": mode}
+	}
+	return agent.MethodSetMode, map[string]string{"sessionId": id, "modeId": mode}
+}
 
 // chatter is what the adapter says in answer to the station's settings ("Remote Control is off"): text for a
 // person who typed the command, which nobody did.

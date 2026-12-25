@@ -92,12 +92,7 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 		Relay:         relayFor(ctx, cfg, version, ap, log)}
 	if q := cfg.QwenCode; q != nil {
-		// Qwen Code gets the sessions' environment without Claude Code's configuration folder
-		qenv := []string{config.SessionEnv + "=1"}
-		if cfg.Path != "" {
-			qenv = append(qenv, "PATH="+cfg.Path)
-		}
-		qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: qenv}
+		qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: otherAgentEnv(cfg)}
 		path, err := driver.WriteQwenSettings(cfg.DataDir)
 		if err == nil {
 			qc.SystemSettings = path
@@ -109,6 +104,15 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 			rc.Qwen = qc
 		}
 	}
+	if o := cfg.OpenCode; o != nil {
+		oc := &driver.OpenCode{Command: o.Command, BaseURL: o.BaseURL, Model: o.Model, APIKey: o.APIKey, AllowCommands: o.AllowCommands,
+			DataDir: cfg.DataDir, Env: otherAgentEnv(cfg)}
+		if err := driver.CheckOpenCode(ctx, run.Exec{}, *oc); err != nil {
+			log.Warn("driven sessions: OpenCode is not offered", "reason", err.Error())
+		} else {
+			rc.OpenCode = oc
+		}
+	}
 	if exe, err := os.Executable(); err == nil {
 		rc.Settings = appstop.Settings(exe, stopDir)
 	} else {
@@ -118,12 +122,25 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 	return rc, stopDir
 }
 
+// otherAgentEnv is the environment of an agent other than Claude Code: the sessions' marker and PATH, without Claude
+// Code's configuration folder.
+func otherAgentEnv(cfg config.Config) []string {
+	env := []string{config.SessionEnv + "=1"}
+	if cfg.Path != "" {
+		env = append(env, "PATH="+cfg.Path)
+	}
+	return env
+}
+
 // agentModels are the models the station's owner set for the agents that run the station's model, by kind id, for
 // the station's offer and the filter: Qwen Code's, when it is set up.
 func agentModels(cfg config.Config) map[string]string {
 	models := map[string]string{}
 	if cfg.QwenCode != nil {
 		models[agent.QwenCode] = cfg.QwenCode.Model
+	}
+	if cfg.OpenCode != nil {
+		models[agent.OpenCode] = driver.OpenCodeModel(cfg.OpenCode.Model)
 	}
 	return models
 }

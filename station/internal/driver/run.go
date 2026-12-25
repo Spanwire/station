@@ -46,7 +46,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 		return wire.StartResult{}, err
 	}
 	dir, _ := agent.CheckFolder(folder, d.roots.Get())
-	e := agent.Entry{SessionID: sess.ID(), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
+	e := agent.Entry{SessionID: sess.ID(), AgentSessionID: agentSessionID(sess), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1,
 		AgentName: named.name, Key: named.key, AgentReason: named.reason, Selection: kept(a.Selection)}
 	if err := d.o.Registry.Put(e); err != nil {
@@ -360,6 +360,9 @@ func (d *Driver) reattach(ctx context.Context, e agent.Entry) {
 	if err == nil && e.ProcKey != "" {
 		var sess agent.Session
 		if sess, err = runner.Attach(ctx, e.ProcKey, e.SessionID, e.LineSeq); err == nil {
+			if m, ok := sess.(agent.Mapped); ok && e.AgentSessionID != "" {
+				m.MapAgentSessionID(e.AgentSessionID)
+			}
 			l := d.adopt(e, runner, sess)
 			if d.o.RelayedAgents && e.Key != "" {
 				d.mu.Lock()
@@ -393,4 +396,12 @@ func (d *Driver) detach() {
 		l.sess.Detach()
 		delete(d.live, id)
 	}
+}
+
+// agentSessionID is the agent's own id of a session, where it has one besides the station's (agent.Mapped).
+func agentSessionID(sess agent.Session) string {
+	if m, ok := sess.(agent.Mapped); ok {
+		return m.AgentSessionID()
+	}
+	return ""
 }
