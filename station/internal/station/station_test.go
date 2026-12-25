@@ -215,10 +215,11 @@ func TestBuild_UsesTheClaudeConfigFolder(t *testing.T) {
 func TestLoop_PostedOnlyAfterTheSnapshotArrived(t *testing.T) {
 	h := &fakeHub{results: map[string][]wire.Result{}, commands: make(chan wire.Command), failNext: 1}
 	var posted atomic.Int32
+	var first []bool // read once posted counts them
 	ready := make(chan struct{})
 	var notify func(bool)
 	l := &Loop{Builder: &fakeBuilder{reason: "a"}, Actions: &fakeActions{}, Hub: h, Every: time.Hour, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Posted: func(wire.Snapshot) { posted.Add(1) },
+		Posted: func(_ wire.Snapshot, opened bool) { posted.Add(1); first = append(first, opened) },
 		Watch: func(ctx context.Context, n func(bool)) error {
 			notify = n
 			close(ready)
@@ -242,6 +243,13 @@ func TestLoop_PostedOnlyAfterTheSnapshotArrived(t *testing.T) {
 	}
 	notify(false)
 	eventually(t, "Posted after the resend", func() bool { return posted.Load() == 1 })
+	l.Changed()
+	eventually(t, "Posted again", func() bool { return posted.Load() == 2 })
+	cancel()
+	<-done
+	if !slices.Equal(first, []bool{true, false}) {
+		t.Errorf("the first snapshot since the connection opened: %v", first)
+	}
 }
 
 // An ACP message from Spanwire is carried out and what answers it is posted (protocol 12).

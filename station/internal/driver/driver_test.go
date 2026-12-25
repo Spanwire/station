@@ -147,6 +147,46 @@ func TestFirstAnswerWins(t *testing.T) {
 	}
 }
 
+// An open request goes to Spanwire again, whole and under its id, after an answer the station refused and when the
+// connection opened anew (#130); an answered one doesn't.
+func TestOpenRequestIsAskedAgain(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"ask": {{Permission: "git push"}}}}, false)
+	id := f.start(t, "")
+	f.send(t, id, prompt(id, "sw-1", "ask"))
+	asked := func() (out []wire.ACPItem) {
+		for _, it := range f.post.items() {
+			if strings.Contains(string(it.Message), `"session/request_permission"`) {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	waitFor(t, "asked", func() bool { return len(asked()) == 1 })
+	r := f.session(t, id).Requests[0]
+	answer := func(option string) error {
+		raw, _ := acp.Response(r.ID, json.RawMessage(`{"outcome":{"outcome":"selected","optionId":"`+option+`"}}`)).Marshal()
+		return f.d.Send(context.Background(), id, raw)
+	}
+	if err := answer("no-such-option"); !errors.Is(err, agent.ErrRefused) {
+		t.Fatalf("not a refusal: %v", err)
+	}
+	waitFor(t, "asked again after the refused answer", func() bool { return len(asked()) == 2 })
+	f.d.AskAgain()
+	waitFor(t, "asked again after a new connection", func() bool { return len(asked()) == 3 })
+	for _, it := range asked()[1:] {
+		if string(it.Message) != string(asked()[0].Message) || it.Seq <= asked()[0].Seq {
+			t.Errorf("asked again as %d %s", it.Seq, it.Message)
+		}
+	}
+	if err := answer("allow-once"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "idle", func() bool { return f.session(t, id).Status == "idle" })
+	if f.d.AskAgain(); len(asked()) != 3 {
+		t.Error("an answered request was asked again")
+	}
+}
+
 // The agent's own title for the session (session_info_update) is relayed, and the snapshot keeps the name the
 // session was started with.
 func TestSnapshotKeepsNameOverAgentTitle(t *testing.T) {
