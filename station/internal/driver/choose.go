@@ -133,6 +133,9 @@ var QwenSystemSettings = map[string]any{
 	"privacy":   map[string]any{"usageStatisticsEnabled": false},
 	"general":   map[string]any{"enableAutoUpdate": false},
 	"telemetry": map[string]any{"enabled": false, "logPrompts": false},
+	// Qwen Code ends a request to the model server after 120 seconds; a local model server reads a long prompt for
+	// minutes when several sessions share it, so the request is given 900000 ms (15 minutes).
+	"model": map[string]any{"generationConfig": map[string]any{"timeout": 900000}},
 }
 
 // CheckQwen runs `qwen --version` and refuses a Qwen Code older than QwenMinVersion, or one whose version it can't
