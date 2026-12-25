@@ -123,6 +123,25 @@ func (d *Driver) relay(id string, l *live, it agent.Item) int64 {
 	return it.Seq
 }
 
+// AskAgain sends Spanwire the agents' open requests once more, as they were: it keeps them in memory only, so after a
+// restart of its own it knows from the snapshot that something is asked, but not the options or the form (#130).
+func (d *Driver) AskAgain() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, l := range d.live {
+		for _, r := range l.requests {
+			d.askAgain(id, l, r)
+		}
+	}
+}
+
+// askAgain sends an open request once more under its id. With d.mu held.
+func (d *Driver) askAgain(id string, l *live, r *openRequest) {
+	d.enqueue(id, l, r.msg)
+	// it counts in the seq kept, like a prompt's words
+	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen, prompts: l.openPrompts()})
+}
+
 // enqueue gives a message the session's next seq and queues it for Spanwire. With d.mu held.
 func (d *Driver) enqueue(id string, l *live, m acp.Message) {
 	data, err := m.Marshal()

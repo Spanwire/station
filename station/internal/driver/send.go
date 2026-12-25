@@ -111,6 +111,13 @@ func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.
 	}
 	checked, err := d.filterOf(l.tool()).Inbound(m, sessionID, open)
 	if err != nil {
+		if m.IsResponse() { // Spanwire takes the request as answered; it still waits
+			d.mu.Lock()
+			if r := l.requests[acp.IDKey(m.ID)]; r != nil {
+				d.askAgain(sessionID, l, r)
+			}
+			d.mu.Unlock()
+		}
 		return err
 	}
 	if checked.IsResponse() {

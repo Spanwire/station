@@ -116,7 +116,7 @@ func TestNewDoor_ApproveAndReachable(t *testing.T) {
 func TestRunBounded_LocalBuildsForTheDoor(t *testing.T) {
 	var mu sync.Mutex
 	built := 0
-	l := &Loop{Builder: &fakeBuilder{}, Actions: &fakeActions{}, Hub: newHub(), Posted: func(wire.Snapshot) { t.Error("posted") }}
+	l := &Loop{Builder: &fakeBuilder{}, Actions: &fakeActions{}, Hub: newHub(), Posted: func(wire.Snapshot, bool) { t.Error("posted") }}
 	l.Built = func(wire.Snapshot) {
 		mu.Lock()
 		defer mu.Unlock()

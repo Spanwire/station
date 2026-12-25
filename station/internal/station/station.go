@@ -113,7 +113,12 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 			d.CheckCleared()
 		})
 	}
-	l.Posted = func(s wire.Snapshot) { d.Listed(drivenIDs(s)) } // a driven session's messages go once Spanwire knows it
+	l.Posted = func(s wire.Snapshot, opened bool) {
+		d.Listed(drivenIDs(s)) // a driven session's messages go once Spanwire knows it
+		if opened {
+			d.AskAgain()
+		}
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -249,8 +254,10 @@ type Loop struct {
 	Hub     Hub
 	Watch   func(ctx context.Context, notify func(fresh bool)) error // nil: no watching
 	Log     *slog.Logger
-	Posted  func(s wire.Snapshot) // called with each snapshot that reached Spanwire; nil: nothing to call
-	Built   func(s wire.Snapshot) // called with each snapshot built, sent or not: the local door's; nil: nothing to call
+	// Posted is called with each snapshot that reached Spanwire, opened with the first since the connection opened; nil:
+	// nothing to call.
+	Posted func(s wire.Snapshot, opened bool)
+	Built  func(s wire.Snapshot) // called with each snapshot built, sent or not: the local door's; nil: nothing to call
 	// Presence sends only the presence report, how many sessions need their person, never a snapshot (ADR 0017).
 	Presence bool
 
@@ -259,6 +266,7 @@ type Loop struct {
 
 	kick         chan struct{}
 	force, fresh atomic.Bool
+	opened       atomic.Bool // the connection opened, and no snapshot reached Spanwire since
 	once         sync.Once
 
 	mu      sync.Mutex
@@ -338,7 +346,11 @@ func (l *Loop) Run(ctx context.Context) error {
 		if !force && last != nil && snapshot.Same(*last, s) {
 			continue
 		}
+		opened := l.opened.Swap(false)
 		if err := l.Hub.PostSnapshot(ctx, s); err != nil {
+			if opened {
+				l.opened.Store(true)
+			}
 			if ctx.Err() == nil && err.Error() != lastErr {
 				l.Log.Warn("could not send the snapshot", "error", err)
 			}
@@ -348,7 +360,7 @@ func (l *Loop) Run(ctx context.Context) error {
 		}
 		lastErr, last = "", &s
 		if l.Posted != nil {
-			l.Posted(s)
+			l.Posted(s, opened)
 		}
 	}
 }
@@ -394,7 +406,7 @@ func (l *Loop) listen(ctx context.Context, wg *sync.WaitGroup) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		l.Hub.Run(ctx, func() { l.send(true, false) }, func(c wire.Command) { l.handle(ctx, wg, c) }, func(m json.RawMessage) { l.handleACP(ctx, wg, m) })
+		l.Hub.Run(ctx, func() { l.opened.Store(true); l.send(true, false) }, func(c wire.Command) { l.handle(ctx, wg, c) }, func(m json.RawMessage) { l.handleACP(ctx, wg, m) })
 	}()
 }
 
