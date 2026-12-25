@@ -59,8 +59,9 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         [--boundary connected|presence|local] [--approve]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
-        installing again changes the address, token or start folder; it keeps the agents, the approved folders
-        (without --root) and the running driven sessions; give every other flag again
+        installing again keeps the agents, the approved folders (without --root), the running driven sessions,
+        and every flag not given again (boundary, approve, allow-bypass, done-after, claude, claude-config-dir,
+        no-slash-commands, runner, url); give a flag again to change it
   station uninstall [--name <name>] [--keep-config]
         stop and remove the service (and its configuration)
   station status [--name <name>]     the configuration (token cut short) and the service
@@ -225,6 +226,7 @@ func install(args []string, out io.Writer) error {
 	if err := resolve(); err != nil {
 		return err
 	}
+	given := givenFlags(fs)
 	managed, _, err := readManaged(*name)
 	if err != nil {
 		return fmt.Errorf("the administrator's file can't be used, so the station would let no session start: %w", err)
@@ -264,6 +266,28 @@ func install(args []string, out io.Writer) error {
 	}
 	if err := keepBefore(&cfg, *cfgPath, out); err != nil {
 		return err
+	}
+	kept, err := keepFlags(&cfg, *cfgPath, given, out)
+	if err != nil {
+		return err
+	}
+	// Token: keep if existing config has one, none is given, and URL is same or not given
+	if !given["token"] && os.Getenv("STATION_TOKEN") == "" {
+		old, err := config.Load(*cfgPath, home())
+		if err == nil && old.Token != "" {
+			// Check if URL is the same or not given
+			if !given["url"] || old.URL == cfg.URL {
+				cfg.Token = old.Token
+				if len(kept) == 0 {
+					kept = append(kept, "token")
+				} else {
+					kept = append(kept, "token")
+				}
+			}
+		}
+	}
+	if len(kept) > 0 {
+		fmt.Fprintf(out, "kept from the previous install: %s\n", strings.Join(kept, ", "))
 	}
 	if err := claudeSetup(&cfg, *claudeCmd, *claudeConfigDir, out); err != nil {
 		return err
@@ -316,6 +340,65 @@ func keepBefore(cfg *config.Config, cfgPath string, out io.Writer) error {
 		cfg.Roots = append([]string{cfg.StartDir}, cfg.Roots...)
 	}
 	return nil
+}
+
+// keepFlags gives cfg what the configuration it replaces says for flags that were not given on the command line.
+// It returns the names of the flags that were kept, for the output line.
+func keepFlags(cfg *config.Config, cfgPath string, given map[string]bool, out io.Writer) ([]string, error) {
+	old, err := config.Load(cfgPath, home())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, nil
+	}
+	var kept []string
+	// --boundary: keeping is fine; changing from presence or local to connected must be given explicitly
+	if !given["boundary"] && old.Boundary != "" {
+		cfg.Boundary = old.Boundary
+		kept = append(kept, "--boundary")
+	}
+	// --approve
+	if !given["approve"] && old.Approve {
+		cfg.Approve = true
+		kept = append(kept, "--approve")
+	}
+	// --allow-bypass
+	if !given["allow-bypass"] && old.AllowBypass {
+		cfg.AllowBypass = true
+		kept = append(kept, "--allow-bypass")
+	}
+	// --done-after
+	if !given["done-after"] && old.DoneAfterMinutes > 0 {
+		cfg.DoneAfterMinutes = old.DoneAfterMinutes
+		kept = append(kept, "--done-after")
+	}
+	// --claude
+	if !given["claude"] && old.Claude != "" {
+		cfg.Claude = old.Claude
+		kept = append(kept, "--claude")
+	}
+	// --claude-config-dir
+	if !given["claude-config-dir"] && old.ClaudeConfigDir != "" {
+		cfg.ClaudeConfigDir = old.ClaudeConfigDir
+		kept = append(kept, "--claude-config-dir")
+	}
+	// --no-slash-commands
+	if !given["no-slash-commands"] && old.AllowSlashCommands != nil && !*old.AllowSlashCommands {
+		off := false
+		cfg.AllowSlashCommands = &off
+		kept = append(kept, "--no-slash-commands")
+	}
+	// --runner
+	if !given["runner"] && old.Runner != "" {
+		cfg.Runner = old.Runner
+		kept = append(kept, "--runner")
+	}
+	// --url: keep if not given (token logic handles the pairing decision)
+	if !given["url"] && old.URL != "" {
+		cfg.URL = old.URL
+		kept = append(kept, "--url")
+	}
+	return kept, nil
 }
 
 // claudeSetup finds the Claude Code this station runs and its configuration folder, and puts its folder on the
@@ -624,6 +707,15 @@ func readToken(flagValue, env string, stdin io.Reader, out io.Writer) (string, e
 		return strings.TrimSpace(env), nil
 	}
 	return "", nil
+}
+
+// givenFlags returns the set of flags that were explicitly given on the command line.
+func givenFlags(fs *flag.FlagSet) map[string]bool {
+	given := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		given[f.Name] = true
+	})
+	return given
 }
 
 func isLinux() bool { return runtime.GOOS == "linux" }

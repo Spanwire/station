@@ -222,11 +222,11 @@ func TestInstall_Approve(t *testing.T) {
 	if err := install(append(f.args, "--boundary", "presence"), &out); err != nil {
 		t.Fatalf("install again: %v\n%s", err, out.String())
 	}
-	if cfg, _ = config.Load(f.cfgPath, os.Getenv("HOME")); cfg.Approve {
-		t.Fatal("approve saved without --approve")
+	if cfg, _ = config.Load(f.cfgPath, os.Getenv("HOME")); !cfg.Approve {
+		t.Fatal("approve not kept on second install")
 	}
-	if !strings.Contains(out.String(), "warning: approve was on and is now off") {
-		t.Errorf("turning approve off said nothing:\n%s", out.String())
+	if strings.Contains(out.String(), "warning: approve was on and is now off") {
+		t.Errorf("approve was kept but warned about turning it off:\n%s", out.String())
 	}
 	out.Reset()
 	if err := install(append(f.args, "--boundary", "presence"), &out); err != nil {

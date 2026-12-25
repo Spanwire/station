@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +20,7 @@ import (
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/station"
 	"github.com/Spanwire/station/station/internal/supervisor"
+	"github.com/Spanwire/station/station/internal/wire"
 )
 
 // fileSays stands in for the administrator's file: never the real one.
@@ -278,5 +281,114 @@ func TestSnapshotWithManaged(t *testing.T) {
 		if err := snapshotCmd([]string{"--config", f.cfgPath}, &out); err != nil || !json.Valid([]byte(out.String())) || !strings.Contains(out.String(), `"startDir"`) {
 			t.Fatalf("file error %v: %v\n%s", fileErr, err, out.String())
 		}
+	}
+}
+
+// Installing again without flags keeps the token, boundary, approve, allow-bypass and done-after.
+func TestInstallAgainKeepsFlags(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	var out strings.Builder
+	// First install with specific flags
+	args := append(f.args, "--boundary", "presence", "--approve", "--allow-bypass", "--done-after", "3h")
+	if err := install(args, &out); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Boundary != wire.PresenceOnly || !cfg.Approve || !cfg.AllowBypass || cfg.DoneAfterMinutes != 180 {
+		t.Fatalf("first install did not set flags: %+v", cfg)
+	}
+	// Second install without those flags should keep them
+	out.Reset()
+	if err := install(f.args, &out); err != nil {
+		t.Fatal(err)
+	}
+	cfg2, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg2.Boundary != wire.PresenceOnly {
+		t.Errorf("boundary not kept: got %v, want %v", cfg2.Boundary, wire.PresenceOnly)
+	}
+	if !cfg2.Approve {
+		t.Error("approve not kept")
+	}
+	if !cfg2.AllowBypass {
+		t.Error("allow-bypass not kept")
+	}
+	if cfg2.DoneAfterMinutes != 180 {
+		t.Errorf("done-after not kept: got %d, want 180", cfg2.DoneAfterMinutes)
+	}
+	if !strings.Contains(out.String(), "kept from the previous install") {
+		t.Errorf("output does not mention kept flags: %s", out.String())
+	}
+}
+
+// A flag given on the second install wins over the kept value.
+func TestInstallAgainGivenFlagWins(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	var out strings.Builder
+	// First install with done-after 3h
+	args := append(f.args, "--done-after", "3h")
+	if err := install(args, &out); err != nil {
+		t.Fatal(err)
+	}
+	// Second install with done-after 4h should win
+	out.Reset()
+	args2 := append(f.args, "--done-after", "4h")
+	if err := install(args2, &out); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DoneAfterMinutes != 240 {
+		t.Errorf("given flag did not win: got %d, want 240", cfg.DoneAfterMinutes)
+	}
+}
+
+// Installing again with a different URL does not keep the token.
+func TestInstallAgainDifferentURLNoToken(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	var out strings.Builder
+	// First install
+	if err := install(f.args, &out); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalToken := cfg.Token
+	if originalToken == "" {
+		t.Fatal("first install did not save a token")
+	}
+	// Second install with a different URL should not keep the token
+	out.Reset()
+	// Use a different hub URL
+	otherHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer otherHub.Close()
+	args := append(without(f.args, "--url"), "--url", otherHub.URL)
+	// Clear STATION_TOKEN so it must pair or fail
+	t.Setenv("STATION_TOKEN", "")
+	// This should fail because no token is available and it needs to pair
+	err = install(args, &out)
+	if err == nil {
+		t.Error("install with different URL and no token should fail or pair, not keep old token")
+	}
+	cfg2, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg2.Token == originalToken && cfg2.URL == otherHub.URL {
+		t.Error("token was kept with a different URL, which is wrong")
 	}
 }
