@@ -139,3 +139,16 @@ func TestManagedFolders(t *testing.T) {
 		}
 	}
 }
+
+// Sessions start in the file's first folder; without one the configuration's start folder stays.
+func TestManagedStartFolder(t *testing.T) {
+	own := Config{StartDir: "/home/a", Roots: []string{"/home/a"}}
+	for want, folders := range map[string][]string{"/home/a/Spanwire": {"/home/a/Spanwire", "/home/a"}, "/home/a": nil} {
+		if c := own.WithManaged(Managed{Folders: folders}); c.StartDir != want {
+			t.Errorf("%v: starts in %s, not %s", folders, c.StartDir, want)
+		}
+	}
+	if c := own.WithManaged(Managed{Folders: []string{}}); c.StartDir != "/home/a" || len(c.Roots) != 0 {
+		t.Errorf("no folder: %+v", c)
+	}
+}

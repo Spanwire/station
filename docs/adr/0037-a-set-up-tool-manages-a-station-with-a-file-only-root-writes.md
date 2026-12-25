@@ -41,7 +41,7 @@ Every field may be left out. `openCode` and `qwenCode` are as in the configurati
 
 ### Folders
 
-- **`folders` is the whole set.** It replaces the folders of the configuration and the approved ones, also those a person added by hand: a file that states what holds should not need a look at the machine to know the rest. The first folder is where a start that names none goes. An empty list means none.
+- **`folders` is the whole set.** It replaces the folders of the configuration and the approved ones, also those a person added by hand: a file that states what holds should not need a look at the machine to know the rest. The first folder is where a start that names none goes: it takes the place of the configuration's start folder, which may lie outside the set. An empty list means none.
 - **What was approved by hand is kept, unused.** If the file goes away, or no longer names folders, the approved ones hold again. Only root can bring that about.
 - `station folder add` and `remove` refuse and name the file. `station folder list` and `station list` show the file's folders. A start outside them is refused without the Touch ID question (ADR 0025), and the refusal names no command.
 - **A link in a folder's path is not followed.** Otherwise a session could put a link to `/` in the place of a folder its user owns. The folder is not used while that is so; the station logs it at its start. A folder that doesn't exist yet is used once it does. The filesystem's root is refused.
@@ -73,7 +73,6 @@ No row gains anything. There is no command to refuse inside a session: for an or
 - Good, because one mechanism serves Linux and macOS, folders and agents, and an ordinary user's sessions can't use it.
 - Good, because nothing new asks, skips a question or can be reached from Spanwire.
 - Bad, and said plainly: **the file protects what it says, not the station from its user.** A session of an ordinary user can still change the service's definition to run another program or another station name, or replace an agent's program where the user may write it. As root it can write the file itself. Isolation by the operating system is the wall (https://github.com/Spanwire/spanwire/issues/415).
-- Bad, because the start folder is not in the file. Sessions that are not driven (`claude --bg`) open there, whatever the folders say, and a session can change it in the configuration, as today.
 - Bad, because a link put in place between the check and the start of a session's process is not seen. That holds for every folder check of the station.
 - Bad, because the station's user must be able to read the file, and so an agent's key. Where the user's group is shared (`staff` on a Mac), group read shows the key to the machine's other users too.
 - Bad, because access lists that root sets on macOS are not looked at, only the owner and the mode.
