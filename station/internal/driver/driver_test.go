@@ -224,3 +224,18 @@ func TestStatusSince(t *testing.T) {
 		t.Fatalf("stopped since %s", s.StatusSince)
 	}
 }
+
+// Running counts the live sessions of an agent (ADR 0038): Claude Code's for "", none of another's, none once it ended.
+func TestRunningCountsLiveSessionsOfTheAgent(t *testing.T) {
+	code := 3
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"die": {{Exit: &code}}}}, false)
+	if f.d.Running(agent.ClaudeCode) != 0 {
+		t.Fatal("a session before any started")
+	}
+	id := f.start(t, "")
+	if f.d.Running("") != 1 || f.d.Running(agent.ClaudeCode) != 1 || f.d.Running(agent.QwenCode) != 0 {
+		t.Fatalf("running %d %d", f.d.Running(""), f.d.Running(agent.QwenCode))
+	}
+	f.send(t, id, prompt(id, "sw-1", "die"))
+	waitFor(t, "no session running", func() bool { return f.d.Running(agent.ClaudeCode) == 0 })
+}

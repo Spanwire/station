@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/Spanwire/station/station/internal/actions"
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/clones"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/hub"
+	"github.com/Spanwire/station/station/internal/load"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/snapshot"
 	"github.com/Spanwire/station/station/internal/tmux"
@@ -103,6 +105,7 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, f, log)
 	f.follow(ctx, d, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
+	startLoad(ctx, cfg, d, p.Builder, log)
 	// a /clear from Remote Control or the terminal only rewrites the process's session file (ADR 0016)
 	l.Watch = func(ctx context.Context, notify func(fresh bool)) error {
 		return w.Run(ctx, func(fresh bool) {
@@ -145,6 +148,47 @@ func usagePoller(cfg config.Config, version string, changed func(), log *slog.Lo
 	}
 	r := usage.Reader{ConfigDir: cfg.ClaudeConfigDir, Default: cfg.DefaultClaudeConfigDir(), OS: runtime.GOOS, Runner: run.Exec{}, UserAgent: "spanwire-station/" + version}
 	return &usage.Poller{Read: r.Read, Log: log, Changed: changed}
+}
+
+// startLoad measures how busy the machine is and how long the model servers of the agents it offers take (ADR 0038),
+// for the snapshot. Only a connected station does: a presence-only or local one sends neither. Neither measurement
+// nudges the loop, so a change of the load alone sends no snapshot sooner than the 30 s one.
+func startLoad(ctx context.Context, cfg config.Config, d *driver.Driver, b *snapshot.Builder, log *slog.Logger) {
+	if cfg.Bound() != wire.Connected {
+		return
+	}
+	lp := &load.Poller{Read: load.Reader{Runner: run.Exec{}}.Read, Log: log}
+	b.Load = lp.Current
+	go lp.Run(ctx)
+	offered := map[string]bool{}
+	for _, a := range d.Station().Agents {
+		offered[a.ID] = true
+	}
+	var targets []load.Target
+	for _, t := range waitTargets(cfg) {
+		if offered[t.Agent] {
+			targets = append(targets, t)
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	w := &load.Waiter{Targets: targets, Running: d.Running, Log: log}
+	b.Wait = w.Current
+	go w.Run(ctx)
+}
+
+// waitTargets are the model servers of the agents the station's configuration sets up, an administrator's file's
+// included (it replaces them in cfg), with the key the sessions use.
+func waitTargets(cfg config.Config) []load.Target {
+	var out []load.Target
+	if q := cfg.QwenCode; q != nil {
+		out = append(out, load.Target{Agent: agent.QwenCode, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey})
+	}
+	if o := cfg.OpenCode; o != nil {
+		out = append(out, load.Target{Agent: agent.OpenCode, BaseURL: o.BaseURL, Model: o.Model, APIKey: o.APIKey})
+	}
+	return out
 }
 
 // home is the station user's home folder: the configuration's, else the process's.
