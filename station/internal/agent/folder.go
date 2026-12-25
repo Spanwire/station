@@ -61,18 +61,34 @@ func CheckFolder(folder string, roots []string) (string, error) {
 // Roots are the station's folders as they hold now: the person adds and removes them on the machine (station folder
 // add, ADR 0025) while the station runs. Safe for concurrent use.
 type Roots struct {
-	mu   sync.RWMutex
-	list []string
+	mu    sync.RWMutex
+	list  []string
+	fixed bool
 }
 
 // NewRoots holds list.
 func NewRoots(list []string) *Roots { return &Roots{list: append([]string{}, list...)} }
 
+// NewFixedRoots holds the administrator's list (ADR 0037), each folder only while its path has no link in it: a session
+// that puts a link in a folder's place doesn't move the folder elsewhere.
+func NewFixedRoots(list []string) *Roots {
+	r := NewRoots(list)
+	r.fixed = true
+	return r
+}
+
 // Get is a copy of the folders.
 func (r *Roots) Get() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return append([]string{}, r.list...)
+	list := append([]string{}, r.list...)
+	if r.fixed {
+		list = slices.DeleteFunc(list, func(root string) bool {
+			dir, err := filepath.EvalSymlinks(root)
+			return err == nil && dir != root
+		})
+	}
+	return list
 }
 
 // Set replaces the folders; false when they were the same already.

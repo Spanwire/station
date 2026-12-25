@@ -73,3 +73,39 @@ func TestRedact(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// A folder of the administrator's is used only while its path has no link: one put in its place, or in a parent's,
+// doesn't open what it points to. One that is missing stays, and is used once it is there.
+func TestFixedRootsRefuseALinkInTheirPlace(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	work, secret := filepath.Join(base, "home", "work"), filepath.Join(base, "secret", "work")
+	for _, d := range []string{work, secret} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := NewFixedRoots([]string{work})
+	if _, err := CheckFolder(work, r.Get()); err != nil {
+		t.Fatal(err)
+	}
+	for _, swap := range [][2]string{{work, secret}, {filepath.Dir(work), filepath.Dir(secret)}} {
+		if err := os.Rename(swap[0], swap[0]+".away"); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Get()) != 1 {
+			t.Fatal("a missing folder was dropped")
+		}
+		if err := os.Symlink(swap[1], swap[0]); err != nil {
+			t.Fatal(err)
+		}
+		for _, folder := range []string{work, secret} {
+			if _, err := CheckFolder(folder, r.Get()); !errors.Is(err, ErrOutside) {
+				t.Errorf("%s through a link at %s: %v", folder, swap[0], err)
+			}
+		}
+		_ = os.Remove(swap[0])
+		if err := os.Rename(swap[0]+".away", swap[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

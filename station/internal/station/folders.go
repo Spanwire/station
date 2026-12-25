@@ -24,6 +24,7 @@ type Folders struct {
 	Name    string // the instance, "" for the default station
 	DataDir string // where the approved folders are kept (config.ApprovedPath)
 	Home    string
+	Managed bool // the administrator's file sets the folders (ADR 0037): nothing here is read, followed or asked for
 }
 
 // addCommand is the command that adds a folder to the station of instance name.
@@ -42,6 +43,16 @@ var RootsPoll = 30 * time.Second
 // approved folders (deleted, or a station installed before them) no root is used: the person installs again or adds
 // the folders. The roots that wait are logged, with how the person approves them.
 func (f Folders) startRoots(roots []string, log *slog.Logger) []string {
+	if f.Managed {
+		for _, r := range roots {
+			if dir, err := filepath.EvalSymlinks(r); err != nil {
+				log.Warn("the station's folders: a folder of the administrator's file can't be used yet", "folder", r, "error", err)
+			} else if dir != r {
+				log.Warn("the station's folders: a folder of the administrator's file has a link in its path and is not used; name the folder itself", "folder", r, "is", dir)
+			}
+		}
+		return roots
+	}
 	approved, ok, err := config.ReadApproved(f.DataDir)
 	switch {
 	case err != nil:
@@ -75,7 +86,7 @@ type follower struct {
 
 // follow keeps the roots of d those of the configuration that are approved, while ctx lasts; nothing without a file.
 func (f Folders) follow(ctx context.Context, d *driver.Driver, log *slog.Logger) {
-	if f.Path != "" {
+	if f.Path != "" && !f.Managed {
 		go (&follower{f: f, current: d.Roots, set: d.SetRoots, log: log, logged: map[string]bool{}}).run(ctx)
 	}
 }

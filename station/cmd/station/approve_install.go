@@ -41,6 +41,9 @@ func installApproved(name, cfgPath string, cfg config.Config) ([]string, error) 
 		if config.CoveredBy(dir, approved) != "" {
 			continue
 		}
+		if cfg.ManagedFolders {
+			continue // not used, so nothing is widened, and not approved: it would wait if the administrator's file went away
+		}
 		if err := confirmFolder(name, dir); err != nil {
 			return nil, fmt.Errorf("installing again would widen this station's folders to %s: %w", dir, err)
 		}

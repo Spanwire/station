@@ -60,6 +60,8 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         [--qwen-code-url <model server> --qwen-code-model <model> [--qwen-code <command>]]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
+        installing again changes the address, token or start folder; it keeps the agents, the approved folders
+        (without --root) and the running driven sessions; give every other flag again
   station uninstall [--name <name>] [--keep-config]
         stop and remove the service (and its configuration)
   station status [--name <name>]     the configuration (token cut short) and the service
@@ -98,9 +100,20 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         your own OpenCode settings are not read. A session starts in mode work: edits in its folder
         and ordinary commands (git, gh reading and draft pull requests, tests, linters, builds) run
         without asking, everything else asks; --allow-command adds a command to that list. Tests and
-        builds run the project's own code. station install again drops it: run this again after it
+        builds run the project's own code
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
+
+  Without a person (Ansible and other set-up tools): root writes what a station may do to
+        /etc/spanwire-station-managed/<uid>/<name>.json (config.json for the default station), <uid> being the id
+        of the user the station runs as; the station reads it when it starts:
+          {"folders": ["/srv/work"],
+           "openCode": {"command": "/usr/local/bin/opencode", "baseUrl": "http://127.0.0.1:8090/v1", "model": "<model>"}}
+        Every field may be left out. "folders" are all the folders driven sessions may work in, instead of those
+        added here; "openCode" and "qwenCode" (with "apiKey" if wanted, and "allowCommands" for OpenCode) replace
+        the agent set here. Only root may be able to write the file and the folders above it, none of them a link,
+        and the station's user must be able to read it. Otherwise no driven session can start, and the log says why
+
   station acp [--url <spanwire url>] [--token-file <file>]
         Spanwire as one ACP agent on stdio, for your ACP client (Zed, JetBrains, a terminal client):
         every driven session you may drive, on every station; the token comes from SPANWIRE_TOKEN
@@ -216,6 +229,10 @@ func install(args []string, out io.Writer) error {
 	if err := resolve(); err != nil {
 		return err
 	}
+	managed, _, err := readManaged(*name)
+	if err != nil {
+		return fmt.Errorf("the administrator's file can't be used, so the station would let no session start: %w", err)
+	}
 	b := wire.Boundary(*boundary)
 	tok, err := installToken(b, *token, out)
 	if err != nil {
@@ -241,12 +258,15 @@ func install(args []string, out io.Writer) error {
 		URL: *url, Token: tok, StartDir: dir, AllowHTTP: *allowHTTP, DoneAfterMinutes: int(doneAfter.Minutes()), Home: home(),
 		BinTask: station.DefaultBinTask(dir), Path: os.Getenv("PATH"),
 	}
-	cfg.Approve = *approve
+	cfg.Approve, cfg.ManagedFolders = *approve, managed.Folders != nil
 	cfg.AllowBypass, cfg.Runner, cfg.DataDir = *allowBypass, *runnerFlag, config.DataDirFor(root(), home(), *name)
 	if b != wire.Connected {
 		cfg.Boundary = b // a connected station's file stays as it was
 	}
 	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath, out); err != nil {
+		return err
+	}
+	if err := keepBefore(&cfg, *cfgPath, out); err != nil {
 		return err
 	}
 	if *qwenURL != "" || *qwenModel != "" || *qwenCmd != "" {
@@ -276,6 +296,35 @@ func install(args []string, out io.Writer) error {
 	firstContact(cfg, out)
 
 	return startServices(*name, *cfgPath, cfg, out)
+}
+
+// keepBefore gives cfg what the configuration it replaces says and install has no flag for, or was given none: the
+// agents, the approved folders, the plugins to keep and the idle time. Installing again then drops none of them.
+func keepBefore(cfg *config.Config, cfgPath string, out io.Writer) error {
+	old, err := config.Load(cfgPath, home())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		fmt.Fprintf(out, "warning: the configuration before can't be read, so its agents and folders are not kept: %v\n", err)
+		return nil
+	}
+	cfg.QwenCode, cfg.OpenCode, cfg.KeepPlugins, cfg.StopIdleAfterMinutes = old.QwenCode, old.OpenCode, old.KeepPlugins, old.StopIdleAfterMinutes
+	if len(cfg.Roots) > 0 {
+		return nil
+	}
+	approved, _, err := config.ReadApproved(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	cfg.Roots, _ = config.SplitApproved(old.Roots, approved)
+	start, err := config.ResolveFolder(cfg.StartDir)
+	if err != nil {
+		return err
+	}
+	if config.CoveredBy(start, cfg.Roots) == "" { // a new start folder, asked for like any other
+		cfg.Roots = append([]string{cfg.StartDir}, cfg.Roots...)
+	}
+	return nil
 }
 
 // claudeSetup finds the Claude Code this station runs and its configuration folder, and puts its folder on the
@@ -350,6 +399,20 @@ func saveInstall(name, cfgPath string, cfg config.Config, paired bool, out io.Wr
 	return nil
 }
 
+// heldSessions is how many running processes the supervisor on socket holds, 0 when none answers.
+func heldSessions(socket string) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	procs, _ := supervisor.Dial(socket).List(ctx)
+	n := 0
+	for _, p := range procs {
+		if p.Running {
+			n++
+		}
+	}
+	return n
+}
+
 // startServices installs and starts the service for driven sessions and the station's own.
 func startServices(name, cfgPath string, cfg config.Config, out io.Writer) error {
 	sp, err := spec(name, cfgPath, cfg)
@@ -358,10 +421,14 @@ func startServices(name, cfgPath string, cfg config.Config, out io.Writer) error
 	}
 	sessions := sp
 	sessions.Sessions = true
-	if err := installService(sessions); err != nil {
-		return fmt.Errorf("installing the service for driven sessions: %w", err)
+	if n := heldSessions(station.SocketPath(cfg)); n > 0 && serviceStatus(sessions) != "not installed" {
+		fmt.Fprintf(out, "left the service %s as it is: it holds %d running sessions, which installing it again would end\n", service.SessionsName(name), n)
+	} else {
+		if err := installService(sessions); err != nil {
+			return fmt.Errorf("installing the service for driven sessions: %w", err)
+		}
+		fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.SessionsName(name), serviceStatus(sessions))
 	}
-	fmt.Fprintf(out, "installed and started the service %s (%s)\n", service.SessionsName(name), serviceStatus(sessions))
 	if err := installService(sp); err != nil {
 		return fmt.Errorf("installing the service: %w", err)
 	}
@@ -487,7 +554,7 @@ func sessionsCmd(args []string) error {
 
 func snapshotCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
-	_, cfgPath, resolve := instanceFlags(fs, "the configuration file; without one, defaults and the flags below")
+	name, cfgPath, resolve := instanceFlags(fs, "the configuration file; without one, defaults and the flags below")
 	startDir := fs.String("start-dir", "", "the start folder, when there is no configuration")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -502,6 +569,9 @@ func snapshotCmd(args []string, out io.Writer) error {
 		cfg = cfg.WithDefaults(home())
 	} else if err != nil {
 		return err
+	}
+	if cfg, err = withManaged(cfg, *name); err != nil {
+		fmt.Fprintln(os.Stderr, "warning:", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
