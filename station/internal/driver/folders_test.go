@@ -211,3 +211,17 @@ func TestStartWithoutFolders(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// Where the administrator sets the folders, a refusal says so and names no command that would add one; so does a
+// station whose folders are none.
+func TestStartOutsideManagedFolders(t *testing.T) {
+	managed := func(o *Options) { o.ManagedFolders = true }
+	f := setup(t, fakeagent.Script{}, false, managed)
+	if _, err := startIn(f.d, newFolder(t)); !errors.Is(err, agent.ErrOutside) || !strings.Contains(err.Error(), "administrator") || strings.Contains(err.Error(), "folder add") {
+		t.Errorf("outside: %v", err)
+	}
+	f.d.SetRoots(nil)
+	if _, err := startIn(f.d, f.root); !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), "administrator") || strings.Contains(err.Error(), "folder add") {
+		t.Errorf("no folders: %v", err)
+	}
+}

@@ -214,7 +214,7 @@ func listAgents(name, cfgPath string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cfg, adminErr := withAdminAgents(cfg, name)
+	cfg, managedErr := withManaged(cfg, name)
 	fmt.Fprintf(out, "claude-code\t%s\n", cfg.Claude)
 	if q := cfg.QwenCode; q != nil {
 		if _, err := station.OfferQwen(context.Background(), cfg, *q, "", run.Exec{}); err != nil {
@@ -226,7 +226,7 @@ func listAgents(name, cfgPath string, out io.Writer) error {
 	if o := cfg.OpenCode; o != nil {
 		fmt.Fprintf(out, "opencode\t%s\t%s\t%s\t%s\n", o.Command, o.BaseURL, o.Model, strings.Join(o.AllowCommands, ", "))
 	}
-	return adminErr
+	return managedErr
 }
 
 // confirmAgentWith asks as folder add does: on macOS the system's dialog only, elsewhere the controlling terminal.

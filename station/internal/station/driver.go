@@ -35,6 +35,9 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 // the command that adds one, and on a station set to approve, Touch ID may let it in.
 func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, ap approval.Approver, f Folders, log *slog.Logger) *driver.Driver {
 	roots := agent.NewRoots(cfg.Roots)
+	if f.Managed {
+		roots = agent.NewFixedRoots(cfg.Roots)
+	}
 	sp := spawner(ctx, cfg, log)
 	rc, stopDir := runnerConfig(ctx, cfg, version, roots, ap, log)
 	env := rc.Env
@@ -60,11 +63,11 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	var d *driver.Driver
 	var outside func(context.Context, string) (bool, error)
-	if held, ok := ap.(*approval.Held); ok && held != nil && f.Path != "" {
+	if held, ok := ap.(*approval.Held); ok && held != nil && f.Path != "" && !f.Managed {
 		outside = outsideFolder(held, f, func(r []string) { d.SetRoots(r) })
 	}
 	d = driver.New(driver.Options{
-		LiveRoots: roots, AddFolder: addCommand(f.Name), OutsideFolder: outside,
+		LiveRoots: roots, AddFolder: addCommand(f.Name), ManagedFolders: f.Managed, OutsideFolder: outside,
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason, Models: agentModels(cfg),
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Histories: map[string]streamjson.History{agent.QwenCode: acprunner.QwenHistory(cfg.Home)}, Spawner: sp,
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,

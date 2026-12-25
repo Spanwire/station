@@ -31,6 +31,19 @@ func folderCmd(args []string, out io.Writer) error {
 		return err
 	}
 	st := folderStation{name: *name, path: *cfgPath}
+	m, path, err := readManaged(*name)
+	if err != nil {
+		return fmt.Errorf("no folder is used: the administrator's file can't be used: %w", err)
+	}
+	if m.Folders != nil {
+		if sub == "list" && len(pos) == 0 {
+			for _, f := range m.Folders {
+				fmt.Fprintln(out, f)
+			}
+			return nil
+		}
+		return fmt.Errorf("folder %s: the administrator sets this station's folders in %s: change them there, then restart the station", sub, path)
+	}
 	switch sub {
 	case "add":
 		return st.add(pos, out)
@@ -184,6 +197,13 @@ func listCmd(args []string, out io.Writer) error {
 	stations, err := config.ListInstalled(root(), home())
 	if err != nil {
 		return err
+	}
+	for i, s := range stations {
+		if m, _, err := readManaged(s.Name); err != nil {
+			stations[i].Roots = []string{}
+		} else if m.Folders != nil {
+			stations[i].Roots = m.Folders
+		}
 	}
 	if *asJSON {
 		enc := json.NewEncoder(out)

@@ -44,8 +44,10 @@ type Config struct {
 	Path string `json:"path,omitempty"`
 
 	// Driven sessions (protocol 4, ADR 0012).
-	Roots       []string `json:"roots,omitempty"`       // folders a driven session may work in, or below; default [StartDir]
-	AllowBypass bool     `json:"allowBypass,omitempty"` // permit the permission mode bypassPermissions
+	Roots []string `json:"roots,omitempty"` // folders a driven session may work in, or below; default [StartDir]
+	// ManagedFolders says that Roots are the administrator's (Managed), which nothing on this machine but root changes.
+	ManagedFolders bool `json:"-"`
+	AllowBypass    bool `json:"allowBypass,omitempty"` // permit the permission mode bypassPermissions
 	// AllowSlashCommands lets driven sessions' prompts run the agent's own commands ("/…"); nil means yes.
 	AllowSlashCommands *bool `json:"allowSlashCommands,omitempty"`
 	// StopIdleAfterMinutes stops a driven session that stayed idle this long (ADR 0021); nil means
@@ -65,7 +67,7 @@ type Config struct {
 	// since whoever sets the model server's address decides where the sessions' code is sent (V13).
 	QwenCode *QwenCode `json:"qwenCode,omitempty"`
 	// OpenCode, when set, offers OpenCode for driven sessions (ADR 0036), on this machine only, as QwenCode.
-	// The administrator's file (AdminAgents) replaces either, when it names it.
+	// The administrator's file (Managed) replaces either, when it names it.
 	OpenCode *OpenCode `json:"openCode,omitempty"`
 }
 
