@@ -32,6 +32,11 @@ import (
 
 const liveToken = "sw_LiveNotRealAAAAAAAAAAAAAAAAAAAA"
 
+// answeredRequests are the permission requests a turn answered, by relayed id, with their tool call: every turn reads
+// all posted messages, and a request answered in an earlier turn is not answered again. The same id for another tool
+// call would be a request id the agent used twice, which Spanwire couldn't tell apart.
+var answeredRequests = map[string]string{}
+
 func openCodeLive(t *testing.T) (command, url, model string) {
 	t.Helper()
 	command = os.Getenv("STATION_LIVE_OPENCODE")
@@ -122,7 +127,6 @@ func project(t *testing.T, root string) {
 func (l *liveQwen) turn(id, promptID, text string, limit time.Duration, allow bool) (titles []string) {
 	l.t.Helper()
 	l.send(id, prompt(id, promptID, text))
-	seen := map[string]bool{}
 	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
 		for _, it := range l.post.items() {
@@ -132,7 +136,8 @@ func (l *liveQwen) turn(id, promptID, text string, limit time.Duration, allow bo
 				Params struct {
 					SessionID string `json:"sessionId"`
 					ToolCall  struct {
-						Title string `json:"title"`
+						Title      string `json:"title"`
+						ToolCallID string `json:"toolCallId"`
 					} `json:"toolCall"`
 					Options []struct {
 						OptionID string `json:"optionId"`
@@ -140,10 +145,16 @@ func (l *liveQwen) turn(id, promptID, text string, limit time.Duration, allow bo
 					} `json:"options"`
 				} `json:"params"`
 			}
-			if json.Unmarshal(it.Message, &m) != nil || m.Method != "session/request_permission" || m.Params.SessionID != id || seen[string(m.ID)] {
+			if json.Unmarshal(it.Message, &m) != nil || m.Method != "session/request_permission" || m.Params.SessionID != id {
 				continue
 			}
-			seen[string(m.ID)] = true
+			if call, ok := answeredRequests[string(m.ID)]; ok {
+				if call != m.Params.ToolCall.ToolCallID {
+					l.t.Errorf("request id %s used again, for another tool call: %s", m.ID, it.Message)
+				}
+				continue
+			}
+			answeredRequests[string(m.ID)] = m.Params.ToolCall.ToolCallID
 			titles = append(titles, m.Params.ToolCall.Title)
 			want := "reject_once"
 			if allow {

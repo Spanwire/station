@@ -48,6 +48,9 @@ The wire stays as it is (protocol 13). A mode that never asks is named `bypassPe
   - `yolo`: every command runs. Bypass: offered and allowed only with `--allow-bypass`.
 - A command that holds `|`, `>`, `<`, `&`, `;`, `$`, a backtick or a line break asks, whatever the list says. This rule comes after the list, and the last rule that matches wins in OpenCode.
 - "Always allow" is refused (`Kind.Refused`) and taken out of the request.
+- OpenCode names its sessions `ses_…`. Spanwire wakes a session only by a UUID, and shortens ids to their first eight characters, which repeat in OpenCode's. So the station gives such a session a UUID of its own (`agent.Mapped`). The registry keeps the agent's id next to it (`agentSessionId`), and the runner maps the `sessionId` of every message both ways. The agent's id never leaves the station.
+- Its configuration lives in the station's data folder, `opencode/` (`OPENCODE_CONFIG_DIR`, and `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` for its database, state and cache). One database serves all its sessions; each session runs in a process of its own. The person's `~/.config/opencode` and `~/.local/share/opencode` are not read, so neither their rules nor their "always allow" answers count. `XDG_CONFIG_HOME` stays, so git and `gh` find their own configuration.
+- The history page shows nothing of an OpenCode session's past yet. Live updates reach the page as for every agent. OpenCode's `session export` starts a whole OpenCode server for each read, so reading its history is a follow-up.
 
 ### Consequences
 
@@ -57,6 +60,8 @@ The wire stays as it is (protocol 13). A mode that never asks is named `bypassPe
 - Bad, because tests, linters and builds on the list run the project's own code. In `work`, that code runs without asking. The list keeps ordinary work from waiting; it is no boundary against a project that wants to run something.
 - Bad, because the project's `AGENTS.md`, plugins and commands are not loaded, so OpenCode knows less of the project than Claude Code does.
 - Bad, because the list is matched on OpenCode's split of the command. A form of chaining it doesn't split and the station's characters don't catch would run. The live test tries each known form.
+- Bad, because the programs an OpenCode session runs see the station's `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME`, not the person's: a tool that keeps data there, such as `gh` extensions, doesn't find it.
+- Bad, because the history page shows nothing of an OpenCode session's past until the follow-up.
 - Bad, because OpenCode's config format changed between 1.x and 2.x. The station checks the version and offers only the one its safeguards were checked with.
 
 ### Confirmation
