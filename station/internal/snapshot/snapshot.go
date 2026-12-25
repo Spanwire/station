@@ -32,6 +32,10 @@ type Builder struct {
 	Driven  DrivenSource     // the station's driven sessions; nil before protocol 4
 	// Usage is the Claude login's usage to report (Spanwire #425); nil: none, as on a station that isn't connected.
 	Usage func() *wire.ClaudeUsage
+	// Load is the machine's load, and Wait how long an agent's model server took for one token (Spanwire #475,
+	// ADR 0038); nil: none, as on a station that isn't connected.
+	Load func() *wire.Load
+	Wait func(agent string) *wire.Wait
 
 	mu          sync.Mutex
 	agents      []claude.Agent
@@ -97,10 +101,20 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 	if b.Usage != nil {
 		station.ClaudeUsage = b.Usage()
 	}
+	if b.Load != nil {
+		station.Load = b.Load()
+	}
 	var driven []wire.Session
 	isDriven := map[string]bool{}
 	if b.Driven != nil {
 		station.DrivenStation = b.Driven.Station()
+		if b.Wait != nil && station.DrivenStation != nil {
+			for i, a := range station.Agents {
+				if a.Model != nil { // the station's own model
+					station.Agents[i].Wait = b.Wait(a.ID)
+				}
+			}
+		}
 		driven = b.Driven.Sessions(ctx)
 		for _, d := range driven {
 			isDriven[d.SessionID] = true
@@ -356,11 +370,28 @@ func (b *Builder) transcript(path string, seen map[string]cachedTranscript) (cla
 	return t, nil
 }
 
-// Same reports whether two snapshots say the same, apart from when they were taken:
-// the station sends a snapshot on change only when this is false.
+// Same reports whether two snapshots say the same, apart from when they were taken and how busy the machine and its
+// model servers are: those move all the time, and the 30 s snapshot carries them (ADR 0038). The station sends a
+// snapshot on change only when this is false.
 func Same(a, b wire.Snapshot) bool {
 	a.At, b.At = "", ""
+	a, b = withoutLoad(a), withoutLoad(b)
 	x, errA := json.Marshal(a)
 	y, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(x, y)
+}
+
+// withoutLoad is s without its load and its agents' waits. s's own agents are not changed.
+func withoutLoad(s wire.Snapshot) wire.Snapshot {
+	s.Station.Load = nil
+	if s.Station.DrivenStation == nil {
+		return s
+	}
+	d := *s.Station.DrivenStation
+	d.Agents = append([]wire.DrivenAgent(nil), d.Agents...)
+	for i := range d.Agents {
+		d.Agents[i].Wait = nil
+	}
+	s.Station.DrivenStation = &d
+	return s
 }

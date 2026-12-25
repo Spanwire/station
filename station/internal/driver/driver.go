@@ -300,6 +300,20 @@ func offeredModes(ids []string, allowBypass bool) []wire.Mode {
 	return modes(keep)
 }
 
+// Running is how many sessions of the agent tool are running now.
+func (d *Driver) Running(tool string) int {
+	tool = agent.ToolOf(tool)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for _, l := range d.live {
+		if agent.ToolOf(l.kind) == tool && !l.closing {
+			n++
+		}
+	}
+	return n
+}
+
 // offered reports whether new sessions can run the agent tool here.
 func (d *Driver) offered(tool string) bool {
 	if agent.ToolOf(tool) == agent.ClaudeCode {

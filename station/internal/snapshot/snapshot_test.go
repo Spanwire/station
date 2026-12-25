@@ -344,3 +344,24 @@ func TestBuild_LeavesOutAnotherStationsDrivenSession(t *testing.T) {
 		t.Fatalf("want only the terminal session, got %+v", got)
 	}
 }
+
+// A change of the load or of a model server's wait alone sends no snapshot (ADR 0038).
+func TestSameIgnoresLoadAndWait(t *testing.T) {
+	ms := int64(900)
+	mk := func(load *wire.Load, wait *wire.Wait) wire.Snapshot {
+		return wire.Snapshot{Station: wire.Station{Load: load, DrivenStation: &wire.DrivenStation{Agents: []wire.DrivenAgent{{ID: "qwen-code", Wait: wait}}}}}
+	}
+	a := mk(&wire.Load{CPU: 0.1, At: "1"}, &wire.Wait{Ms: &ms, At: "1"})
+	b := mk(&wire.Load{CPU: 0.9, At: "2"}, &wire.Wait{Ms: nil, At: "2"})
+	if !Same(a, b) || !Same(a, mk(nil, nil)) {
+		t.Fatal("load and wait count as a change")
+	}
+	if a.Station.Load == nil || a.Station.Agents[0].Wait == nil {
+		t.Fatal("Same changed its argument")
+	}
+	c := mk(nil, nil)
+	c.Station.Agents[0].ID = "opencode"
+	if Same(a, c) {
+		t.Fatal("another agent counts as no change")
+	}
+}

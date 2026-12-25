@@ -27,8 +27,10 @@ import "encoding/json"
 // Protocol 13 adds a second agent for driven sessions (Spanwire #443, ADR 0035): the station's agents (DrivenStation.
 // Agents), MetaAgent on session/new, and a session's agent ("claude-code" or "qwen-code") in the snapshot. A start
 // that names an agent the station doesn't offer is refused; one that names none is Claude Code's, as before.
+// Protocol 14 adds how busy the station is (Spanwire #475, ADR 0038), both optional: Station.Load, and Wait in an
+// agent's entry that runs the station's own model. Spanwire still serves protocol 12 and up.
 const (
-	Protocol       = 13
+	Protocol       = 14
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -112,8 +114,26 @@ type Station struct {
 	DoneAfterMinutes int    `json:"doneAfterMinutes"`
 	// ClaudeUsage is how much of the station's Claude login's limits is used (Spanwire #425, ADR 0033); nil when there
 	// is nothing to report. Only a connected station reads and sends it.
-	ClaudeUsage    *ClaudeUsage `json:"claudeUsage,omitempty"`
-	*DrivenStation              // protocol 4; absent from an older station's snapshot
+	ClaudeUsage *ClaudeUsage `json:"claudeUsage,omitempty"`
+	// Load is how busy the machine is (protocol 14, ADR 0038); nil where it can't be read, and on a presence-only or
+	// local station.
+	Load           *Load `json:"load,omitempty"`
+	*DrivenStation       // protocol 4; absent from an older station's snapshot
+}
+
+// Load is how busy the machine is: CPU is the 1-minute load average per core the station may use (0 and up),
+// MemoryFree the share of memory a new program could use (0 to 1), At when they were read.
+type Load struct {
+	CPU        float64 `json:"cpu"`
+	MemoryFree float64 `json:"memoryFree"`
+	At         string  `json:"at"`
+}
+
+// Wait is how long one token took from an agent's model server, and when it was asked. Ms is null when the server
+// didn't answer within a minute, or refused. Never the server's address or key.
+type Wait struct {
+	Ms *int64 `json:"ms"`
+	At string `json:"at"`
 }
 
 // ClaudeUsage is a Claude login's 5-hour and 7-day use, as Claude Code's /usage shows it, and when the station read it.
@@ -159,6 +179,8 @@ type DrivenAgent struct {
 	ID    string  `json:"id"`    // AgentClaudeCode or AgentQwenCode: MetaAgent's value
 	Name  string  `json:"name"`  // for a person: "Claude Code", "Qwen Code"
 	Model *string `json:"model"` // the model it runs, when the station sets it (Qwen Code's); null: the agent's own choice
+	// Wait is how long its model server took for one token (protocol 14); only with a Model of the station's own.
+	Wait *Wait `json:"wait,omitempty"`
 	// Modes are the permission modes a start may name, bypass ones only where the station allows them.
 	Modes []Mode `json:"modes"`
 	// DefaultMode is what a start of it without a mode gets: the station's defaultMode for Claude Code, "default"

@@ -30,6 +30,7 @@
         "id": "qwen-code",
         "name": "Qwen Code",
         "model": "qwen4-35b-a3b",
+        "wait": { "ms": 640, "at": "2026-12-05T09:21:00.000Z" },
         "modes": [
           { "id": "default", "name": "Default" },
           { "id": "plan", "name": "Plan" },
@@ -46,6 +47,7 @@
     ],
     "stopIdleAfterMinutes": 60,
     "defaultRemoteControl": false,
+    "load": { "cpu": 0.42, "memoryFree": 0.61, "at": "2026-12-05T09:21:00.000Z" },
     "claudeUsage": { "fiveHour": { "utilization": 81, "resetsAt": "2026-12-05T12:00:00.000Z" }, "sevenDay": { "utilization": 33.5, "resetsAt": "2026-12-09T08:00:00.000Z" }, "at": "2026-12-05T09:20:00.000Z" },
     "connectors": [
       {
