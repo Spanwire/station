@@ -230,7 +230,7 @@ func TestInstallAgainKeepsAgents(t *testing.T) {
 	if err := os.WriteFile(f.cfgPath, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := keepBefore(&cfg, f.cfgPath, &out); err != nil || !strings.Contains(out.String(), "not kept") {
+	if err := keepBefore(&cfg, f.cfgPath, true, &out); err != nil || !strings.Contains(out.String(), "not kept") {
 		t.Fatal(out.String())
 	}
 }

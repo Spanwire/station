@@ -92,7 +92,7 @@ func waitForSupervisor(socket string, wait time.Duration, late func()) {
 	}
 }
 
-// installAgainFix says how to install the services again with the existing configuration's token.
+// installAgainFix says how to install the services again; install keeps the configuration and its token (#117).
 func installAgainFix(sp service.Spec) string {
 	cmd := "station install"
 	if sp.Root {
@@ -101,5 +101,5 @@ func installAgainFix(sp service.Spec) string {
 	if sp.Instance != "" {
 		cmd += " --name " + sp.Instance
 	}
-	return "run " + cmd + " again with your flags and --token -, and paste the token from " + sp.ConfigPath
+	return "run " + cmd + " again"
 }

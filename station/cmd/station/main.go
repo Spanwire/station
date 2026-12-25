@@ -20,10 +20,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,8 +62,8 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         [--boundary connected|presence|local] [--approve]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
-        installing again changes the address, token or start folder; it keeps the agents, the approved folders
-        (without --root) and the running driven sessions; give every other flag again
+        installing again keeps the agents, the approved folders (without --root), the running driven sessions,
+        every flag you don't give again, and at the same address the token (--token "" pairs anew)
   station uninstall [--name <name>] [--keep-config]
         stop and remove the service (and its configuration)
   station status [--name <name>]     the configuration (token cut short) and the service
@@ -225,14 +228,21 @@ func install(args []string, out io.Writer) error {
 	if err := resolve(); err != nil {
 		return err
 	}
+	newStart := *startDir != ""
+	oldToken, err := keepFlags(fs, *cfgPath, want.set(), out)
+	if err != nil {
+		return err
+	}
 	managed, _, err := readManaged(*name)
 	if err != nil {
 		return fmt.Errorf("the administrator's file can't be used, so the station would let no session start: %w", err)
 	}
 	b := wire.Boundary(*boundary)
-	tok, err := installToken(b, *token, out)
-	if err != nil {
-		return err
+	tok := oldToken
+	if tok == "" {
+		if tok, err = installToken(b, *token, out); err != nil {
+			return err
+		}
 	}
 	if (*url == "" && b != wire.Local) || *startDir == "" {
 		return errors.New("install needs --url and --start-dir")
@@ -262,7 +272,7 @@ func install(args []string, out io.Writer) error {
 	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath, out); err != nil {
 		return err
 	}
-	if err := keepBefore(&cfg, *cfgPath, out); err != nil {
+	if err := keepBefore(&cfg, *cfgPath, newStart, out); err != nil {
 		return err
 	}
 	if err := claudeSetup(&cfg, *claudeCmd, *claudeConfigDir, out); err != nil {
@@ -291,7 +301,7 @@ func install(args []string, out io.Writer) error {
 
 // keepBefore gives cfg what the configuration it replaces says and install has no flag for, or was given none: the
 // agents, the approved folders, the plugins to keep and the idle time. Installing again then drops none of them.
-func keepBefore(cfg *config.Config, cfgPath string, out io.Writer) error {
+func keepBefore(cfg *config.Config, cfgPath string, newStart bool, out io.Writer) error {
 	old, err := config.Load(cfgPath, home())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -312,10 +322,51 @@ func keepBefore(cfg *config.Config, cfgPath string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if config.CoveredBy(start, cfg.Roots) == "" { // a new start folder, asked for like any other
+	if newStart && config.CoveredBy(start, cfg.Roots) == "" { // a start folder install was given, asked for like any other
 		cfg.Roots = append([]string{cfg.StartDir}, cfg.Roots...)
 	}
 	return nil
+}
+
+// keepFlags sets every flag install wasn't given to what the configuration it replaces says, and names them. It
+// returns that configuration's token when the station goes on with it: no other was given, nobody is to approve a new
+// pairing (pairs), and the address is the same, so a token never reaches another hub.
+func keepFlags(fs *flag.FlagSet, cfgPath string, pairs bool, out io.Writer) (token string, err error) {
+	old, err := config.Load(cfgPath, home())
+	if err != nil {
+		return "", nil // a first install; one that can't be read is reported by keepBefore
+	}
+	was := map[string]string{
+		"boundary": string(old.Bound()), "start-dir": old.StartDir, "url": old.URL, "done-after": fmt.Sprintf("%dm", old.DoneAfterMinutes),
+		"claude": old.Claude, "claude-config-dir": old.ClaudeConfigDir, "runner": old.Runner,
+		"approve": strconv.FormatBool(old.Approve), "allow-bypass": strconv.FormatBool(old.AllowBypass), "allow-http": strconv.FormatBool(old.AllowHTTP),
+		"no-slash-commands": strconv.FormatBool(old.AllowSlashCommands != nil && !*old.AllowSlashCommands),
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if fs.Lookup("boundary").Value.String() == string(wire.Local) || given["url"] {
+		delete(was, "url")
+		delete(was, "allow-http") // it was permitted for the old address
+	}
+	var kept []string
+	for _, name := range slices.Sorted(maps.Keys(was)) {
+		if given[name] || was[name] == "" || fs.Lookup(name).Value.String() == was[name] {
+			continue
+		}
+		if err := fs.Set(name, was[name]); err != nil {
+			return "", fmt.Errorf("keeping --%s: %w", name, err)
+		}
+		kept = append(kept, "--"+name)
+	}
+	same := old.Token != "" && fs.Lookup("url").Value.String() == old.URL && fs.Lookup("boundary").Value.String() != string(wire.Local)
+	if same && !pairs && !given["token"] && os.Getenv("STATION_TOKEN") == "" {
+		token = old.Token
+		kept = append(kept, "the token")
+	}
+	if len(kept) > 0 {
+		fmt.Fprintf(out, "kept from the station before: %s\n", strings.Join(kept, ", "))
+	}
+	return token, nil
 }
 
 // claudeSetup finds the Claude Code this station runs and its configuration folder, and puts its folder on the
