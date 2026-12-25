@@ -106,7 +106,13 @@ func openCodeConfig(o OpenCode) map[string]any {
 	for _, hidden := range []string{"build", "plan", "general", "explore"} {
 		agents[hidden] = map[string]any{"hidden": true}
 	}
-	for mode, rules := range map[string][]openCodeRule{"ask": {}, "edit": edit, "work": work, agent.OpenCodeBypassMode: yolo} {
+	modes := map[string][]openCodeRule{
+		"ask":                    {},
+		"edit":                   edit,
+		"work":                   work,
+		agent.OpenCodeBypassMode: yolo,
+	}
+	for mode, rules := range modes {
 		agents[mode] = map[string]any{"mode": "primary", "description": agent.ModeName(mode), "permissions": rules}
 	}
 	return map[string]any{

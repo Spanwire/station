@@ -93,8 +93,14 @@ func agentCmd(args []string, out io.Writer) error {
 // commandList is a flag given once per command.
 type commandList []string
 
-func (c *commandList) String() string     { return strings.Join(*c, ", ") }
-func (c *commandList) Set(v string) error { *c = append(*c, strings.TrimSpace(v)); return nil }
+func (c *commandList) String() string {
+	return strings.Join(*c, ", ")
+}
+
+func (c *commandList) Set(v string) error {
+	*c = append(*c, strings.TrimSpace(v))
+	return nil
+}
 
 // removeOpenCode takes OpenCode out of the configuration at cfgPath.
 func removeOpenCode(name, cfgPath string, out io.Writer) error {
