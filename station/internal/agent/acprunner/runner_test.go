@@ -456,6 +456,18 @@ func TestRelayedSessionNeverHoldsTheToken(t *testing.T) {
 				t.Errorf("old %v: %s %s", old, name, p)
 			}
 		}
+		// Release comes a moment after Close has returned: the session ends once its process has ended, and the
+		// relay is released after that. Wait for it, at most 10 seconds.
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			mu.Lock()
+			n := released
+			mu.Unlock()
+			if n == 2 || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 		mu.Lock()
 		if strings.Join(got, ",") != "apple "+token+",apple "+token || released != 2 || strings.Join(bound, ",") != s.ID()+","+s.ID() {
 			t.Errorf("old %v: relayed %q, released %d, bound %q", old, got, released, bound)

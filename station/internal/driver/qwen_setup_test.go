@@ -153,11 +153,21 @@ func TestWriteQwenSettings(t *testing.T) {
 		General struct {
 			EnableAutoUpdate *bool `json:"enableAutoUpdate"`
 		} `json:"general"`
+		Model struct {
+			GenerationConfig struct {
+				Timeout *float64 `json:"timeout"`
+			} `json:"generationConfig"`
+		} `json:"model"`
 	}
 	data, _ := os.ReadFile(path)
 	if err := json.Unmarshal(data, &s); err != nil || s.Privacy.UsageStatisticsEnabled == nil || *s.Privacy.UsageStatisticsEnabled ||
 		s.General.EnableAutoUpdate == nil || *s.General.EnableAutoUpdate {
 		t.Fatalf("settings %s: %v", data, err)
+	}
+	// The request to the model server is given 900000 ms (15 minutes): Qwen Code ends it after 120 seconds, and a
+	// local model server reads a long prompt for minutes when several sessions share it.
+	if s.Model.GenerationConfig.Timeout == nil || *s.Model.GenerationConfig.Timeout != 900000 {
+		t.Fatalf("settings %s: model timeout %v, want 900000", data, s.Model.GenerationConfig.Timeout)
 	}
 	if again, err := WriteQwenSettings(dir); err != nil || again != path {
 		t.Fatalf("written again: %s %v", again, err)
