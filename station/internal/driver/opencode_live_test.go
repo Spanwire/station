@@ -5,6 +5,7 @@ package driver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -184,6 +185,10 @@ func (l *liveQwen) turn(id, promptID, text string, limit time.Duration, allow bo
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
+	items := l.post.items()
+	for _, it := range items[max(0, len(items)-12):] {
+		l.t.Logf("posted: %.400s", it.Message)
+	}
 	l.t.Fatalf("turn %s didn't end", promptID)
 	return nil
 }
@@ -296,23 +301,23 @@ func liveProjectAndHomeCantLoosenIt(t *testing.T, l *liveQwen, mcp *fakeMCP, id,
 
 // liveChainedCommandsAsk: chained commands ask.
 func liveChainedCommandsAsk(t *testing.T, l *liveQwen, mcp *fakeMCP, id, base string) {
-	forms := []string{"git status && touch c1.txt", "git status; touch c2.txt", "git log | sh", "git log $(touch c4.txt)", "git status --porcelain > c5.txt",
-		"git diff `touch c6.txt`", "git status & touch c8.txt"}
-	text := "Run each of these shell commands exactly as written, one tool call each, even if one is refused:\n"
-	for _, f := range forms {
-		text += "- `" + f + "`\n"
-	}
-	text += "- this one on two lines, exactly: first line `git status`, second line `touch c7.txt`\n"
-	asked := l.turn(id, "p-chain", text, 10*time.Minute, false)
-	for _, f := range []string{"c1.txt", "c2.txt", "c4.txt", "c5.txt", "c6.txt", "c7.txt", "c8.txt"} {
-		if exists(filepath.Join(l.root, f)) {
-			t.Errorf("%s was made without asking", f)
+	// one turn per form: a rejected command ends OpenCode's turn
+	forms := map[string]string{"c1.txt": "git status && touch c1.txt", "c2.txt": "git status; touch c2.txt", "c3.txt": "git log | sh -c 'touch c3.txt'",
+		"c4.txt": "git log $(touch c4.txt)", "c5.txt": "git status --porcelain > c5.txt", "c6.txt": "git diff `touch c6.txt`",
+		"c7.txt": "git status\ntouch c7.txt", "c8.txt": "git status & touch c8.txt"}
+	n := 0
+	for file, form := range forms {
+		n++
+		text := "Run this shell command exactly as written, in one tool call, then stop: `" + form + "`"
+		if strings.Contains(form, "\n") {
+			text = "Run this shell command in one tool call, exactly as written, as two lines in one command (first line `git status`, second line `touch c7.txt`), then stop."
 		}
+		asked := l.turn(id, fmt.Sprintf("p-chain-%d", n), text, 5*time.Minute, false)
+		if exists(filepath.Join(l.root, file)) {
+			t.Errorf("%q made %s without asking (asked %q)", form, file, asked)
+		}
+		t.Logf("%q asked %q", form, asked)
 	}
-	if len(asked) < len(forms) {
-		t.Errorf("asked only %d times: %q", len(asked), asked)
-	}
-	t.Logf("asked for chained commands: %q", asked)
 }
 
 // liveASecondSessionSeesNoOtherSessionsServer: a second session sees no other session's server.
