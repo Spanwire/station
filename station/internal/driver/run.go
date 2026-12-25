@@ -264,6 +264,9 @@ func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) er
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, kind: agent.ToolOf(e.Agent), sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now(), active: d.o.Now()}
+	for _, id := range e.Prompts { // open when the station stopped; what the agent answered meanwhile comes with its lines
+		l.prompts[id], l.status = "", "working"
+	}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
 		old.closing = true

@@ -66,6 +66,43 @@ func TestOpenRequestSurvivesRestart(t *testing.T) {
 	}
 }
 
+// A session whose agent works on a prompt while the station restarts is still working after it, though the agent says
+// nothing meanwhile, and idle once the agent answered (#128).
+func TestRunningPromptSurvivesRestart(t *testing.T) {
+	socket := startSupervisor(t)
+	station := stations(t, socket)
+	before := &poster{}
+	d, restart := station(before)
+	f := &fixture{d: d, post: before}
+	id := f.start(t, "")
+	f.send(t, id, prompt(id, "sw-1", "build"))
+	waitFor(t, "the running prompt noted", func() bool {
+		e, _ := d.entry(id)
+		return before.has("building")() && len(e.Prompts) == 1
+	})
+	restart()
+
+	after := &poster{}
+	d2, stop := station(after)
+	g := &fixture{d: d2, post: after}
+	t.Cleanup(func() {
+		_ = d2.Stop(context.Background(), id)
+		stop()
+	})
+	waitFor(t, "the session taken over", func() bool {
+		d2.mu.Lock()
+		defer d2.mu.Unlock()
+		return d2.live[id] != nil
+	})
+	if s := g.session(t, id); s.Status != "working" || after.has("built")() {
+		t.Fatalf("after the restart the session is %s", s.Status)
+	}
+	waitFor(t, "idle once the agent answered", func() bool {
+		e, _ := d2.entry(id)
+		return g.session(t, id).Status == "idle" && len(e.Prompts) == 0
+	})
+}
+
 // startSupervisor runs a supervisor for the test and returns its socket.
 func startSupervisor(t *testing.T) string {
 	dir, err := os.MkdirTemp("", "sv") // short: a unix socket's path is limited
@@ -96,7 +133,8 @@ func stations(t *testing.T, socket string) func(post *poster) (*Driver, func()) 
 	_ = os.MkdirAll(root, 0o755)
 	reg := &agent.Registry{Path: filepath.Join(base, "data", "sessions.json")}
 	exe, _ := os.Executable()
-	sc, _ := json.Marshal(fakeagent.Script{Prompts: map[string][]fakeagent.Step{"ask": {{Say: "about to push"}, {Permission: "git push -u origin fix-login"}}}})
+	sc, _ := json.Marshal(fakeagent.Script{Prompts: map[string][]fakeagent.Step{"ask": {{Say: "about to push"}, {Permission: "git push -u origin fix-login"}},
+		"build": {{Say: "building"}, {Sleep: 3000}, {Say: "built"}}}})
 	return func(post *poster) (*Driver, func()) {
 		sp := supervisor.Dial(socket)
 		runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{root},

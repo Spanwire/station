@@ -56,7 +56,7 @@ func (d *Driver) ended(id string, l *live) {
 			e.Origin, e.Branch = origin, branch
 		}
 		e.Seq, e.LineSeq, e.Mode, e.Model = seq, 0, mode, model
-		e.ProcKey = ""
+		e.ProcKey, e.Prompts = "", nil
 	}); err != nil && !errors.Is(err, agent.ErrNoEntry) {
 		d.o.Log.Error("driven session: saving its end", "session", id, "error", err)
 	}

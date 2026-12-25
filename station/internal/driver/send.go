@@ -225,7 +225,7 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	}
 	again := d.takeUnanswered(e.SessionID)
 	e, err = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
-		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey, e.LineSeq = false, "", nil, sess.ProcKey(), 0
+		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey, e.LineSeq, e.Prompts = false, "", nil, sess.ProcKey(), 0, nil
 		e.ContinuesFrom = "" // Spanwire moved the agent over with this token
 		e.Gen = max(e.Gen, 1) + 1
 	})

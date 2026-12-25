@@ -62,7 +62,8 @@ type queued struct {
 	mark      bool  // a mark, not a message: once what came before is posted, the session stands at lineSeq, seqAt
 	lineSeq   int64 // the last process line handled whole
 	seqAt     int64
-	gen       int64 // of the process the line came from
+	gen       int64    // of the process the line came from
+	prompts   []string // the prompts still open there
 }
 
 // Replay posts again what the session said after afterSeq, as far as the station still keeps it, in batches of at
@@ -255,17 +256,20 @@ func (d *Driver) Listed(ids []string) {
 
 // persist notes per session the last line handled whole and its seq, so a restarted station attaches there.
 func (d *Driver) persist(taken []queued) {
-	type mark struct{ line, seq, gen int64 }
+	type mark struct {
+		line, seq, gen int64
+		prompts        []string
+	}
 	marks := map[string]mark{}
 	for _, q := range taken {
 		if q.mark {
-			marks[q.sessionID] = mark{q.lineSeq, q.seqAt, q.gen}
+			marks[q.sessionID] = mark{q.lineSeq, q.seqAt, q.gen, q.prompts}
 		}
 	}
 	for id, m := range marks {
 		_, err := d.o.Registry.Update(id, func(e *agent.Entry) {
 			if !e.Stopped && max(e.Gen, 1) == m.gen { // not a mark of a process the session has since left
-				e.LineSeq, e.Seq = m.line, m.seq
+				e.LineSeq, e.Seq, e.Prompts = m.line, m.seq, m.prompts
 			}
 		})
 		if err != nil && !errors.Is(err, agent.ErrNoEntry) {
