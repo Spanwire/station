@@ -2,6 +2,8 @@ package driver
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
@@ -84,9 +86,12 @@ func (d *Driver) repinned(id string, l *live, it agent.Item) {
 func (d *Driver) mark(id string, l *live, it agent.Item) {
 	if it.Last && it.Seq > 0 {
 		l.lineSeq = it.Seq
-		d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: it.Seq, seqAt: l.seq, gen: l.gen})
+		d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: it.Seq, seqAt: l.seq, gen: l.gen, prompts: l.openPrompts()})
 	}
 }
+
+// openPrompts are the ids of the prompts the agent still works on. With d.mu held.
+func (l *live) openPrompts() []string { return slices.Sorted(maps.Keys(l.prompts)) }
 
 // relay passes a message of the agent through the filter to Spanwire; it returns the line to pin when the message
 // is a request that stays open. With d.mu held.

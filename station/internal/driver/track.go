@@ -153,6 +153,6 @@ func (d *Driver) sent(id string, l *live, m acp.Message, text string) {
 	l.prompts[acp.IDKey(m.ID)] = text
 	d.enqueue(id, l, chunk)
 	// the words count in the seq kept: a restart must not give the next message their seq
-	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen})
+	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen, prompts: l.openPrompts()})
 	d.status(l)
 }

@@ -41,6 +41,9 @@ type Entry struct {
 	ProcKey string `json:"procKey,omitempty"`
 	LineSeq int64  `json:"lineSeq,omitempty"`
 	Seq     int64  `json:"seq,omitempty"`
+	// Prompts are the ids of the prompts the agent still works on at LineSeq: a restarted station knows by them that
+	// the session works, as nothing the agent says of a running command does.
+	Prompts []string `json:"prompts,omitempty"`
 	// Gen counts the session's processes (1 for the first, one more per resume): the agent numbers its requests
 	// afresh in each, so the station prefixes their ids with it.
 	Gen int64 `json:"gen,omitempty"`
