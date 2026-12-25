@@ -15,6 +15,8 @@ brew install spanwire/tap/station            # Mac; on Debian and Ubuntu: sudo a
 station install --url https://spanwire.example.org --start-dir ~/work   # prints a code to approve in Spanwire
 ```
 
+A set-up tool such as Ansible gives a station its agent on a local model (OpenCode, Qwen Code) in a file only root can write: `station --help`, under `station agent`, and [ADR 0037](docs/adr/0037-the-machines-administrator-sets-agents-in-a-file-only-root-writes.md).
+
 How pairing works (and `STATION_TOKEN` for unattended installs), the apt repository, several stations on one machine, updating and removing a station: **https://docs.spanwire.app/stations/**. `station --help` lists every command.
 
 ## Development

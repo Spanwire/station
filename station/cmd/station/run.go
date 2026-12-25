@@ -32,6 +32,10 @@ func runCmd(args []string) error {
 	if cfg.Unencrypted() {
 		log.Warn("Spanwire is reached over plain http (--allow-http): the station token travels unencrypted on the local network; switch to https", "spanwire", cfg.URL)
 	}
+	logAdminAgents(*name, log)
+	if cfg, err = withAdminAgents(cfg, *name); err != nil {
+		log.Error("agents", "err", err)
+	}
 	sp, err := spec(*name, *cfgPath, cfg)
 	if err != nil {
 		return err

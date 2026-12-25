@@ -65,6 +65,7 @@ type Config struct {
 	// since whoever sets the model server's address decides where the sessions' code is sent (V13).
 	QwenCode *QwenCode `json:"qwenCode,omitempty"`
 	// OpenCode, when set, offers OpenCode for driven sessions (ADR 0036), on this machine only, as QwenCode.
+	// The administrator's file (AdminAgents) replaces either, when it names it.
 	OpenCode *OpenCode `json:"openCode,omitempty"`
 }
 

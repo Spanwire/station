@@ -98,7 +98,14 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         your own OpenCode settings are not read. A session starts in mode work: edits in its folder
         and ordinary commands (git, gh reading and draft pull requests, tests, linters, builds) run
         without asking, everything else asks; --allow-command adds a command to that list. Tests and
-        builds run the project's own code. station install again drops it: run this again after it
+        builds run the project's own code
+        For a set-up tool (Ansible), without a person: root writes the agents of one station to
+        /etc/spanwire-station-agents/<uid>/<name>.json (config.json for the default station), <uid> being the
+        id of the user the station runs as, and the station is restarted:
+          {"openCode": {"command": "/usr/local/bin/opencode", "baseUrl": "http://127.0.0.1:8090/v1", "model": "<model>"}}
+        with "apiKey" and "allowCommands" if wanted, and "qwenCode" likewise. An agent in it replaces the one
+        set here. Only root may be able to write the file and the folders above it, none of them a link, and
+        the station's user must be able to read it; otherwise the station runs Claude Code only and logs why
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
   station acp [--url <spanwire url>] [--token-file <file>]
@@ -249,6 +256,7 @@ func install(args []string, out io.Writer) error {
 	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath, out); err != nil {
 		return err
 	}
+	keepAgents(&cfg, *cfgPath, out)
 	if *qwenURL != "" || *qwenModel != "" || *qwenCmd != "" {
 		if cfg.QwenCode, err = qwenSetting(*qwenCmd, *qwenURL, *qwenModel, os.Getenv(QwenKeyEnv), exec.LookPath); err != nil {
 			return err
@@ -276,6 +284,17 @@ func install(args []string, out io.Writer) error {
 	firstContact(cfg, out)
 
 	return startServices(*name, *cfgPath, cfg, out)
+}
+
+// keepAgents gives cfg the agents of the configuration it replaces, so installing again doesn't drop them.
+func keepAgents(cfg *config.Config, cfgPath string, out io.Writer) {
+	old, err := config.Load(cfgPath, home())
+	switch {
+	case err == nil:
+		cfg.QwenCode, cfg.OpenCode = old.QwenCode, old.OpenCode
+	case !errors.Is(err, os.ErrNotExist):
+		fmt.Fprintf(out, "warning: the configuration before can't be read, so its agents are not kept: %v\n", err)
+	}
 }
 
 // claudeSetup finds the Claude Code this station runs and its configuration folder, and puts its folder on the
@@ -487,7 +506,7 @@ func sessionsCmd(args []string) error {
 
 func snapshotCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
-	_, cfgPath, resolve := instanceFlags(fs, "the configuration file; without one, defaults and the flags below")
+	name, cfgPath, resolve := instanceFlags(fs, "the configuration file; without one, defaults and the flags below")
 	startDir := fs.String("start-dir", "", "the start folder, when there is no configuration")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -502,6 +521,9 @@ func snapshotCmd(args []string, out io.Writer) error {
 		cfg = cfg.WithDefaults(home())
 	} else if err != nil {
 		return err
+	}
+	if cfg, err = withAdminAgents(cfg, *name); err != nil {
+		fmt.Fprintln(os.Stderr, "warning:", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
