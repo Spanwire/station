@@ -201,7 +201,7 @@ func TestInstall_PresenceOnly(t *testing.T) {
 }
 
 // --approve is saved, so installing again (a new boundary, a new token) can't drop it and hand a session its
-// agent's token unasked (ADR 0024); without it approve is off, and install says so when it was on.
+// agent's token unasked (ADR 0024); without it approve stays, and install says so when it goes.
 func TestInstall_Approve(t *testing.T) {
 	useFakeServices(t)
 	can := config.CanApprove
@@ -225,15 +225,14 @@ func TestInstall_Approve(t *testing.T) {
 	if cfg, _ = config.Load(f.cfgPath, os.Getenv("HOME")); !cfg.Approve {
 		t.Fatal("approve not kept on second install")
 	}
-	if strings.Contains(out.String(), "warning: approve was on and is now off") {
-		t.Errorf("approve was kept but warned about turning it off:\n%s", out.String())
+	if strings.Contains(out.String(), "approve was on") {
+		t.Errorf("warned though approve was kept:\n%s", out.String())
 	}
-	out.Reset()
-	if err := install(append(f.args, "--boundary", "presence"), &out); err != nil {
+	if err := install(append(f.args, "--approve=false"), &out); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), "approve was on") {
-		t.Errorf("warned though approve was already off:\n%s", out.String())
+	if !strings.Contains(out.String(), "warning: approve was on and is now off") {
+		t.Errorf("turning approve off said nothing:\n%s", out.String())
 	}
 	config.CanApprove = false
 	if err := install(append(f.args, "--boundary", "presence", "--approve"), &out); err == nil {
@@ -587,15 +586,12 @@ func TestRunLeavesTheSessionsServiceAlone(t *testing.T) {
 	}
 }
 
-// The fix names install with the instance and sudo where it was installed as root, and where the token is.
+// The fix names install with the instance, and sudo where it was installed as root.
 func TestInstallAgainFix(t *testing.T) {
-	got := installAgainFix(service.Spec{Instance: "work", Root: true, ConfigPath: "/etc/spanwire-station/work.json"})
-	for _, want := range []string{"sudo station install --name work again", "--token -", "/etc/spanwire-station/work.json"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("%q lacks %q", got, want)
-		}
+	if got := installAgainFix(service.Spec{Instance: "work", Root: true}); got != "run sudo station install --name work again" {
+		t.Errorf("fix: %s", got)
 	}
-	if got := installAgainFix(service.Spec{ConfigPath: "c.json"}); !strings.HasPrefix(got, "run station install again") {
+	if got := installAgainFix(service.Spec{}); got != "run station install again" {
 		t.Errorf("%q", got)
 	}
 }
