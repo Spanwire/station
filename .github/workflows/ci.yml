@@ -93,6 +93,7 @@ jobs:
         with:
           path: station/coverage.out
           key: coverage-unit-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: coverage-unit-${{ github.run_id }}- # an earlier attempt's, when only the failed jobs ran again
           fail-on-cache-miss: true
       - id: macos
         if: ${{ !cancelled() && needs.macos-door.result == 'success' }}
@@ -100,6 +101,7 @@ jobs:
         with:
           path: station/coverage-macos.out
           key: coverage-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: coverage-macos-${{ github.run_id }}- # an earlier attempt's, when only the failed jobs ran again
           enableCrossOsArchive: true
           fail-on-cache-miss: true
       # Each upload only after its own restore: a cache miss fails the job and is the first error in its log.
