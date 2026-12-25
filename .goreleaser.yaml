@@ -71,6 +71,12 @@ nfpms:
         dst: /usr/share/doc/spanwire-station/copyright
         file_info:
           mode: 0644
+      # An update must not end the running sessions (#123); the file does nothing where needrestart isn't installed.
+      - src: packaging/needrestart.conf
+        dst: /etc/needrestart/conf.d/spanwire-station.conf
+        type: config
+        file_info:
+          mode: 0644
       # ADR 0078's one CLI: the same binary answers as spanwire (spanwire acp, spanwire station …).
       - src: /usr/bin/station
         dst: /usr/bin/spanwire
