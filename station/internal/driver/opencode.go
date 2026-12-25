@@ -28,6 +28,9 @@ type OpenCode struct {
 	DataDir string
 	// Env is its environment besides OpenCode's own: the sessions' marker and PATH, without CLAUDE_CONFIG_DIR.
 	Env []string
+	// Context is how many tokens a session may fill, as withContext found it; 0: the model server doesn't say, and
+	// OpenCode never compacts on its own.
+	Context int
 }
 
 // OpenCodeMinVersion is the OpenCode its safeguards were checked with (ADR 0036): 2.x reads another configuration
@@ -106,6 +109,10 @@ func rule(action, resource, effect string) openCodeRule {
 // isn't allowed asks, reading runs, Code Mode is off (execute denied: its script could reach OpenCode's own tools,
 // and MCP tools are listed directly), and Spanwire's tools run without asking.
 func openCodeConfig(o OpenCode) map[string]any {
+	model := map[string]any{"name": o.Model}
+	if o.Context > 0 {
+		model["limit"] = map[string]int{"context": o.Context, "output": min(openCodeOutput, o.Context/4)}
+	}
 	base := []openCodeRule{rule("*", "*", "ask"), rule("read", "*", "allow"), rule("glob", "*", "allow"), rule("grep", "*", "allow"),
 		rule("execute", "*", "deny"), rule("subagent", "*", "deny"), rule(MCPToolsAction, "*", "allow")}
 	edit := []openCodeRule{rule("edit", "*", "allow")}
@@ -143,7 +150,7 @@ func openCodeConfig(o OpenCode) map[string]any {
 		"providers": map[string]any{OpenCodeProvider: map[string]any{
 			"name": "Station", "package": "@opencode/ai/providers/openai-compatible",
 			"settings": map[string]any{"baseURL": o.BaseURL, "apiKey": "{env:" + OpenCodeKeyEnv + "}"},
-			"models":   map[string]any{o.Model: map[string]any{"name": o.Model}},
+			"models":   map[string]any{o.Model: model},
 		}},
 		"model":         OpenCodeModel(o.Model),
 		"share":         "disabled",

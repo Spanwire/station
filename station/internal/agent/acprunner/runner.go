@@ -28,7 +28,9 @@ type Config struct {
 	Command []string // the agent: node and the adapter's entry script, or qwen and its flags
 	Claude  string   // the Claude Code command, passed as CLAUDE_CODE_EXECUTABLE
 	Env     []string // more environment: CLAUDE_CONFIG_DIR, PATH
-	Roots   []string // folders a session may work in, or below
+	// StartEnv, when set, gives the environment at every start and resume, in place of Env.
+	StartEnv func(ctx context.Context) []string
+	Roots    []string // folders a session may work in, or below
 	// LiveRoots, when set, are the roots as they hold now (station folder add, ADR 0025), in place of Roots.
 	LiveRoots   *agent.Roots
 	AllowBypass bool
@@ -132,8 +134,11 @@ func (r *runner) deliveryFor(ctx context.Context, mcp *wire.SessionMCP) delivery
 	return d
 }
 
-func (r *runner) env(d delivery) []string {
+func (r *runner) env(ctx context.Context, d delivery) []string {
 	env := append([]string{}, r.cfg.Env...)
+	if r.cfg.StartEnv != nil {
+		env = r.cfg.StartEnv(ctx)
+	}
 	if r.claude() && r.cfg.Claude != "" {
 		env = append(env, "CLAUDE_CODE_EXECUTABLE="+r.cfg.Claude)
 	}
@@ -203,7 +208,7 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 // to open is closed again. rel is bound to the session's id once it opened, and released once the session has ended,
 // or failed to start.
 func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, rel Relayed, handshake func(*session) error) (agent.Session, error) {
-	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: r.env(d)})
+	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: r.env(ctx, d)})
 	if err != nil {
 		rel.release()
 		return nil, err
