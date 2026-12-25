@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -30,6 +31,9 @@ func fileSays(t *testing.T, a config.Managed, err error) {
 func openCodeAt(model string) *config.OpenCode {
 	return &config.OpenCode{QwenCode: config.QwenCode{Command: "/opt/opencode", BaseURL: "http://127.0.0.1:8090/v1", Model: model, APIKey: "sk-secret"}}
 }
+
+// realReadManaged is what the station runs with.
+var realReadManaged = readManaged
 
 // No test reads a file of the machine it runs on.
 func init() {
@@ -228,5 +232,30 @@ func TestInstallAgainKeepsAgents(t *testing.T) {
 	}
 	if err := keepBefore(&cfg, f.cfgPath, &out); err != nil || !strings.Contains(out.String(), "not kept") {
 		t.Fatal(out.String())
+	}
+}
+
+// The station reads the file of the user it runs as and of its own name; without one nothing is set.
+func TestReadManagedIsThisStations(t *testing.T) {
+	m, path, err := realReadManaged("no-such-station-of-a-test")
+	if err != nil || path != config.ManagedPath(os.Getuid(), "no-such-station-of-a-test") || m.Folders != nil || m.OpenCode != nil || m.QwenCode != nil {
+		t.Fatalf("%+v %s %v", m, path, err)
+	}
+}
+
+// station snapshot prints the station's sessions as JSON, also when the administrator's file can't be used.
+func TestSnapshotWithManaged(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	var out strings.Builder
+	if err := install(f.args, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, fileErr := range []error{nil, errors.New("must belong to root")} {
+		fileSays(t, config.Managed{Folders: []string{"/srv/work"}}, fileErr)
+		out.Reset()
+		if err := snapshotCmd([]string{"--config", f.cfgPath}, &out); err != nil || !json.Valid([]byte(out.String())) || !strings.Contains(out.String(), `"startDir"`) {
+			t.Fatalf("file error %v: %v\n%s", fileErr, err, out.String())
+		}
 	}
 }
