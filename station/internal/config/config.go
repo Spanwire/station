@@ -63,7 +63,7 @@ type Config struct {
 	// selection "none" (ADR 0020).
 	KeepPlugins []string `json:"keepPlugins,omitempty"`
 	// QwenCode, when set, offers Qwen Code as a second agent for driven sessions (ADR 0035). Set on this machine
-	// only (station install --qwen-code-url, station agent qwen-code): no command from Spanwire sets or changes it,
+	// only (station agent qwen-code): no command from Spanwire sets or changes it,
 	// since whoever sets the model server's address decides where the sessions' code is sent (V13).
 	QwenCode *QwenCode `json:"qwenCode,omitempty"`
 	// OpenCode, when set, offers OpenCode for driven sessions (ADR 0036), on this machine only, as QwenCode.
