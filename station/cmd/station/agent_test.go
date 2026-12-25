@@ -117,3 +117,44 @@ func TestAgentCommands(t *testing.T) {
 		}
 	}
 }
+
+// station agent opencode asks the person once, naming the commands it lets run, and writes the setting with the key
+// from STATION_OPENCODE_API_KEY only; list shows it without the key; --off removes it; qwen-code takes no commands.
+func TestAgentOpenCode(t *testing.T) {
+	folderHome(t)
+	oc := filepath.Join(t.TempDir(), "opencode")
+	if err := os.WriteFile(oc, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(OpenCodeKeyEnv, "sk-secret")
+	asked := agreeAgent(t, true, false)
+	out, err := runAgent("opencode", "--name", "work", "--url", "http://127.0.0.1:8090/v1", "--model", "m", "--command", oc, "--allow-command", "make check")
+	if err != nil || !strings.Contains(out, "set up OpenCode") {
+		t.Fatalf("%v %s", err, out)
+	}
+	if len(*asked) != 1 || !strings.Contains((*asked)[0], "make check") || strings.Contains((*asked)[0], "sk-secret") {
+		t.Fatalf("asked %v", *asked)
+	}
+	cfgOf := func() *config.OpenCode {
+		c, err := config.Load(config.PathFor(root(), os.Getenv("HOME"), "work"), os.Getenv("HOME"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.OpenCode
+	}
+	if o := cfgOf(); o == nil || o.Command != oc || o.APIKey != "sk-secret" || len(o.AllowCommands) != 1 {
+		t.Fatalf("%+v", o)
+	}
+	if out, _ := runAgent("list", "--name", "work"); !strings.Contains(out, "opencode\t"+oc+"\thttp://127.0.0.1:8090/v1\tm\tmake check\n") || strings.Contains(out, "sk-secret") {
+		t.Fatalf("list: %s", out)
+	}
+	if _, err := runAgent("opencode", "--name", "work", "--url", "http://h/v1", "--model", "m", "--command", oc, "--allow-command", "a && b"); err == nil {
+		t.Fatal("a chained command accepted")
+	}
+	if _, err := runAgent("qwen-code", "--name", "work", "--url", "http://h/v1", "--model", "m", "--allow-command", "make"); err == nil {
+		t.Fatal("qwen-code took --allow-command")
+	}
+	if out, err := runAgent("opencode", "--name", "work", "--off"); err != nil || !strings.Contains(out, "removed OpenCode") || cfgOf() != nil {
+		t.Fatalf("off: %v %s", err, out)
+	}
+}

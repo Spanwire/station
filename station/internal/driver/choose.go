@@ -44,6 +44,8 @@ type RunnerConfig struct {
 	Relay func(name string, m wire.SessionMCP) (acprunner.Stdio, acprunner.Relayed)
 	// Qwen, when set, offers Qwen Code as a second agent (ADR 0035), from the station's configuration only.
 	Qwen *Qwen
+	// OpenCode, when set, offers OpenCode (ADR 0036), from the station's configuration only.
+	OpenCode *OpenCode
 }
 
 // Qwen is how Qwen Code runs: its command and the model server it asks, set on the machine only (V13).
@@ -185,7 +187,8 @@ func qwenEnv(env []string, q Qwen) []string {
 	return out
 }
 
-// Agents builds the stream-json runner, and Qwen Code's when the config sets it (under the key agent.QwenCode), and
+// Agents builds the stream-json runner, and Qwen Code's and OpenCode's when the config sets them (under their kinds'
+// ids), and
 // says which runner new Claude Code sessions start with: stream-json when the config sets it, else "installing"
 // until InstallACP is done and the driver is told with UseRunner. A session keeps the runner it started with.
 func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, chosen, reason string) {
@@ -196,6 +199,11 @@ func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, 
 	if q := cfg.Qwen; q != nil {
 		agents[agent.QwenCode] = acprunner.New(acprunner.Config{Tool: agent.QwenCode, Command: append([]string{q.Command}, QwenArgs...), Env: qwenEnv(q.Env, *q),
 			Roots: cfg.Roots, LiveRoots: cfg.LiveRoots, AllowBypass: cfg.AllowBypass, Version: cfg.Version, Relay: cfg.Relay}, sp)
+	}
+	if o := cfg.OpenCode; o != nil {
+		agents[agent.OpenCode] = acprunner.New(acprunner.Config{Tool: agent.OpenCode, Command: append([]string{o.Command}, OpenCodeArgs...), Env: openCodeEnv(*o),
+			Roots: cfg.Roots, LiveRoots: cfg.LiveRoots, AllowBypass: cfg.AllowBypass, Version: cfg.Version, Relay: cfg.Relay,
+			ModeOption: "mode", Modes: agent.OpenCodeModes}, sp)
 	}
 	if cfg.Runner == RunnerStreamJSON {
 		return agents, RunnerStreamJSON, "stream-json is set in the station's config"

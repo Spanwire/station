@@ -135,3 +135,15 @@ func TestKeptOnMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Another agent than Claude Code gets the sessions' marker and the station's PATH, never Claude Code's configuration
+// folder.
+func TestOtherAgentEnv(t *testing.T) {
+	env := otherAgentEnv(config.Config{Path: "/opt/bin:/usr/bin", ClaudeConfigDir: "/home/you/.claude-work"})
+	if len(env) != 2 || env[0] != config.SessionEnv+"=1" || env[1] != "PATH=/opt/bin:/usr/bin" {
+		t.Fatalf("%v", env)
+	}
+	if env := otherAgentEnv(config.Config{}); len(env) != 1 {
+		t.Fatalf("without a PATH: %v", env)
+	}
+}

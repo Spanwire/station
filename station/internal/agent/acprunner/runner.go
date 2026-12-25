@@ -37,6 +37,10 @@ type Config struct {
 	// ClaudeVersion reads Claude's version at every start and resume; below claude.MinStdinDelivery the session's MCP
 	// servers and settings go as flags (ADR 0023). Nil: never read, always over stdin.
 	ClaudeVersion func(ctx context.Context) (string, error)
+	// ModeOption, when set, is the config option that holds the agent's mode, for an agent that offers no ACP modes
+	// (OpenCode's "mode", ADR 0036); Modes are then the modes the station gives it.
+	ModeOption string
+	Modes      []string
 	// Relay, on a station that approves what its sessions send (ADR 0024), keeps a session's token and gives the
 	// session a stdio server in place of Spanwire's; the session's id is bound to it once known, and it is released
 	// when the session ends. Nil: the session reaches Spanwire itself.
@@ -174,17 +178,24 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 	servers, rel := r.servers(spec.AgentName, spec.MCP, &d)
 	return r.launch(ctx, "new-"+randomHex(8), "", dir, d, rel, func(s *session) error {
 		var res struct {
-			SessionID string     `json:"sessionId"`
-			Modes     *modeState `json:"modes"`
+			SessionID     string         `json:"sessionId"`
+			Modes         *modeState     `json:"modes"`
+			ConfigOptions []configOption `json:"configOptions"`
 		}
 		if err := s.call(ctx, "session/new", r.sessionParams(map[string]any{"cwd": dir, "mcpServers": servers}, d, spec.Settings), &res); err != nil {
 			return err
 		}
-		if !agent.ValidSessionID(res.SessionID) {
-			return fmt.Errorf("the adapter answered session/new with the session id %q", res.SessionID)
+		id := res.SessionID
+		if !agent.ValidSessionID(id) {
+			if !agent.ValidAgentSessionID(id) {
+				return fmt.Errorf("the adapter answered session/new with the session id %q", res.SessionID)
+			}
+			s.MapAgentSessionID(id)
+			id = agent.NewSessionID() // Spanwire knows sessions by UUID (agent.Mapped)
 		}
-		s.setID(res.SessionID, res.Modes)
-		return s.settle(ctx, spec.Mode, spec.Model, spec.RemoteControl, res.Modes)
+		modes := r.modesOf(res.Modes, res.ConfigOptions)
+		s.setID(id, modes)
+		return s.settle(ctx, spec.Mode, spec.Model, spec.RemoteControl, modes)
 	})
 }
 
@@ -198,7 +209,7 @@ func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, re
 		return nil, err
 	}
 	s := newSessionEnding(proc, key, id, rel.release)
-	s.claude = r.claude()
+	s.claude, s.modeOption = r.claude(), r.cfg.ModeOption
 	err = s.initialize(ctx, r.cfg.Version)
 	if err == nil {
 		err = handshake(s)
@@ -213,7 +224,7 @@ func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, re
 
 func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Session, error) {
 	spec.Mode = mode(spec.Mode)
-	if !agent.ValidSessionID(spec.SessionID) {
+	if !agent.ValidSessionID(spec.SessionID) || (spec.AgentSessionID != "" && !agent.ValidAgentSessionID(spec.AgentSessionID)) {
 		return nil, fmt.Errorf("%q is not a session id", spec.SessionID)
 	}
 	dir, err := r.check(spec.Folder, spec.Mode, spec.MCP)
@@ -224,14 +235,21 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 	servers, rel := r.servers(spec.AgentName, spec.MCP, &d)
 	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, d, rel, func(s *session) error {
 		var res struct {
-			Modes *modeState `json:"modes"`
+			Modes         *modeState     `json:"modes"`
+			ConfigOptions []configOption `json:"configOptions"`
 		}
-		params := r.sessionParams(map[string]any{"sessionId": spec.SessionID, "cwd": dir, "mcpServers": servers}, d, spec.Settings)
+		agentID := spec.SessionID
+		if spec.AgentSessionID != "" {
+			agentID = spec.AgentSessionID
+			s.MapAgentSessionID(agentID)
+		}
+		params := r.sessionParams(map[string]any{"sessionId": agentID, "cwd": dir, "mcpServers": servers}, d, spec.Settings)
 		if err := s.call(ctx, "session/resume", params, &res); err != nil {
 			return err
 		}
-		s.setID(spec.SessionID, res.Modes)
-		return s.settle(ctx, spec.Mode, spec.Model, spec.RemoteControl, res.Modes)
+		modes := r.modesOf(res.Modes, res.ConfigOptions)
+		s.setID(spec.SessionID, modes)
+		return s.settle(ctx, spec.Mode, spec.Model, spec.RemoteControl, modes)
 	})
 }
 
@@ -241,7 +259,10 @@ func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq
 		return nil, err
 	}
 	s := newSession(proc, procKey, sessionID)
-	s.claude = r.claude()
+	s.claude, s.modeOption = r.claude(), r.cfg.ModeOption
+	if r.cfg.ModeOption != "" {
+		s.setID(sessionID, r.optionModes(nil))
+	}
 	return s, nil
 }
 
@@ -308,6 +329,36 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// configOption is one of a session's config options, as session/new and session/resume answer them.
+type configOption struct {
+	ID           string `json:"id"`
+	CurrentValue string `json:"currentValue"`
+}
+
+// modesOf are a new or resumed session's modes: the agent's own, or for an agent whose mode is a config option
+// (ModeOption), the modes the station gives it with the option's value as the current one.
+func (r *runner) modesOf(modes *modeState, options []configOption) *modeState {
+	if r.cfg.ModeOption == "" {
+		return modes
+	}
+	return r.optionModes(options)
+}
+
+func (r *runner) optionModes(options []configOption) *modeState {
+	st := &modeState{}
+	for _, o := range options {
+		if o.ID == r.cfg.ModeOption {
+			st.CurrentModeID = o.CurrentValue
+		}
+	}
+	for _, m := range r.cfg.Modes {
+		st.AvailableModes = append(st.AvailableModes, struct {
+			ID string `json:"id"`
+		}{ID: m})
+	}
+	return st
 }
 
 type modeState struct {
