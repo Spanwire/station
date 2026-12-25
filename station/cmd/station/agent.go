@@ -22,7 +22,7 @@ import (
 	"github.com/Spanwire/station/station/internal/station"
 )
 
-// QwenKeyEnv holds the model server's key for station install and station agent qwen-code: never a flag, which
+// QwenKeyEnv holds the model server's key for station agent qwen-code: never a flag, which
 // other users of the machine could read in the process list.
 const QwenKeyEnv = "QWEN_CODE_API_KEY"
 
