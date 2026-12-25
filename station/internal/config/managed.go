@@ -117,10 +117,14 @@ func (f managedFiles) check(path string) error {
 	return nil
 }
 
-// WithManaged is c with what the administrator's file names in place of its own.
+// WithManaged is c with what the administrator's file names in place of its own. New sessions start in the file's first
+// folder: the configuration's start folder may lie outside them, where every start would be refused.
 func (c Config) WithManaged(a Managed) Config {
 	if a.Folders != nil {
 		c.Roots, c.ManagedFolders = a.Folders, true
+		if len(a.Folders) > 0 {
+			c.StartDir = a.Folders[0]
+		}
 	}
 	if a.QwenCode != nil {
 		c.QwenCode = a.QwenCode
