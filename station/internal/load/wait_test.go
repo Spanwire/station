@@ -143,3 +143,32 @@ func TestWaitIntervalsAndNeverTwoAtOnce(t *testing.T) {
 		t.Fatalf("%d requests at once", most.Load())
 	}
 }
+
+// Run measures at once and again once a measurement is due, and ends with its context.
+func TestWaitRunMeasuresAgainWhenDue(t *testing.T) {
+	asked := make(chan struct{}, 10)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asked <- struct{}{} }))
+	defer s.Close()
+	c := &clock{t: at}
+	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL, Model: "m"}}, Now: c.Now, Tick: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan struct{})
+	go func() { w.Run(ctx); close(ended) }()
+	next := func(what string, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Second):
+			t.Fatal(what)
+		}
+	}
+	next("nothing measured at the start", asked)
+	for w.Current("a") == nil { // the first is kept before the clock moves
+		time.Sleep(time.Millisecond)
+	}
+	c.add(WaitIdleEvery)
+	next("not measured again when due", asked)
+	cancel()
+	next("still running after its context ended", ended)
+}
