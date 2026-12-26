@@ -79,7 +79,7 @@ func TestManagedUnusable(t *testing.T) {
 	start := folderHome(t)
 	fileSays(t, config.Managed{}, errors.New("must belong to root"))
 	cfg, err := withManaged(config.Config{Claude: "claude", Roots: []string{start}, OpenCode: openCodeAt("own"), QwenCode: &config.QwenCode{}}, "work")
-	if err == nil || cfg.OpenCode != nil || cfg.QwenCode != nil || len(cfg.Roots) != 0 || !cfg.ManagedFolders || cfg.Claude != "claude" {
+	if err == nil || cfg.Tasks == nil || *cfg.Tasks.AtOnce != 0 || cfg.OpenCode != nil || cfg.QwenCode != nil || len(cfg.Roots) != 0 || !cfg.ManagedFolders || cfg.Claude != "claude" {
 		t.Fatalf("%v %+v", err, cfg)
 	}
 	if out, err := runFolder("list", "--name", "work"); err == nil || out != "" {
@@ -232,6 +232,30 @@ func TestInstallAgainKeepsAgents(t *testing.T) {
 	}
 	if err := keepBefore(&cfg, f.cfgPath, true, &out); err != nil || !strings.Contains(out.String(), "not kept") {
 		t.Fatal(out.String())
+	}
+}
+
+// Installing again keeps the owner's limits on tasks.
+func TestInstallAgainKeepsTasks(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	var out strings.Builder
+	if err := install(f.args, &out); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Tasks = &config.Tasks{Hours: "19:00-07:00"}
+	if err := config.Save(f.cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(f.args, &out); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = config.Load(f.cfgPath, os.Getenv("HOME")); err != nil || cfg.Tasks == nil || cfg.Tasks.Hours != "19:00-07:00" {
+		t.Fatalf("%v %+v", err, cfg.Tasks)
 	}
 }
 

@@ -58,6 +58,7 @@ func TestRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
+	cfg.Tasks = &config.Tasks{AtOnce: new(int)}
 	go func() { done <- Run(ctx, cfg, "", "", "v-test", slog.New(slog.NewTextHandler(&log, nil))) }()
 
 	select {
@@ -67,6 +68,10 @@ func TestRun(t *testing.T) {
 		}
 		if s.Station.DrivenStation == nil || s.Station.Runner != "stream-json" {
 			t.Fatalf("snapshot's driven sessions: %+v, want the runner stream-json", s.Station.DrivenStation)
+		}
+		// a connected station says for each agent whether it takes another task (ADR 0039): here its owner allows none
+		if a := s.Station.Agents[0]; a.Room == nil || a.Room.Free || a.Room.Reason == "" {
+			t.Fatalf("room %+v", a.Room)
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatalf("no snapshot reached Spanwire; log:\n%s", log.String())
