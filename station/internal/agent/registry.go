@@ -163,5 +163,5 @@ func (r *Registry) save(entries []Entry) error {
 	if err != nil {
 		return err
 	}
-	return WriteFile(r.Path, append(data, '\n'))
+	return WriteFile(r.Path, append(data, '\n'), 0o600)
 }

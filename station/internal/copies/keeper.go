@@ -143,7 +143,7 @@ func (k *Keeper) save() error {
 	}
 	data, err := json.MarshalIndent(k.kept, "", "  ")
 	if err == nil {
-		err = agent.WriteFile(k.o.File, append(data, '\n'))
+		err = agent.WriteFile(k.o.File, append(data, '\n'), 0o600)
 	}
 	if err != nil {
 		k.o.Log.Error("working copies: noting them", "error", err)

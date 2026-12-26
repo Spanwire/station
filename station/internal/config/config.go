@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -515,30 +516,11 @@ func Load(path, home string) (Config, error) {
 
 // Save writes the configuration with mode 0600 in a directory of mode 0700, replacing the file in one step.
 func Save(path string, c Config) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return agent.WriteFile(path, append(data, '\n'), 0o600)
 }
 
 // DefaultStopIdleAfterMinutes is how long a driven session may stay idle before the station stops it.

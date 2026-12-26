@@ -77,7 +77,7 @@ func write(dir string, p *Prompt) error {
 	if err != nil {
 		return err
 	}
-	return agent.WriteFile(filepath.Join(dir, p.file()), data)
+	return agent.WriteFile(filepath.Join(dir, p.file()), data, 0o600)
 }
 
 // Mark notes how a prompt stands now, on p and in its file.
