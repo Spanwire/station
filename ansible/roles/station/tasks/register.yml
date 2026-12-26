@@ -1,0 +1,29 @@
+# `station install` saves the station's configuration with its token and sets up its two services. The token goes in on stdin: a command
+# line shows in the process list. no_log hides the output with it, so a failure is told by a task of its own, without the token.
+- name: Keep the user's services running without a login
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ __station_user }}"]
+    creates: "/var/lib/systemd/linger/{{ __station_user }}"
+  become: true
+  become_user: root
+  when: ansible_facts.os_family != 'Darwin' and not __station_root
+
+- name: Register the station and install its service
+  ansible.builtin.command:
+    argv: >-
+      {{ [__station_program, 'install'] + __station_name_args
+      + ([] if __station_registered else
+      ['--url', station_url, '--start-dir', station_folders[0], '--claude', station_claude, '--token', '-']) }}
+    stdin: "{{ omit if __station_registered else station_token }}"
+  environment: "{{ __station_environment }}"
+  no_log: true
+  register: __station_install
+  changed_when: true
+  failed_when: false
+
+- name: Say why the station could not be installed
+  ansible.builtin.fail:
+    msg: "{{ (__station_install.stdout ~ '\n' ~ __station_install.stderr) | replace(station_token | default('no token', true), '(token)') }}"
+  when:
+    - __station_install is not skipped
+    - __station_install.rc | default(1) != 0

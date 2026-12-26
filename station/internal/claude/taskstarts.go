@@ -38,6 +38,9 @@ type scanned struct {
 	// background work (#29): the main conversation's tool calls without a result yet, and the jobs started and not ended
 	calls   map[string]call
 	running map[string]Job
+	// commands that may have made a working copy (Spanwire #472): the ones without a result yet, and the ended ones
+	gitOpen map[string]GitCall
+	git     []GitCall
 }
 
 // Starts lists the tasks started in the transcript at path and in its subagents' transcripts (<path without .jsonl>/subagents/*.jsonl).
@@ -112,6 +115,7 @@ func (st *scanned) scan(path string) error {
 			st.title(line)
 		}
 		st.jobs(line)
+		st.gitCalls(line)
 	}
 	st.offset += int64(end + 1)
 	return nil

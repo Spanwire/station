@@ -5,6 +5,7 @@ package station
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -23,8 +24,10 @@ import (
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/lan"
 	"github.com/Spanwire/station/station/internal/load"
+	"github.com/Spanwire/station/station/internal/renew"
 	"github.com/Spanwire/station/station/internal/room"
 	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/selfupdate"
 	"github.com/Spanwire/station/station/internal/snapshot"
 	"github.com/Spanwire/station/station/internal/tmux"
 	"github.com/Spanwire/station/station/internal/usage"
@@ -36,6 +39,13 @@ import (
 type Parts struct {
 	Builder *snapshot.Builder
 	Actions *actions.Actions
+	Gate    *renew.Gate // what the local door's requests hold the station's restart with
+}
+
+// Host is what the command that runs the station knows about its place on the machine.
+type Host struct {
+	Gate    *renew.Gate // what holds the station's restart with a new program (ADR 0042); nil: nothing restarts it
+	Program string      // the program file the service runs; "" when the station doesn't run as an installed service
 }
 
 // Build makes the parts from cfg. It runs nothing.
@@ -66,11 +76,12 @@ func build(cfg config.Config, version string, runner run.Runner) *Parts {
 // Run runs the station until ctx is done.
 // name is the instance's, "" for the default one; on macOS the station also opens its local door (ADR 0017).
 // cfgPath is its configuration file, which it follows for the station's folders (ADR 0025).
-func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, log *slog.Logger) error {
+func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, host Host, log *slog.Logger) error {
 	setEnv(cfg)
 	held, f := approvals(cfg), Folders{Path: cfgPath, Name: name, DataDir: cfg.DataDir, Home: home(cfg), Managed: cfg.ManagedFolders}
 	cfg.Roots = f.startRoots(cfg.Roots, log) // only the approved roots (ADR 0025)
 	p := Build(cfg, version)
+	p.Gate = host.Gate
 	client := &hub.Client{URL: cfg.URL, Token: cfg.Token, Version: version, Log: log, Boundary: cfg.Bound()}
 	if cfg.Unencrypted() {
 		client.HTTP = hub.LocalNetworkHTTP() // checks every connection's address, not only the name at start
@@ -88,6 +99,7 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 		Log:     log,
 		// presence only: the count of sessions that need their person, never a snapshot (ADR 0017)
 		Presence: cfg.Bound() == wire.PresenceOnly,
+		Gate:     host.Gate,
 	}
 	p.Actions.Changed = l.Changed
 	if u := usagePoller(cfg, version, l.Nudge, log); u != nil {
@@ -104,9 +116,19 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 	if held != nil {
 		ap = held
 	}
-	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, f, log)
+	keeper := keepCopies(cfg, host, func() *driver.Driver { return d }, p, l.Changed, log)
+	var noted func(string, claude.GitCall)
+	if keeper != nil {
+		noted = func(id string, c claude.GitCall) { keeper.Note(id, []claude.GitCall{c}) }
+	}
+	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, f, noted, log)
+	if keeper != nil {
+		go keeper.Run(ctx)
+	}
 	f.follow(ctx, d, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
+	l.Settle = d.Flush
+	selfUpdate(ctx, cfg, host, selfupdate.System{GOOS: runtime.GOOS, Root: os.Geteuid() == 0, Runner: run.Exec{}}, version, p, l.Changed, log)
 	startLoad(ctx, cfg, d, p.Builder, log)
 	if n := network(cfg, l.Nudge, log); n != nil {
 		p.Builder.Network, client.OnLocal = n.Current, n.Moved
@@ -281,6 +303,12 @@ type Loop struct {
 	Built  func(s wire.Snapshot) // called with each snapshot built, sent or not: the local door's; nil: nothing to call
 	// Presence sends only the presence report, how many sessions need their person, never a snapshot (ADR 0017).
 	Presence bool
+	// Gate is held by everything that is on its way, from its arrival until Spanwire has the answer, so that the station
+	// restarts with a new program only in between (ADR 0042, 0047); nil: nothing restarts it.
+	Gate *renew.Gate
+	// Settle waits, until ctx is done, for what a session said so far to reach Spanwire: a prompt's echo, which tells
+	// Spanwire that it arrived; nil: nothing to wait for.
+	Settle func(ctx context.Context, sessionID string)
 
 	Every         time.Duration // a snapshot this often even when nothing changed, so "last seen" and timers stay right: 30 s
 	ResultTimeout time.Duration // how long posting one result may take: 20 s
@@ -450,12 +478,14 @@ func (l *Loop) handle(ctx context.Context, wg *sync.WaitGroup, c wire.Command) {
 	l.running[c.ID] = true
 	l.mu.Unlock()
 
+	leave, ok := l.Gate.Enter()
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer leave()
 		var r wire.Result
-		if ctx.Err() != nil {
-			r = wire.Fail("the station is shutting down; send the command again once it is back")
+		if !ok || ctx.Err() != nil {
+			r = wire.Fail(errStopping.Error())
 		} else {
 			// Detached from ctx: stopping the station must not cut a wake off between stop and resume.
 			// The action has its own time limit (actions.Timeout).
@@ -482,13 +512,20 @@ func (l *Loop) handle(ctx context.Context, wg *sync.WaitGroup, c wire.Command) {
 // handleACP carries out one of Spanwire's ACP messages and posts what answers it. ACP has no resending: a message
 // that comes twice is carried out twice, as the agent would take it.
 func (l *Loop) handleACP(ctx context.Context, wg *sync.WaitGroup, m json.RawMessage) {
+	leave, ok := l.Gate.Enter()
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		if ctx.Err() != nil {
-			return
+		defer leave()
+		var out []json.RawMessage
+		if !ok || ctx.Err() != nil {
+			// A prompt gets an answer, so that Spanwire doesn't wait for it. What wants none is dropped: a request the
+			// agent still waits on is asked again after the restart.
+			out = actions.Refuse(m, errStopping)
+		} else {
+			out = l.Actions.ACP(context.WithoutCancel(ctx), m)
+			defer l.settle(ctx, m)
 		}
-		out := l.Actions.ACP(context.WithoutCancel(ctx), m)
 		if len(out) == 0 {
 			return
 		}
@@ -502,6 +539,27 @@ func (l *Loop) handleACP(ctx context.Context, wg *sync.WaitGroup, m json.RawMess
 			l.Log.Error("could not send the answer to an ACP message", "error", err)
 		}
 	}()
+}
+
+// errStopping answers what comes while the station stops.
+var errStopping = errors.New("the station is restarting or shutting down; send it again once it is back")
+
+// SettleTimeout is how long a message waits for what its session said to reach Spanwire: a chatty one never falls silent.
+const SettleTimeout = 5 * time.Second
+
+// settle waits for the session a message names, so that its echo is with Spanwire before the station may restart.
+func (l *Loop) settle(ctx context.Context, m json.RawMessage) {
+	var named struct {
+		Params struct {
+			SessionID string `json:"sessionId"`
+		} `json:"params"`
+	}
+	if l.Settle == nil || json.Unmarshal(m, &named) != nil || named.Params.SessionID == "" {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, SettleTimeout) // a stop doesn't wait: what isn't posted is kept (ADR 0027)
+	defer cancel()
+	l.Settle(sctx, named.Params.SessionID)
 }
 
 // post sends a result with its own short time limit, also while the station shuts down.

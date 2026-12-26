@@ -1,0 +1,12 @@
+# As the user who owns Homebrew, which refuses root.
+- name: Fetch Homebrew's newest list of packages
+  ansible.builtin.command:
+    argv: ["{{ __station_brew }}/bin/brew", update, --quiet]
+  changed_when: false
+  when: station_package_state == 'latest'
+
+- name: Install the station
+  community.general.homebrew_cask:
+    name: spanwire/tap/station
+    state: "{{ station_package_state }}"
+    path: "{{ __station_brew }}/bin"

@@ -50,7 +50,7 @@ jobs:
       - run: CGO_ENABLED=1 go test -race -coverprofile=coverage-macos.out -covermode=atomic -coverpkg=./... ./...
       - run: sed -i '' 's#^github.com/Spanwire/station/station/#station/#' coverage-macos.out
       # For Coverage Upload, through the Actions cache: no artifact (#416). Failed tests leave nothing.
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         with:
           path: station/coverage-macos.out
           key: coverage-macos-${{ github.run_id }}-${{ github.run_attempt }}
@@ -72,7 +72,7 @@ jobs:
       # their path in the repository (station/...).
       - run: sed -i 's#^github.com/Spanwire/station/station/#station/#' coverage.out
       # For Coverage Upload, through the Actions cache: no artifact (#416). Failed tests leave nothing.
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         with:
           path: station/coverage.out
           key: coverage-unit-${{ github.run_id }}-${{ github.run_attempt }}
@@ -89,7 +89,7 @@ jobs:
     steps:
       - id: unit
         if: needs.unit-tests.result == 'success'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: station/coverage.out
           key: coverage-unit-${{ github.run_id }}-${{ github.run_attempt }}
@@ -97,7 +97,7 @@ jobs:
           fail-on-cache-miss: true
       - id: macos
         if: ${{ !cancelled() && needs.macos-door.result == 'success' }}
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: station/coverage-macos.out
           key: coverage-macos-${{ github.run_id }}-${{ github.run_attempt }}

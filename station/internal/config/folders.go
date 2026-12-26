@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/Spanwire/station/station/internal/folders"
 )
 
 // The station's folders (roots) are added and removed on its machine, never through Spanwire (ADR 0025): station
@@ -51,7 +53,7 @@ func CoveredBy(dir string, roots []string) string {
 		if err != nil {
 			continue
 		}
-		if dir == r || strings.HasPrefix(dir, strings.TrimSuffix(r, string(filepath.Separator))+string(filepath.Separator)) {
+		if folders.Within(dir, r) {
 			return root
 		}
 	}

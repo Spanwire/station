@@ -176,7 +176,7 @@ func TestAgentOpenCode(t *testing.T) {
 		}
 		return c.OpenCode
 	}
-	if o := cfgOf(); o == nil || o.Command != oc || o.APIKey != "sk-secret" || len(o.AllowCommands) != 1 {
+	if o := cfgOf(); o == nil || o.Command != oc || o.APIKey != "sk-secret" || len(o.AllowCommands) != 1 || o.Images {
 		t.Fatalf("%+v", o)
 	}
 	if out, _ := runAgent("list", "--name", "work"); !strings.Contains(out, "opencode\t"+oc+"\thttp://127.0.0.1:8090/v1\tm\tmake check\n") || strings.Contains(out, "sk-secret") {
@@ -187,6 +187,15 @@ func TestAgentOpenCode(t *testing.T) {
 	}
 	if _, err := runAgent("qwen-code", "--name", "work", "--url", "http://h/v1", "--model", "m", "--allow-command", "make"); err == nil {
 		t.Fatal("qwen-code took --allow-command")
+	}
+	if _, err := runAgent("opencode", "--name", "work", "--url", "http://127.0.0.1:8090/v1", "--model", "m", "--command", oc, "--images"); err != nil || !cfgOf().Images {
+		t.Fatalf("--images: %v %+v", err, cfgOf())
+	}
+	if out, _ := runAgent("list", "--name", "work"); !strings.Contains(out, "\tm\t\timages\n") {
+		t.Fatalf("list with images: %s", out)
+	}
+	if _, err := runAgent("qwen-code", "--name", "work", "--url", "http://h/v1", "--model", "m", "--images"); err == nil || !strings.Contains(err.Error(), "--images") {
+		t.Fatalf("qwen-code took --images: %v", err)
 	}
 	if out, err := runAgent("opencode", "--name", "work", "--off"); err != nil || !strings.Contains(out, "removed OpenCode") || cfgOf() != nil {
 		t.Fatalf("off: %v %s", err, out)

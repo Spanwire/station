@@ -52,8 +52,8 @@ func TestManaged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := Config{QwenCode: &qwen, OpenCode: &OpenCode{QwenCode: qwen, AllowCommands: []string{"make"}}}
-	if c := own.WithManaged(a); c.QwenCode != own.QwenCode || c.OpenCode.Model != "m1" || c.OpenCode.APIKey != "sk-1" || len(c.OpenCode.AllowCommands) != 0 {
+	own := Config{QwenCode: &qwen, OpenCode: &OpenCode{QwenCode: qwen, AllowCommands: []string{"make"}, Images: true}}
+	if c := own.WithManaged(a); c.QwenCode != own.QwenCode || c.OpenCode.Model != "m1" || c.OpenCode.APIKey != "sk-1" || len(c.OpenCode.AllowCommands) != 0 || c.OpenCode.Images {
 		t.Fatalf("%+v", c.OpenCode)
 	}
 	if a, err = ReadManaged(ManagedPath(501, "other")); err != nil || !reflect.DeepEqual(a, Managed{}) {
@@ -61,6 +61,19 @@ func TestManaged(t *testing.T) {
 	}
 	if c := own.WithManaged(a); c.QwenCode != own.QwenCode || c.OpenCode != own.OpenCode {
 		t.Fatal("no file changed the agents")
+	}
+}
+
+// The file can say that OpenCode's model takes images, as a bool only.
+func TestManagedOpenCodeImages(t *testing.T) {
+	for _, c := range []struct {
+		value      string
+		want, fail bool
+	}{{"true", true, false}, {"false", false, false}, {`"yes"`, false, true}} {
+		a, err := ReadManaged(managedFixture(t, strings.Replace(managedOpenCode, `"model":"m1"`, `"model":"m1","images":`+c.value, 1)))
+		if (err != nil) != c.fail || !c.fail && (a.OpenCode == nil || a.OpenCode.Images != c.want) {
+			t.Errorf("images %s: %+v %v", c.value, a.OpenCode, err)
+		}
 	}
 }
 

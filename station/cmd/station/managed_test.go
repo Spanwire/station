@@ -216,7 +216,7 @@ func TestInstallAgainKeepsAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := openCodeAt("own")
-	o.AllowCommands = []string{"make check"}
+	o.AllowCommands, o.Images = []string{"make check"}, true
 	if err := config.SetOpenCode(f.cfgPath, os.Getenv("HOME"), o); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestInstallAgainKeepsAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
-	if err != nil || cfg.OpenCode == nil || cfg.OpenCode.QwenCode != o.QwenCode || len(cfg.OpenCode.AllowCommands) != 1 || strings.Contains(out.String(), "not kept") {
+	if err != nil || cfg.OpenCode == nil || cfg.OpenCode.QwenCode != o.QwenCode || len(cfg.OpenCode.AllowCommands) != 1 || !cfg.OpenCode.Images || strings.Contains(out.String(), "not kept") {
 		t.Fatalf("%v %+v\n%s", err, cfg.OpenCode, out.String())
 	}
 	if err := os.WriteFile(f.cfgPath, []byte("{"), 0o600); err != nil {
@@ -305,7 +305,7 @@ func TestSnapshotWithManaged(t *testing.T) {
 	}
 }
 
-// Installing again keeps the owner's no to waking (ADR 0043).
+// Installing again keeps the owner's no to waking (ADR 0043), and to removing working copies (ADR 0048).
 func TestInstallAgainKeepsWakeOnLAN(t *testing.T) {
 	useFakeServices(t)
 	f := newInstallFixture(t)
@@ -317,14 +317,14 @@ func TestInstallAgainKeepsWakeOnLAN(t *testing.T) {
 	if err != nil || !cfg.WakesOnLAN() {
 		t.Fatalf("%v, off by default", err)
 	}
-	cfg.WakeOnLAN = new(bool)
+	cfg.WakeOnLAN, cfg.WorkingCopies = new(bool), "off"
 	if err := config.Save(f.cfgPath, cfg); err != nil {
 		t.Fatal(err)
 	}
 	if err := install(f.args, &out); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err = config.Load(f.cfgPath, os.Getenv("HOME")); err != nil || cfg.WakesOnLAN() {
+	if cfg, err = config.Load(f.cfgPath, os.Getenv("HOME")); err != nil || cfg.WakesOnLAN() || cfg.CopiesLimit() != "off" {
 		t.Fatalf("%v, on again", err)
 	}
 }

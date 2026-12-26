@@ -17,6 +17,8 @@ station install --url https://spanwire.example.org --start-dir ~/work   # prints
 
 A set-up tool such as Ansible sets a station's folders and its agents on a local model (OpenCode, Qwen Code), without a person to confirm, in a file only root can write: see the end of `station --help` and [ADR 0037](docs/adr/0037-a-set-up-tool-manages-a-station-with-a-file-only-root-writes.md).
 
+For many machines there is an Ansible role: [ansible/](ansible/README.md).
+
 How pairing works (and `STATION_TOKEN` for unattended installs), the apt repository, several stations on one machine, updating and removing a station: **https://docs.spanwire.app/stations/**. `station --help` lists every command.
 
 ## Development

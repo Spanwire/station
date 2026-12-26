@@ -1,0 +1,3 @@
+profile: production
+skip_list:
+  - galaxy[no-changelog] # the releases of this repository are its changelog

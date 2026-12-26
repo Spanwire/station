@@ -292,6 +292,15 @@ func (a *Actions) drivenHere(sessionID string) error {
 	return nil
 }
 
+// Refuse answers one of Spanwire's ACP messages with why it isn't carried out; nothing for one that wants no answer.
+func Refuse(raw json.RawMessage, why error) []json.RawMessage {
+	m, err := acp.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	return refusal(m, why)
+}
+
 // answer is the response to m with result.
 func answer(m acp.Message, result json.RawMessage) []json.RawMessage {
 	b, err := acp.Response(m.ID, result).Marshal()

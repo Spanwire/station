@@ -45,32 +45,35 @@ func runCmd(args []string) error {
 		ensureSessionsService(sp, station.SocketPath(cfg), log)
 	}
 	return runService(sp, func(ctx context.Context) error {
+		host := station.Host{Gate: &renew.Gate{}}
 		path, err := service.Executable()
 		if err != nil {
 			log.Warn("the program file could not be found, and the station will not watch it for replacement", "error", err)
-		} else {
-			watchProgram(ctx, renew.Options{Path: path, Log: log, OldVersion: version})
+		} else if watchProgram(ctx, renew.Options{Path: path, Log: log, OldVersion: version, Gate: host.Gate}) {
+			host.Program = path
 		}
-		return station.Run(ctx, cfg, *cfgPath, *name, version, log)
+		return station.Run(ctx, cfg, *cfgPath, *name, version, host, log)
 	})
 }
 
 // watchProgram starts the watch of the program file when the station runs as a service at a released version:
 // when a package upgrade replaces the program on disk, the watch ends the station and the service starts the
-// new one, so an upgrade needs no restart by hand. A station run by hand, or built from a checkout (the version
-// "dev"), is left alone: nothing replaces its program, and ending it would cut off whatever it is doing. The
-// watch lives and dies with the station's context, so a plain stop ends it too. It takes its renew.Options, so
-// a test can pass a recording Stop and a short interval and see the watch end the station when the program file
-// is replaced.
-func watchProgram(ctx context.Context, o renew.Options) {
+// new one, once nothing holds the gate, so an upgrade needs no restart by hand. A station run by hand, or built from a
+// checkout (the version "dev"), is left alone: nothing replaces its program, and ending it would cut off whatever it
+// is doing. The watch lives and dies with the station's context, so a plain stop ends it too. It takes its
+// renew.Options, so a test can pass a recording Stop and a short interval and see the watch end the station when the
+// program file is replaced. It says whether it watches: a station that isn't watched doesn't update itself either
+// (ADR 0047), as nothing would start the new one.
+func watchProgram(ctx context.Context, o renew.Options) bool {
 	if interactive() || version == "dev" {
-		return
+		return false
 	}
 	w := renew.New(o)
 	go func() {
 		// Run ends the station itself once the replacement is confirmed; a failure to end it is logged there.
 		_ = w.Run(ctx)
 	}()
+	return true
 }
 
 // loadInstance loads the instance's configuration and fills what one from before 0.3.0 lacks (config.ForInstance).

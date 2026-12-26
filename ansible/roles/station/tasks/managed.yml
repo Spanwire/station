@@ -1,0 +1,26 @@
+# The station refuses the file unless it and its folders are root's, no links, and writable by nobody else. A model server's key in it
+# is read by the station's group only.
+- name: Make the folders of the administrator's file
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "0"
+    mode: "0755"
+  become: true
+  become_user: root
+  loop:
+    - "{{ __station_managed_dir }}"
+    - "{{ __station_managed_dir }}/{{ __station_uid }}"
+
+- name: Write the administrator's file
+  ansible.builtin.copy:
+    dest: "{{ __station_managed_dir }}/{{ __station_uid }}/{{ __station_file }}"
+    content: "{{ __station_managed | to_nice_json }}\n"
+    owner: root
+    group: "{{ __station_gid if __station_managed_has_key else '0' }}"
+    mode: "{{ '0640' if __station_managed_has_key else '0644' }}"
+  become: true
+  become_user: root
+  no_log: "{{ __station_managed_has_key }}"
+  notify: Restart the station

@@ -145,12 +145,12 @@ func TestSetOpenCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := OpenCode{QwenCode: QwenCode{Command: "/opt/opencode/opencode", BaseURL: "http://127.0.0.1:8090/v1", Model: "qwen4-35b-a3b", APIKey: "sk-1"},
-		AllowCommands: []string{"make check", "just test"}}
+		AllowCommands: []string{"make check", "just test"}, Images: true}
 	if err := SetOpenCode(path, "/home/you", &o); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load(path, "/home/you")
-	if err != nil || c.OpenCode == nil || c.OpenCode.Model != o.Model || len(c.OpenCode.AllowCommands) != 2 || c.QwenCode == nil {
+	if err != nil || c.OpenCode == nil || c.OpenCode.Model != o.Model || len(c.OpenCode.AllowCommands) != 2 || !c.OpenCode.Images || c.QwenCode == nil {
 		t.Fatalf("%v %+v", err, c.OpenCode)
 	}
 	if r := c.Redacted(); r.OpenCode.APIKey != "…" || c.OpenCode.APIKey != "sk-1" {

@@ -32,8 +32,12 @@ import "encoding/json"
 // Protocol 15 adds Room to an agent's entry (Spanwire #490, ADR 0039): the station's own word on whether it takes
 // another task for that agent, optional too.
 // Protocol 16 adds waking a switched-off machine (Spanwire #322, ADR 0043): Station.Network, optional, and wake_peer.
+// Protocol 17 adds update (#112, ADR 0047): the station updates itself through its package manager. Station.Updates and
+// Station.LastUpdate say whether it can, and how the last try went.
+// Protocol 18 adds what a finished session leaves on the machine (Spanwire #472, ADR 0048): the setting workingCopies
+// and its limit, Station.CleanUp, and the finished command, with which Spanwire says which sessions are finished.
 const (
-	Protocol       = 16
+	Protocol       = 18
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -123,9 +127,114 @@ type Station struct {
 	Load *Load `json:"load,omitempty"`
 	// Network is the one the station reaches Spanwire through (protocol 16, ADR 0043); nil where there is none, where
 	// the machine's owner turned it off, and on a presence-only or local station.
-	Network        *Network `json:"network,omitempty"`
+	Network *Network `json:"network,omitempty"`
+	// Updates is the package manager the station updates itself through when Spanwire asks (protocol 17, ADR 0047);
+	// null when it can't, or its machine's owner switched it off.
+	Updates *Updates `json:"updates,omitempty"`
+	// LastUpdate is how the last update Spanwire asked for went; nil before the first.
+	LastUpdate *LastUpdate `json:"lastUpdate,omitempty"`
+	// CleanUp is what became of the working copies finished sessions left (protocol 18, ADR 0048); nil where the
+	// machine's owner lets nothing be removed, and on a presence-only or local station.
+	CleanUp        *CleanUp `json:"cleanUp,omitempty"`
 	*DrivenStation          // protocol 4; absent from an older station's snapshot
 }
+
+// What a finished session leaves on the machine: the setting workingCopies is CopiesKeep or CopiesClean, its limit any
+// of the three.
+const (
+	CopiesOff   = "off"   // the station removes nothing
+	CopiesKeep  = "keep"  // copies stay; one unused for 14 days loses its build output
+	CopiesClean = "clean" // the whole copy goes
+)
+
+// CleanUp is what the station says of the working copies its sessions made. Waiting are the stopped sessions with such a
+// copy that it hasn't heard the end of yet (FinishedArgs answers it), Kept the copies that were to go and stay, Last the
+// last time something went; nil before the first.
+type CleanUp struct {
+	Waiting []string     `json:"waiting"`
+	Kept    []KeptCopy   `json:"kept"`
+	Last    *LastCleanUp `json:"last"`
+}
+
+// KeptCopy is a working copy that was to go and stays: Why is one of the Stays constants, Reason the same in words. It
+// never names a file in the copy.
+type KeptCopy struct {
+	Path   string `json:"path"`
+	Why    string `json:"why"`
+	Reason string `json:"reason"`
+}
+
+// LastCleanUp is what went the last time something did, and how much space that freed.
+type LastCleanUp struct {
+	At         string        `json:"at"`
+	FreedBytes int64         `json:"freedBytes"`
+	Removed    []RemovedCopy `json:"removed"`
+}
+
+// RemovedCopy is a working copy that went: all of it (RemovedWhole) or its build output only (RemovedOutput).
+type RemovedCopy struct {
+	Path  string `json:"path"`
+	What  string `json:"what"`
+	Bytes int64  `json:"bytes"`
+}
+
+const (
+	RemovedWhole  = "copy"
+	RemovedOutput = "build_output"
+)
+
+// Why a working copy stays, as Spanwire's pages know it.
+const (
+	StaysUncommitted = "uncommitted"   // uncommitted or untracked files
+	StaysUnpushed    = "unpushed"      // commits on no remote
+	StaysStash       = "stash"         // something stashed
+	StaysOperation   = "operation"     // a Git operation half done, or a locked worktree
+	StaysIgnored     = "ignored_files" // ignored files that are no known build output, an .env say
+	StaysSubmodules  = "submodules"    // submodules, whose commits the station doesn't check
+	StaysInUse       = "in_use"        // its session runs, or a program works in it
+	StaysShared      = "shared"        // another session uses it, or somebody did after its session ended
+	StaysNeeded      = "needed"        // another working copy needs it
+	StaysOutside     = "outside"       // not below the station's folders, or no longer what the session made
+	StaysMounted     = "mounted"       // another file system is mounted in it
+	StaysRemote      = "remote"        // its remote didn't answer
+	StaysUnknown     = "unknown"       // a check couldn't be made
+	StaysFailed      = "failed"        // removing it failed
+)
+
+// Updates names the package manager a station updates itself through.
+type Updates string
+
+const (
+	UpdatesNone     Updates = "" // null on the wire
+	UpdatesHomebrew Updates = "homebrew"
+	UpdatesApt      Updates = "apt"
+)
+
+// MarshalJSON writes UpdatesNone as null.
+func (u Updates) MarshalJSON() ([]byte, error) {
+	if u == UpdatesNone {
+		return []byte("null"), nil
+	}
+	return json.Marshal(string(u))
+}
+
+// LastUpdate is how an update went: State is one of the Update constants, From the version it ran from. EndedAt is nil
+// while it runs. Error says in a sentence why it failed; Output is the package manager's last lines, without tokens.
+type LastUpdate struct {
+	State     string  `json:"state"`
+	From      string  `json:"from"`
+	StartedAt string  `json:"startedAt"`
+	EndedAt   *string `json:"endedAt"`
+	Error     string  `json:"error,omitempty"`
+	Output    string  `json:"output"`
+}
+
+// The states of an update. UpdateDone means the package manager replaced the program: the station restarts with it.
+const (
+	UpdateRunning = "running"
+	UpdateDone    = "done"
+	UpdateFailed  = "failed"
+)
 
 // Network is the network of the interface a station reaches Spanwire through: its MAC address, its IPv4 address with the
 // prefix length, the network's broadcast address, and its default gateway's MAC address, null when the system doesn't
@@ -201,6 +310,9 @@ type DrivenStation struct {
 	// DefaultRemoteControl: Spanwire starts a driven session with Remote Control when the person doesn't choose
 	// (protocol 12, ADR 0034); the station itself never applies it.
 	DefaultRemoteControl bool `json:"defaultRemoteControl"`
+	// WorkingCopies is what a finished session leaves, CopiesKeep or CopiesClean (protocol 18, ADR 0048); "" on a
+	// station that isn't connected, and where the machine's owner lets nothing be removed.
+	WorkingCopies string `json:"workingCopies,omitempty"`
 	// Limits are the machine owner's: the settings command can't go beyond them.
 	Limits *StationLimits `json:"limits,omitempty"`
 	// Connectors and Plugins are what a driven session's selection may name (protocol 12, ADR 0020): only names,
@@ -261,6 +373,8 @@ type StationLimits struct {
 	AllowBypass        bool     `json:"allowBypass"`
 	AllowSlashCommands bool     `json:"allowSlashCommands"`
 	Roots              []string `json:"roots"`
+	// WorkingCopies is the most the setting may remove (protocol 18): CopiesOff, CopiesKeep or CopiesClean.
+	WorkingCopies string `json:"workingCopies,omitempty"`
 }
 
 // SettingsArgs sets what Spanwire configures of a driven station; a field left out stays as it is. The result is
@@ -275,6 +389,8 @@ type SettingsArgs struct {
 	// DefaultRemoteControl: whether Spanwire starts driven sessions with Remote Control when the person doesn't
 	// choose (protocol 12, ADR 0034). No limit of the owner's holds it.
 	DefaultRemoteControl *bool `json:"defaultRemoteControl,omitempty"`
+	// WorkingCopies: CopiesKeep or CopiesClean (protocol 18, ADR 0048).
+	WorkingCopies *string `json:"workingCopies,omitempty"`
 }
 
 // StationSettings are what holds on a driven station: Spanwire's settings within the owner's limits.
@@ -287,6 +403,9 @@ type StationSettings struct {
 	StopIdleAfterMinutes int `json:"stopIdleAfterMinutes"`
 	// DefaultRemoteControl: new driven sessions start with Remote Control when the person doesn't choose (protocol 12, ADR 0034).
 	DefaultRemoteControl bool `json:"defaultRemoteControl"`
+	// WorkingCopies: what a finished session leaves, CopiesKeep or CopiesClean (protocol 18, ADR 0048); "" where the
+	// machine's owner lets nothing be removed.
+	WorkingCopies string `json:"workingCopies,omitempty"`
 }
 
 type Session struct {
@@ -421,6 +540,8 @@ const (
 	ActionTakeOver = "take_over" // protocol 5: a terminal session goes on as a driven one
 	ActionReload   = "reload"    // protocol 6: restart a driven session's process and resume it
 	ActionWakePeer = "wake_peer" // protocol 16: send a wake-up packet for another machine in the station's own network
+	ActionUpdate   = "update"    // protocol 17: update the station through its package manager; it takes no argument
+	ActionFinished = "finished"  // protocol 18: these sessions are finished, so what they left may go
 )
 
 // Command is one `command` event of GET PathCommands.
@@ -474,6 +595,15 @@ type StartResult struct {
 	SessionID string `json:"sessionId,omitempty"` // protocol 4, driven: the ACP session id; ShortID is its first 8 characters
 	// ReachableAs: a start through the door that named an agent (door protocol 3); never to the hub.
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
+}
+
+// UpdateArgs is what update takes: nothing. Spanwire can't name a version, an address, a package or a command.
+type UpdateArgs struct{}
+
+// FinishedArgs name the sessions that are finished: their task is done or cancelled, or they are archived. Of the ones
+// the station waits to hear of (CleanUp.Waiting), Spanwire names those; there is no field for a path.
+type FinishedArgs struct {
+	Sessions []string `json:"sessions"`
 }
 
 // WakePeerArgs name the machine to wake, by its MAC address, and the station's own broadcast address, which it checks:

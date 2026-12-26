@@ -54,6 +54,14 @@ type Actions struct {
 	// machine's owner turned that off, and on a station that isn't connected.
 	WakePeer func(ctx context.Context, a wire.WakePeerArgs) error
 
+	// Update has the station's package manager update it, in the background (protocol 17, ADR 0047), or says why not; nil
+	// on a station that never does.
+	Update func() error
+
+	// Finished notes the sessions Spanwire says are finished (protocol 18, ADR 0048); nil on a station that isn't
+	// connected.
+	Finished func(sessions []string)
+
 	mu sync.Mutex
 }
 
@@ -79,8 +87,9 @@ type keyWaker interface {
 // errNotDriving answers a driven session's command on a station without a driver.
 var errNotDriving = errors.New("this station runs no driven sessions")
 
-// Do carries out one command and returns its result. A driven session's messages, history pages and replays, and
-// waking another machine, do not wait for another command to finish: they change nothing another command could be changing.
+// Do carries out one command and returns its result. A driven session's messages, history pages and replays,
+// waking another machine, an update, which only starts here, and finished, which only notes, do not wait for another command to finish: they change
+// nothing another command could be changing.
 func (a *Actions) Do(ctx context.Context, c wire.Command) wire.Result {
 	switch c.Action {
 	case wire.ActionACP, wire.ActionHistory, wire.ActionReplay:
@@ -89,6 +98,10 @@ func (a *Actions) Do(ctx context.Context, c wire.Command) wire.Result {
 		return a.driven(ctx, c)
 	case wire.ActionWakePeer:
 		return a.wakePeer(ctx, c)
+	case wire.ActionUpdate:
+		return a.update(c)
+	case wire.ActionFinished:
+		return a.finished(c)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -190,10 +203,8 @@ func (a *Actions) wakePeer(ctx context.Context, c wire.Command) wire.Result {
 		return wire.Fail(lan.ErrOff.Error())
 	}
 	var args wire.WakePeerArgs
-	dec := json.NewDecoder(bytes.NewReader(c.Args))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&args); err != nil {
-		return wire.Fail(fmt.Sprintf("refused: %s: arguments: %v", c.Action, err))
+	if err := decodeStrict(c, &args); err != nil {
+		return wire.Fail(err.Error())
 	}
 	ctx, cancel := context.WithTimeout(ctx, WakePeerTimeout)
 	defer cancel()
@@ -201,6 +212,50 @@ func (a *Actions) wakePeer(ctx context.Context, c wire.Command) wire.Result {
 		return wire.Fail(err.Error())
 	}
 	return wire.OkNull()
+}
+
+// update carries out update. It has no arguments, and one that comes anyway (a version, an address) is refused.
+func (a *Actions) update(c wire.Command) wire.Result {
+	if a.Update == nil {
+		return wire.Fail("refused: this station doesn't update itself")
+	}
+	if len(c.Args) > 0 {
+		if err := decodeStrict(c, &wire.UpdateArgs{}); err != nil {
+			return wire.Fail(err.Error())
+		}
+	}
+	if err := a.Update(); err != nil {
+		return wire.Fail(err.Error())
+	}
+	return wire.OkNull()
+}
+
+// finished carries out finished: it only notes the sessions. What becomes of their working copies is the station's own
+// setting and rules (ADR 0048), and arguments that say more, such as a path, are refused.
+func (a *Actions) finished(c wire.Command) wire.Result {
+	if a.Finished == nil {
+		return wire.Fail("refused: this station doesn't clear up after sessions")
+	}
+	var args wire.FinishedArgs
+	if err := decodeStrict(c, &args); err != nil {
+		return wire.Fail(err.Error())
+	}
+	a.Finished(args.Sessions)
+	return wire.OkNull()
+}
+
+// decodeStrict reads the arguments of a command that refuses one it doesn't know.
+func decodeStrict(c wire.Command, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(c.Args))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if err == nil && dec.More() {
+		err = errors.New("more than one value")
+	}
+	if err != nil {
+		return fmt.Errorf("refused: %s: arguments: %w", c.Action, err)
+	}
+	return nil
 }
 
 // settingsCommand carries out settings, which only a station that drives sessions has.

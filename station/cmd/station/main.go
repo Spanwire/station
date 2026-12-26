@@ -59,7 +59,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
   station install --url <spanwire url> --start-dir <dir> [--name <name>] [--expect-org <id or name>] [--expect-handle <handle>]
         [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
         [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
-        [--boundary connected|presence|local] [--approve]
+        [--boundary connected|presence|local] [--approve] [--no-updates]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
         installing again keeps the agents, the approved folders (without --root), the running driven sessions,
@@ -94,7 +94,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         instructions, skills and extensions are not loaded. A session starts in mode default (asks
         before every edit and command); its auto mode runs commands such as rm -rf and curl unasked
         agent list says why an agent it is set up for is not offered, a reason a service's log hides on macOS
-  station agent opencode --url <model server> --model <model> [--command <opencode>] [--allow-command <command>]… [--name <name>] [--config <file>]
+  station agent opencode --url <model server> --model <model> [--command <opencode>] [--allow-command <command>]… [--images] [--name <name>] [--config <file>]
   station agent opencode --off [--name <name>] [--config <file>]
         let driven sessions run OpenCode, asking the OpenAI-compatible model server at <model server>
         (its key, if it wants one, in STATION_OPENCODE_API_KEY), once you confirm it as for folder add;
@@ -102,7 +102,9 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         your own OpenCode settings are not read. A session starts in mode work: edits in its folder
         and ordinary commands (git, gh reading and draft pull requests, tests, linters, builds) run
         without asking, everything else asks; --allow-command adds a command to that list. Tests and
-        builds run the project's own code
+        builds run the project's own code. OpenCode is told that the model takes text only: a session goes on
+        after it opened an image, and Spanwire offers none to send; --images says that the model and its
+        server take images
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
 
@@ -115,9 +117,10 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         field of the station's configuration does (and in its place).
         "wakeOnLan": false keeps the machine's network from Spanwire, so that it can't be woken over it, and
         sends no wake-up packet for another machine; it too stands in place of the configuration's.
+        "updates": false keeps Spanwire from asking the station to update itself, as install's --no-updates does.
         Every field may be left out. "folders" are all the folders driven sessions may work in, instead of those
-        added here; "openCode" and "qwenCode" (with "apiKey" if wanted, and "allowCommands" for OpenCode) replace
-        the agent set here. Only root may be able to write the file and the folders above it, none of them a link,
+        added here; "openCode" and "qwenCode" (with "apiKey" if wanted, and "allowCommands" and "images": true for
+        OpenCode) replace the agent set here. Only root may be able to write the file and the folders above it, none of them a link,
         and the station's user must be able to read it. Otherwise no driven session can start, and the log says why
 
   station acp [--url <spanwire url>] [--token-file <file>]
@@ -224,6 +227,7 @@ func install(args []string, out io.Writer) error {
 	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
 	boundary := fs.String("boundary", "connected", "what reaches Spanwire: connected (everything), presence (only online and how many sessions need you; no commands) or local (nothing: no token, no --url); changed only by installing again")
 	approve := fs.Bool("approve", false, "macOS: keep the tokens of named sessions' agents in the station and ask you (Touch ID, or Spanwire's app) before a message or a search leaves; nothing leaves when nobody can answer")
+	noUpdates := fs.Bool("no-updates", false, "refuse to update the station when Spanwire asks; by default whoever may change its settings there may have it run its package manager (Homebrew or apt), which brings the latest release")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	want := expectFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -270,6 +274,9 @@ func install(args []string, out io.Writer) error {
 	}
 	cfg.Approve, cfg.ManagedFolders = *approve, managed.Folders != nil
 	cfg.AllowBypass, cfg.Runner, cfg.DataDir = *allowBypass, *runnerFlag, config.DataDirFor(root(), home(), *name)
+	if *noUpdates {
+		cfg.Updates = new(bool)
+	}
 	if b != wire.Connected {
 		cfg.Boundary = b // a connected station's file stays as it was
 	}
@@ -304,7 +311,7 @@ func install(args []string, out io.Writer) error {
 }
 
 // keepBefore gives cfg what the configuration it replaces says and install has no flag for, or was given none: the
-// agents, the approved folders, the plugins to keep, the idle time, the limits on tasks and waking. Installing again then drops none of them.
+// agents, the approved folders, the plugins to keep, the idle time, the limits on tasks, waking and clearing up. Installing again then drops none of them.
 func keepBefore(cfg *config.Config, cfgPath string, newStart bool, out io.Writer) error {
 	old, err := config.Load(cfgPath, home())
 	if errors.Is(err, os.ErrNotExist) {
@@ -314,7 +321,7 @@ func keepBefore(cfg *config.Config, cfgPath string, newStart bool, out io.Writer
 		return nil
 	}
 	cfg.QwenCode, cfg.OpenCode, cfg.KeepPlugins, cfg.StopIdleAfterMinutes, cfg.Tasks = old.QwenCode, old.OpenCode, old.KeepPlugins, old.StopIdleAfterMinutes, old.Tasks
-	cfg.WakeOnLAN = old.WakeOnLAN
+	cfg.WakeOnLAN, cfg.WorkingCopies = old.WakeOnLAN, old.WorkingCopies
 	if len(cfg.Roots) > 0 {
 		return nil
 	}
@@ -346,6 +353,7 @@ func keepFlags(fs *flag.FlagSet, cfgPath string, pairs bool, out io.Writer) (tok
 		"claude": old.Claude, "claude-config-dir": old.ClaudeConfigDir, "runner": old.Runner,
 		"approve": strconv.FormatBool(old.Approve), "allow-bypass": strconv.FormatBool(old.AllowBypass), "allow-http": strconv.FormatBool(old.AllowHTTP),
 		"no-slash-commands": strconv.FormatBool(old.AllowSlashCommands != nil && !*old.AllowSlashCommands),
+		"no-updates":        strconv.FormatBool(old.Updates != nil && !*old.Updates),
 	}
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })

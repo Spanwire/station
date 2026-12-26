@@ -1,0 +1,14 @@
+- name: The station's service runs and starts with the machine (systemd)
+  ansible.builtin.systemd_service:
+    name: "{{ __station_service }}"
+    scope: "{{ 'system' if __station_root else 'user' }}"
+    state: started
+    enabled: true
+  environment: "{{ __station_environment }}"
+  when: ansible_facts.os_family != 'Darwin'
+
+- name: The station's service is loaded (launchd)
+  ansible.builtin.command:
+    argv: [launchctl, print, "gui/{{ __station_uid }}/{{ __station_service }}"]
+  changed_when: false
+  when: ansible_facts.os_family == 'Darwin'

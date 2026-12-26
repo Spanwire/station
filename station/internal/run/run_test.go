@@ -2,8 +2,11 @@ package run
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExec_PassesArgumentsUnchanged(t *testing.T) {
@@ -74,5 +77,33 @@ func TestExec_Combined(t *testing.T) {
 	}
 	if string(out) != "out\nerr\n" {
 		t.Fatalf("got %q", out)
+	}
+}
+
+// With a Log, a program writes to the file itself, and a context that ends takes what it started with it.
+func TestRunLogged(t *testing.T) {
+	dir := t.TempDir()
+	log, err := os.Create(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	out, err := (Exec{}).Run(context.Background(), Cmd{Name: "sh", Args: []string{"-c", "echo out; echo err >&2"}, Log: log})
+	if got, _ := os.ReadFile(log.Name()); err != nil || len(out) != 0 || string(got) != "out\nerr\n" {
+		t.Fatalf("%v, returned %q, wrote %q", err, out, got)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	_, err = (Exec{}).Run(ctx, Cmd{Name: "sh", Args: []string{"-c", "trap '' TERM; sh -c 'sleep 2; echo late'"}, Log: log, Grace: 100 * time.Millisecond})
+	if err == nil || time.Since(began) > 1500*time.Millisecond {
+		t.Fatalf("%v after %s", err, time.Since(began))
+	}
+	time.Sleep(2200*time.Millisecond - time.Since(began) + 300*time.Millisecond)
+	if got, _ := os.ReadFile(log.Name()); strings.Contains(string(got), "late") {
+		t.Fatal("what the program started went on")
+	}
+	if _, err := (Exec{}).Run(ctx, Cmd{Name: filepath.Join(dir, "none"), Log: log}); err == nil {
+		t.Fatal("a program that isn't there ran")
 	}
 }

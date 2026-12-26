@@ -222,7 +222,8 @@ func (c *Client) refuse(ctx context.Context, id, why string) {
 var hubActions = map[string]bool{
 	wire.ActionStart: true, wire.ActionStop: true, wire.ActionWake: true, wire.ActionCleanup: true,
 	wire.ActionKillTmux: true, wire.ActionRefresh: true, wire.ActionRemove: true, wire.ActionSettings: true,
-	wire.ActionTakeOver: true, wire.ActionReload: true, wire.ActionWakePeer: true,
+	wire.ActionTakeOver: true, wire.ActionReload: true, wire.ActionWakePeer: true, wire.ActionUpdate: true,
+	wire.ActionFinished: true,
 }
 
 // doorOnly says why the hub may not send cmd ("refused: …"), or "" when it may. From the hub a driven session is
