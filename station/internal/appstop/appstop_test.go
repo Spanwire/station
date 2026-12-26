@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Spanwire/station/station/internal/shell"
 	"time"
 )
 
@@ -60,7 +62,7 @@ func TestSettingsCommandQuotes(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "it's here")
 	s := Settings("/opt/my station/station", folder)
 	cmd := s["hooks"].(map[string]any)["UserPromptSubmit"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
-	out, err := exec.Command("sh", "-c", "printf '%s\\n' "+strings.TrimPrefix(cmd, quote("/opt/my station/station"))).Output()
+	out, err := exec.Command("sh", "-c", "printf '%s\\n' "+strings.TrimPrefix(cmd, shell.Quote("/opt/my station/station"))).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
