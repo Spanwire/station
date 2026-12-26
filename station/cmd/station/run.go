@@ -64,9 +64,10 @@ func watchProgram(ctx context.Context, log *slog.Logger) {
 		log.Warn("the program file could not be found, and the station will not watch it for replacement", "error", err)
 		return
 	}
+	w := renew.New(renew.Options{Path: path, Log: log, OldVersion: version})
 	go func() {
-		// Watch ends the station itself once the replacement is confirmed; a failure to end it is logged there.
-		_ = renew.Watch(ctx, renew.Options{Path: path, Log: log, OldVersion: version})
+		// Run ends the station itself once the replacement is confirmed; a failure to end it is logged there.
+		_ = w.Run(ctx)
 	}()
 }
 

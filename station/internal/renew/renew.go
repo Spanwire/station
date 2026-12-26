@@ -12,53 +12,55 @@ import (
 	"time"
 )
 
-// defaultInterval is how often the program file is looked at, and defaultMaxWait how long a restart waits
-// for the station to fall quiet before it stops it anyway.
-const (
-	defaultInterval = time.Minute
-	defaultMaxWait  = 10 * time.Minute
-)
+// defaultInterval is how often the program file is looked at.
+const defaultInterval = time.Minute
 
-// busyPoll is how often the station's Busy is asked while a restart waits for it to fall quiet.
-const busyPoll = 500 * time.Millisecond
-
-// Options is what Watch needs to watch the program file.
+// Options is what a Watcher needs to watch the program file.
 type Options struct {
 	Path       string        // the station's program file: its name on PATH, e.g. /opt/homebrew/bin/station
 	Interval   time.Duration // how often to look at the file; 0 means once a minute
-	Busy       func() bool   // whether the station is mid-command; nil means it is never busy
-	MaxWait    time.Duration // how long to wait for quiet before stopping anyway; 0 means 10 minutes
 	Log        *slog.Logger  // where to report; nil means slog.Default()
 	OldVersion string        // the version now running, for the log line
 	Stop       func() error  // how to end the station; nil sends SIGTERM to this process
 }
 
-// Watch blocks until the program at o.Path has been replaced — its resolved path, size or mtime differs
-// from when the station started, and two looks in a row agree on the new one — then waits for the station
-// to fall quiet and ends it, so the service starts the new program. It returns ctx.Err() if the station's
-// context ends first, and nil once it has ended the station. A file that is missing, or still being written
-// (looks that do not agree), never counts as a replacement.
-func Watch(ctx context.Context, o Options) error {
-	interval, maxWait, log, stop := o.Interval, o.MaxWait, o.Log, o.Stop
-	if interval <= 0 {
-		interval = defaultInterval
-	}
-	if maxWait <= 0 {
-		maxWait = defaultMaxWait
-	}
-	if log == nil {
-		log = slog.Default()
-	}
-	if stop == nil {
-		stop = termSelf
-	}
+// Watcher watches the station's own program file for replacement. New takes the first look, the baseline the
+// later looks are compared against; Run looks again on every tick until the program was replaced, then ends
+// the station.
+type Watcher struct {
+	o Options
+	d detector
+}
 
-	var d detector
+// New notes the program file at o.Path and takes the first look, the baseline the watch compares its later
+// looks against. It is done here, before the watch runs, so the baseline is the program as it is when the
+// station starts and not whenever the watch's first tick lands. A file that cannot be read yet is not a
+// baseline; the first look that can be read becomes it.
+func New(o Options) *Watcher {
+	if o.Interval <= 0 {
+		o.Interval = defaultInterval
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.Stop == nil {
+		o.Stop = termSelf
+	}
+	w := &Watcher{o: o}
 	if s, ok := look(o.Path); ok {
-		d.update(s) // the program as it is at start is the baseline
+		w.d.update(s) // the program as it is at start is the baseline
 	}
+	return w
+}
 
-	ticker := time.NewTicker(interval)
+// Run looks at the program file every interval until it has been replaced — its resolved path, size or mtime
+// differs from the baseline, and two looks in a row agree on the new one — then ends the station, so the
+// service starts the new program. It returns ctx.Err() if the station's context ends first, and nil once it
+// has ended the station. A file that is missing, or still being written (looks that do not agree), never
+// counts as a replacement.
+func (w *Watcher) Run(ctx context.Context) error {
+	o := w.o
+	ticker := time.NewTicker(o.Interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -69,18 +71,12 @@ func Watch(ctx context.Context, o Options) error {
 			if !ok {
 				continue // missing or unreadable is not a look, and never a replacement
 			}
-			if !d.update(cur) {
+			if !w.d.update(cur) {
 				continue
 			}
-			log.Info("the program on disk was replaced; stopping so the service starts the new one", "version", o.OldVersion)
-			if !waitQuiet(ctx, o.Busy, maxWait) {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				log.Warn("still busy after waiting, and is stopping anyway", "waited", maxWait.String())
-			}
-			if err := stop(); err != nil {
-				log.Warn("could not end the station to start the new program", "error", err)
+			o.Log.Info("the program on disk was replaced; stopping so the service starts the new one", "version", o.OldVersion)
+			if err := o.Stop(); err != nil {
+				o.Log.Warn("could not end the station to start the new program", "error", err)
 				return err
 			}
 			return nil
@@ -150,31 +146,4 @@ func look(path string) (stamp, bool) {
 		return stamp{}, false
 	}
 	return stamp{path: real, size: info.Size(), mod: info.ModTime()}, true
-}
-
-// waitQuiet waits for the station to fall quiet: busy reports whether it is mid-command, looked at every
-// busyPoll until it says false, or maxWait passes, or the station's context ends. A nil busy means the
-// station is never busy, so it is quiet at once. It reports whether the station fell quiet.
-func waitQuiet(ctx context.Context, busy func() bool, maxWait time.Duration) bool {
-	if busy == nil {
-		return true
-	}
-	if !busy() {
-		return true
-	}
-	deadline := time.After(maxWait)
-	ticker := time.NewTicker(busyPoll)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-deadline:
-			return false
-		case <-ticker.C:
-			if !busy() {
-				return true
-			}
-		}
-	}
 }

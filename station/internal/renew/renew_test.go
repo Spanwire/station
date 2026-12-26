@@ -7,12 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// quietLogger discards everything Watch logs, so a test can tell what happened from the stops alone.
+// quietLogger discards everything the watch logs, so a test can tell what happened from the stops alone.
 func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
@@ -36,7 +35,9 @@ func (r *recorder) count() int {
 	return r.calls
 }
 
-// startWatch runs Watch with a recording Stop, and ends the watch when the test does.
+// startWatch builds a Watcher with a recording Stop and runs it, ending the watch when the test does. New is
+// called here, before the test changes the file, so the baseline is the program as it is at the start and not
+// whenever the watch's first tick happens to land.
 func startWatch(t *testing.T, o Options) *recorder {
 	t.Helper()
 	rec := &recorder{}
@@ -44,10 +45,11 @@ func startWatch(t *testing.T, o Options) *recorder {
 	if o.Log == nil {
 		o.Log = quietLogger()
 	}
+	w := New(o)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- Watch(ctx, o) }()
+	go func() { done <- w.Run(ctx) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -208,63 +210,4 @@ func TestUnchangedDoesNotRestart(t *testing.T) {
 	if rec.count() != 0 {
 		t.Fatalf("stopped %d times for a program that never changed", rec.count())
 	}
-}
-
-func TestWaitsForQuiet(t *testing.T) {
-	t.Run("waits until the station is quiet", func(t *testing.T) {
-		dir := t.TempDir()
-		bin := filepath.Join(dir, "bin", "station")
-		writeFile(t, bin, "old program")
-
-		var busy atomic.Bool
-		busy.Store(true)
-		release := make(chan struct{})
-		go func() {
-			<-release
-			busy.Store(false)
-		}()
-
-		rec := startWatch(t, Options{
-			Path:       bin,
-			Interval:   10 * time.Millisecond,
-			Busy:       busy.Load,
-			MaxWait:    10 * time.Second,
-			OldVersion: "1.0.0",
-		})
-
-		writeFile(t, bin, "a different and longer program file")
-
-		// The replacement is confirmed while the station is busy, so it must not stop yet.
-		time.Sleep(100 * time.Millisecond)
-		if rec.count() != 0 {
-			t.Fatal("stopped while the station was still busy")
-		}
-
-		close(release)
-		waitStopped(t, rec, 5*time.Second)
-		if rec.count() != 1 {
-			t.Fatalf("stopped %d times, want 1", rec.count())
-		}
-	})
-
-	t.Run("stops anyway after waiting", func(t *testing.T) {
-		dir := t.TempDir()
-		bin := filepath.Join(dir, "bin", "station")
-		writeFile(t, bin, "old program")
-
-		rec := startWatch(t, Options{
-			Path:       bin,
-			Interval:   10 * time.Millisecond,
-			Busy:       func() bool { return true },
-			MaxWait:    100 * time.Millisecond,
-			OldVersion: "1.0.0",
-		})
-
-		writeFile(t, bin, "a different and longer program file")
-
-		waitStopped(t, rec, 5*time.Second)
-		if rec.count() != 1 {
-			t.Fatalf("stopped %d times, want 1", rec.count())
-		}
-	})
 }
