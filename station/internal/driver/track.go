@@ -69,10 +69,11 @@ type update struct {
 		ID           string          `json:"id"`
 		CurrentValue json.RawMessage `json:"currentValue"`
 	} `json:"configOptions"`
+	Meta map[string]json.RawMessage `json:"_meta"`
 }
 
-// updated keeps what a session/update says of the mode, the context's use, the subagents and the model. With d.mu
-// held.
+// updated keeps what a session/update says of the mode, the context's use, the subagents, the model and the retries.
+// With d.mu held.
 func (d *Driver) updated(id string, l *live, m acp.Message) {
 	var p struct {
 		Update update `json:"update"`
@@ -81,6 +82,8 @@ func (d *Driver) updated(id string, l *live, m acp.Message) {
 	switch u := p.Update; u.Kind {
 	case "current_mode_update":
 		d.modeUpdated(id, l, u.CurrentModeID)
+	case "session_info_update":
+		retryUpdated(l, u.Meta)
 	case "usage_update":
 		if u.Size > 0 {
 			l.usage = &wire.Usage{Used: u.Used, Size: u.Size}
@@ -99,6 +102,33 @@ func (d *Driver) updated(id string, l *live, m acp.Message) {
 			}
 		}
 	}
+}
+
+// metaRetry is OpenCode's _meta key on a session_info_update while it retries a model request (#142).
+const metaRetry = "opencode/retry"
+
+// retryUpdated keeps the model request retry an agent reports (#142): the attempt and the error's message while
+// "opencode/retry" is there; null says a try worked and the retry is over. An update without the key says nothing of
+// retries. With d.mu held.
+func retryUpdated(l *live, meta map[string]json.RawMessage) {
+	raw, ok := meta[metaRetry]
+	if !ok {
+		return
+	}
+	if string(raw) == "null" {
+		l.retry = nil
+		return
+	}
+	var r struct {
+		Attempt int `json:"attempt"`
+		Error   struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return
+	}
+	l.retry = &wire.Retry{Attempt: r.Attempt, Message: r.Error.Message}
 }
 
 // modeUpdated keeps the mode the agent says it is in; bypassPermissions on a station that doesn't allow it stops
@@ -129,6 +159,7 @@ func (d *Driver) status(l *live) {
 		l.active = l.since
 		go d.o.Changed()
 		if turnEnded {
+			l.retry = nil              // the model request is answered or the turn is over: no retry is said (#142)
 			go d.continueCleared(l.id) // /clear gives the process a new session (ADR 0015)
 		}
 	}
