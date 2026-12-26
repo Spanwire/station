@@ -335,7 +335,12 @@ func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.
 	return s
 }
 
-// drivenState is a driven session's state: derived as any session's, or needs-you while it waits on a request.
+// retryNeedsPersonAt is the attempt at which a session whose agent retries the model request needs its person, as a
+// failed turn does (#142): by then the agent has tried the same request three times and answered the same error.
+const retryNeedsPersonAt = 3
+
+// drivenState is a driven session's state: derived as any session's, or needs-you while it waits on a request, or
+// needs-you from the third model request retry (#142).
 func drivenState(s wire.Session, tr *claude.Transcript, jobs []claude.Job, missing []string, now time.Time, doneAfter time.Duration) (wire.State, string) {
 	if s.Status == "waiting" && s.Driven != nil && len(s.Requests) > 0 {
 		r := s.Requests[0]
@@ -349,7 +354,16 @@ func drivenState(s wire.Session, tr *claude.Transcript, jobs []claude.Job, missi
 	if s.Status == "working" {
 		status = "busy"
 	}
-	return state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: s.Status == "stopped", Transcript: tr, Clones: s.Clones, Missing: missing, Jobs: jobs}, now, doneAfter)
+	st, reason := state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: s.Status == "stopped", Transcript: tr, Clones: s.Clones, Missing: missing, Jobs: jobs}, now, doneAfter)
+	if s.Driven != nil && s.Driven.Retry != nil {
+		// The agent retries the model request: say so, and from the third attempt, need its person (#142).
+		why := fmt.Sprintf("the model doesn't answer: %s, attempt %d", s.Driven.Retry.Message, s.Driven.Retry.Attempt)
+		if s.Driven.Retry.Attempt >= retryNeedsPersonAt {
+			return wire.NeedsYou, why
+		}
+		return st, why
+	}
+	return st, reason
 }
 
 // transcript reads a transcript again only when its size or modification time changed.

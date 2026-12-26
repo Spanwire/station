@@ -183,6 +183,7 @@ type live struct {
 	setModes  map[string]string        // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
 	subs      map[string]wire.Subagent // running subagents
 	usage     *wire.Usage
+	retry     *wire.Retry // the model request retry the agent reports (#142); nil when it is not retrying
 	mode      string
 	model     *string
 	status    string
