@@ -116,7 +116,15 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 	if held != nil {
 		ap = held
 	}
-	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, f, log)
+	keeper := keepCopies(cfg, host, func() *driver.Driver { return d }, p, l.Changed, log)
+	var noted func(string, claude.GitCall)
+	if keeper != nil {
+		noted = func(id string, c claude.GitCall) { keeper.Note(id, []claude.GitCall{c}) }
+	}
+	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, f, noted, log)
+	if keeper != nil {
+		go keeper.Run(ctx)
+	}
 	f.follow(ctx, d, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
 	l.Settle = d.Flush

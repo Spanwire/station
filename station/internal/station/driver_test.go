@@ -51,7 +51,7 @@ func shortDir(t *testing.T) string {
 func TestDriverWithoutSupervisorFallsBackToStreamJSON(t *testing.T) {
 	var log syncBuffer
 	cfg := config.Config{DataDir: shortDir(t), Roots: []string{t.TempDir()}}
-	d := Driver(context.Background(), cfg, "test", &hub.Client{}, func() {}, nil, nil, Folders{}, slog.New(slog.NewTextHandler(&log, nil)))
+	d := Driver(context.Background(), cfg, "test", &hub.Client{}, func() {}, nil, nil, Folders{}, nil, slog.New(slog.NewTextHandler(&log, nil)))
 	if !strings.Contains(log.String(), "no supervisor answers") {
 		t.Fatalf("log: %s", log.String())
 	}
@@ -82,7 +82,7 @@ func TestDriverUsesTheSupervisor(t *testing.T) {
 	})
 	eventually(t, "the supervisor", func() bool { return supervisor.Available(context.Background(), SocketPath(cfg)) })
 	var log syncBuffer
-	d := Driver(context.Background(), cfg, "test", &hub.Client{}, func() {}, nil, nil, Folders{}, slog.New(slog.NewTextHandler(&log, nil)))
+	d := Driver(context.Background(), cfg, "test", &hub.Client{}, func() {}, nil, nil, Folders{}, nil, slog.New(slog.NewTextHandler(&log, nil)))
 	if !strings.Contains(log.String(), "held by the supervisor") {
 		t.Fatalf("log: %s", log.String())
 	}

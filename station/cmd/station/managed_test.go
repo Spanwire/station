@@ -305,7 +305,7 @@ func TestSnapshotWithManaged(t *testing.T) {
 	}
 }
 
-// Installing again keeps the owner's no to waking (ADR 0043).
+// Installing again keeps the owner's no to waking (ADR 0043), and to removing working copies (ADR 0048).
 func TestInstallAgainKeepsWakeOnLAN(t *testing.T) {
 	useFakeServices(t)
 	f := newInstallFixture(t)
@@ -317,14 +317,14 @@ func TestInstallAgainKeepsWakeOnLAN(t *testing.T) {
 	if err != nil || !cfg.WakesOnLAN() {
 		t.Fatalf("%v, off by default", err)
 	}
-	cfg.WakeOnLAN = new(bool)
+	cfg.WakeOnLAN, cfg.WorkingCopies = new(bool), "off"
 	if err := config.Save(f.cfgPath, cfg); err != nil {
 		t.Fatal(err)
 	}
 	if err := install(f.args, &out); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err = config.Load(f.cfgPath, os.Getenv("HOME")); err != nil || cfg.WakesOnLAN() {
+	if cfg, err = config.Load(f.cfgPath, os.Getenv("HOME")); err != nil || cfg.WakesOnLAN() || cfg.CopiesLimit() != "off" {
 		t.Fatalf("%v, on again", err)
 	}
 }

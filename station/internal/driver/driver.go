@@ -20,6 +20,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent/record"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/agent/waiting"
+	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -117,8 +118,14 @@ type Options struct {
 	KeepPlugins []string
 	// Git is the git command (default "git") and Run what runs it (default run.Exec): a stopping session's folder is
 	// read for its origin and branch, and a resumed one whose folder is gone is cloned again (ADR 0032).
-	Git     string
-	Run     run.Runner
+	Git string
+	Run run.Runner
+	// WorkingCopies is the most that may be removed of what finished sessions leave (ADR 0048): wire.CopiesOff, CopiesKeep
+	// or CopiesClean; "" on a station that isn't connected.
+	WorkingCopies string
+	// GitCall is told of each command that may have made a working copy, of a session whose agent's transcript the station
+	// doesn't read; nil: nobody asks.
+	GitCall func(sessionID string, c claude.GitCall)
 	Changed func() // called when the snapshot would change
 	Log     *slog.Logger
 	Now     func() time.Time
@@ -200,7 +207,8 @@ type live struct {
 	// compacting is the id of the compaction step the agent has open, "" for none (compaction.go).
 	compacting string
 	usage      *wire.Usage
-	retry      *wire.Retry // the model request retry the agent reports (#142); nil when it is not retrying
+	gitCalls   map[string]*claude.GitCall // tool calls under way that may make a working copy (gitcalls.go)
+	retry      *wire.Retry                // the model request retry the agent reports (#142); nil when it is not retrying
 	mode       string
 	model      *string
 	status     string
@@ -286,7 +294,7 @@ func (d *Driver) Station() *wire.DrivenStation {
 	set, lim := d.current(), d.limits()
 	return &wire.DrivenStation{Connectors: offer.Connectors, Plugins: offer.Plugins, AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
 		StopIdleAfterMinutes: set.StopIdleAfterMinutes, DefaultRemoteControl: set.DefaultRemoteControl, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
-		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots}, Agents: d.offers(set.AllowBypass, set.DefaultMode)}
+		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots, WorkingCopies: lim.WorkingCopies}, WorkingCopies: set.WorkingCopies, Agents: d.offers(set.AllowBypass, set.DefaultMode)}
 }
 
 // offers are the agents a driven session can run here (protocol 13): Claude Code, and every other kind the station's
@@ -340,6 +348,16 @@ func (d *Driver) Running(tool string) int {
 	}
 	return n
 }
+
+// Runs reports whether the session is running now.
+func (d *Driver) Runs(sessionID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.live[sessionID] != nil
+}
+
+// Current are the settings that hold now.
+func (d *Driver) Current() wire.StationSettings { return d.current() }
 
 // offered reports whether new sessions can run the agent tool here.
 func (d *Driver) offered(tool string) bool {

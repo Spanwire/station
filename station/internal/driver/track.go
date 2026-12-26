@@ -84,6 +84,7 @@ func (d *Driver) updated(id string, l *live, m acp.Message) {
 	switch u.Kind {
 	case "tool_call", "tool_call_update":
 		d.compactionUpdated(id, l, p.Update)
+		d.gitCallUpdated(id, l, p.Update)
 	case "current_mode_update":
 		d.modeUpdated(id, l, u.CurrentModeID)
 	case "session_info_update":

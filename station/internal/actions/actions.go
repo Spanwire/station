@@ -58,6 +58,10 @@ type Actions struct {
 	// on a station that never does.
 	Update func() error
 
+	// Finished notes the sessions Spanwire says are finished (protocol 18, ADR 0048); nil on a station that isn't
+	// connected.
+	Finished func(sessions []string)
+
 	mu sync.Mutex
 }
 
@@ -84,7 +88,7 @@ type keyWaker interface {
 var errNotDriving = errors.New("this station runs no driven sessions")
 
 // Do carries out one command and returns its result. A driven session's messages, history pages and replays,
-// waking another machine and an update, which only starts here, do not wait for another command to finish: they change
+// waking another machine, an update, which only starts here, and finished, which only notes, do not wait for another command to finish: they change
 // nothing another command could be changing.
 func (a *Actions) Do(ctx context.Context, c wire.Command) wire.Result {
 	switch c.Action {
@@ -96,6 +100,8 @@ func (a *Actions) Do(ctx context.Context, c wire.Command) wire.Result {
 		return a.wakePeer(ctx, c)
 	case wire.ActionUpdate:
 		return a.update(c)
+	case wire.ActionFinished:
+		return a.finished(c)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -221,6 +227,20 @@ func (a *Actions) update(c wire.Command) wire.Result {
 	if err := a.Update(); err != nil {
 		return wire.Fail(err.Error())
 	}
+	return wire.OkNull()
+}
+
+// finished carries out finished: it only notes the sessions. What becomes of their working copies is the station's own
+// setting and rules (ADR 0048), and arguments that say more, such as a path, are refused.
+func (a *Actions) finished(c wire.Command) wire.Result {
+	if a.Finished == nil {
+		return wire.Fail("refused: this station doesn't clear up after sessions")
+	}
+	var args wire.FinishedArgs
+	if err := decodeStrict(c, &args); err != nil {
+		return wire.Fail(err.Error())
+	}
+	a.Finished(args.Sessions)
 	return wire.OkNull()
 }
 

@@ -24,7 +24,7 @@ import (
 // limits are the machine owner's ceiling, from the station's configuration.
 func (d *Driver) limits() wire.StationSettings {
 	return wire.StationSettings{AllowSlashCommands: !d.o.NoSlashCommands, AllowBypass: d.o.AllowBypass, DefaultMode: agent.DefaultMode,
-		Roots: d.roots.Get(), StopIdleAfterMinutes: d.o.StopIdleAfterMinutes}
+		Roots: d.roots.Get(), StopIdleAfterMinutes: d.o.StopIdleAfterMinutes, WorkingCopies: d.o.WorkingCopies}
 }
 
 // current is what holds now.
@@ -60,6 +60,7 @@ func (d *Driver) loadSettings() wire.StationSettings {
 	lim := d.limits()
 	s, ok := d.readSettings()
 	if !ok {
+		lim.WorkingCopies = copiesWithin("", lim.WorkingCopies) // keep, until Spanwire says clean
 		return lim
 	}
 	return within(withNewRoots(s.StationSettings, s.LimitRoots, lim.Roots), lim)
@@ -124,7 +125,20 @@ func within(s, lim wire.StationSettings) wire.StationSettings {
 	if !slices.Contains(agent.KnownModes, s.DefaultMode) || (s.DefaultMode == agent.BypassMode && !s.AllowBypass) {
 		s.DefaultMode = agent.DefaultMode
 	}
+	s.WorkingCopies = copiesWithin(s.WorkingCopies, lim.WorkingCopies)
 	return s
+}
+
+// copiesWithin is what a finished session leaves (ADR 0048), as far as the machine's owner lets anything be removed: ""
+// nothing at all, else keep unless clean is wanted and allowed.
+func copiesWithin(want, limit string) string {
+	switch {
+	case limit != wire.CopiesKeep && limit != wire.CopiesClean:
+		return ""
+	case want == wire.CopiesClean && limit == wire.CopiesClean:
+		return wire.CopiesClean
+	}
+	return wire.CopiesKeep
 }
 
 // Settings carries out Spanwire's settings command: the fields it names are set, a field left out stays. A field that
@@ -168,6 +182,7 @@ func settled(cur wire.StationSettings, a wire.SettingsArgs, lim wire.StationSett
 	add(setRoots(&next, a.Roots, lim.Roots))
 	add(setDefaultMode(&next, a.DefaultMode))
 	add(setIdle(&next, a.StopIdleAfterMinutes))
+	add(setCopies(&next, a.WorkingCopies, lim.WorkingCopies))
 	if a.DefaultRemoteControl != nil {
 		next.DefaultRemoteControl = *a.DefaultRemoteControl
 	}
@@ -248,6 +263,20 @@ func setIdle(next *wire.StationSettings, want *int) string {
 		return fmt.Sprintf("stopIdleAfterMinutes: %d is not 0 (never) to %d", *want, MaxIdleMinutes)
 	}
 	next.StopIdleAfterMinutes = *want
+	return ""
+}
+
+// setCopies sets what a finished session leaves on the machine: keep or clean, within the owner's limit.
+func setCopies(next *wire.StationSettings, want *string, limit string) string {
+	switch {
+	case want == nil:
+		return ""
+	case *want != wire.CopiesKeep && *want != wire.CopiesClean:
+		return fmt.Sprintf("workingCopies: %q is not %s or %s", *want, wire.CopiesKeep, wire.CopiesClean)
+	case copiesWithin(*want, limit) != *want:
+		return "workingCopies: the machine's owner doesn't allow " + *want + " on this station (workingCopies in its configuration)"
+	}
+	next.WorkingCopies = *want
 	return ""
 }
 
