@@ -120,6 +120,7 @@
           "text": "CHOSEN=Blue",
           "type": "text"
         },
+        "messageId": "msg_011ChiJkVardzpfLxPMijYCH",
         "sessionUpdate": "agent_message_chunk"
       }
     }

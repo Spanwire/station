@@ -44,6 +44,7 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 	if err != nil {
 		return wire.HistoryPage{}, err
 	}
+	d.liveCompactions(a.SessionID, page)
 	page.Seq = seq
 	return page, nil
 }
@@ -142,6 +143,9 @@ func (d *Driver) Remove(ctx context.Context, sessionID string) error {
 	if err := d.o.Registry.Delete(sessionID); err != nil {
 		return err
 	}
+	d.mu.Lock()
+	delete(d.compactions, sessionID)
+	d.mu.Unlock()
 	if err := d.o.Records.Remove(sessionID); err != nil {
 		d.o.Log.Error("driven session removed: its history is left", "session", sessionID, "error", err)
 	}

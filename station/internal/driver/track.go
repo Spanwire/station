@@ -76,10 +76,14 @@ type update struct {
 // With d.mu held.
 func (d *Driver) updated(id string, l *live, m acp.Message) {
 	var p struct {
-		Update update `json:"update"`
+		Update json.RawMessage `json:"update"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	switch u := p.Update; u.Kind {
+	var u update
+	_ = json.Unmarshal(p.Update, &u)
+	switch u.Kind {
+	case "tool_call", "tool_call_update":
+		d.compactionUpdated(id, l, p.Update)
 	case "current_mode_update":
 		d.modeUpdated(id, l, u.CurrentModeID)
 	case "session_info_update":
@@ -162,6 +166,7 @@ func (d *Driver) status(l *live) {
 		l.active = l.since
 		go d.o.Changed()
 		if turnEnded {
+			d.closeCompaction(l.id, l)
 			l.rec.EndTurn()
 			l.retry = nil              // the model request is answered or the turn is over: no retry is said (#142)
 			go d.continueCleared(l.id) // /clear gives the process a new session (ADR 0015)
@@ -178,14 +183,15 @@ func (d *Driver) saveMode(id, mode string) {
 
 // sent notes a prompt going to the agent: the session works, and the page sees the person's words, which the
 // agent does not echo. The echo names the prompt's id in MetaPrompt: on the hub's wire it says the prompt arrived
-// (protocol 12). Each block of the prompt, a text or an image, is a chunk of its own, as it came.
+// (protocol 12), and as the chunks' messageId that they are one message, apart from the prompt before. Each block of
+// the prompt, a text or an image, is a chunk of its own, as it came.
 func (d *Driver) sent(id string, l *live, m acp.Message, p agent.PromptParams) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	l.prompts[acp.IDKey(m.ID)] = p
 	for _, b := range p.Prompt {
 		chunk, err := acp.NewNotification(agent.MethodUpdate, map[string]any{"sessionId": id, "update": map[string]any{
-			"sessionUpdate": "user_message_chunk", "content": b},
+			"sessionUpdate": "user_message_chunk", "content": b, "messageId": idText(m.ID)},
 			"_meta": map[string]json.RawMessage{wire.MetaPrompt: m.ID}})
 		if err == nil {
 			d.enqueue(id, l, chunk)

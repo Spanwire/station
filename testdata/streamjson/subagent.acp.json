@@ -94,6 +94,7 @@
           "text": "Found 3 tests that read the URL right after a click.",
           "type": "text"
         },
+        "messageId": "msg_01SubagentExampleC",
         "sessionUpdate": "agent_message_chunk"
       }
     }
@@ -145,6 +146,7 @@
           "text": "Three tests do: login, logout and signup.",
           "type": "text"
         },
+        "messageId": "msg_01SubagentExampleD",
         "sessionUpdate": "agent_message_chunk"
       }
     }

@@ -42,6 +42,7 @@ func (d *Driver) ended(id string, l *live) {
 	l.rec.Close(false)
 	delete(d.live, id)
 	reason := endReason(l)
+	d.closeCompaction(id, l)
 	d.failPrompts(id, l, reason)
 	seq, mode, model := l.seq, l.mode, l.model
 	d.mu.Unlock()
