@@ -67,12 +67,12 @@ func LineHistory(path func(sessionID, folder string) string, count func([]byte) 
 			return page, err
 		}
 		tr := translator(sessionID)
-		earlier, err := linesBefore(ctx, f, oldest)
+		boundary, err := boundaryBefore(ctx, f, oldest)
 		if err != nil {
 			return page, err
 		}
-		for i := len(earlier) - 1; i >= 0; i-- {
-			tr(earlier[i])
+		if boundary != nil {
+			tr(boundary)
 		}
 		for i := len(lines) - 1; i >= 0; i-- {
 			page.Entries = append(page.Entries, tr(lines[i])...)
@@ -126,23 +126,34 @@ func readPage(ctx context.Context, f *os.File, before *string, limit int, count 
 	return lines, oldest, ctx.Err()
 }
 
-// A page's translator first hears the lines just before the page, at most contextLines and about contextBytes of them:
-// what a line means can hang on one before it. A message a compaction kept comes again shortly after the compaction.
+// A message a compaction kept comes again shortly after the compaction's boundary: a page that starts between the two
+// must know the boundary. It is looked for in at most contextLines and about contextBytes before the page.
 const (
 	contextLines = 100
 	contextBytes = 1 << 20
 )
 
-// linesBefore are the lines before the offset end that a page's translator hears first, newest first.
-func linesBefore(ctx context.Context, f *os.File, end int64) ([][]byte, error) {
-	var lines [][]byte
-	size := 0
+// boundaryBefore is the last compaction's boundary shortly before the offset end, nil for none. Only a line that holds
+// its name is parsed, so a page costs no more than its own lines.
+func boundaryBefore(ctx context.Context, f *os.File, end int64) ([]byte, error) {
+	var boundary []byte
+	n, size := 0, 0
 	err := linesBackward(f, end, func(_ int64, data []byte) bool {
-		lines = append(lines, bytes.Clone(data))
+		if isBoundary(data) {
+			boundary = bytes.Clone(data)
+			return false
+		}
+		n++
 		size += len(data)
-		return ctx.Err() == nil && len(lines) < contextLines && size < contextBytes
+		return ctx.Err() == nil && n < contextLines && size < contextBytes
 	})
-	return lines, errors.Join(err, ctx.Err())
+	return boundary, errors.Join(err, ctx.Err())
+}
+
+// isBoundary reports whether the line is a compaction's boundary, and not one that only speaks of it.
+func isBoundary(data []byte) bool {
+	var l historyLine
+	return bytes.Contains(data, []byte(`"compact_boundary"`)) && json.Unmarshal(data, &l) == nil && l.Type == "system" && l.Subtype == "compact_boundary"
 }
 
 // historyLine is what tells whether a transcript line may yield entries.

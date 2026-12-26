@@ -91,7 +91,7 @@ func (d *Driver) switchLive(ctx context.Context, l *live, on bool) error {
 // Control or the terminal, as Claude Code's session file says.
 func (d *Driver) busyNow(ctx context.Context, l *live) bool {
 	d.mu.Lock()
-	busy := len(l.prompts) > 0 || len(l.requests) > 0
+	busy := l.busy()
 	key := l.sess.ProcKey()
 	d.mu.Unlock()
 	if !busy {

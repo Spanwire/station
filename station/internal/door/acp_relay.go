@@ -3,6 +3,7 @@ package door
 // What an ACP client of the door follows, and how the driven sessions' messages reach it (local protocol 4, ADR 0030).
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"strconv"
 
@@ -125,8 +126,11 @@ func (s *Server) wait(c *conn, id json.RawMessage, session string, answered bool
 	if s.waits == nil {
 		s.waits = map[string]*waiter{}
 	}
+	if s.run == "" {
+		s.run = rand.Text()
+	}
 	s.nextWait++
-	own := json.RawMessage(strconv.Quote(waitPrefix + strconv.FormatInt(s.nextWait, 10)))
+	own := json.RawMessage(strconv.Quote(waitPrefix + s.run + "-" + strconv.FormatInt(s.nextWait, 10)))
 	s.waits[acp.IDKey(own)] = &waiter{c: c, id: id, session: session, answered: answered}
 	return own
 }

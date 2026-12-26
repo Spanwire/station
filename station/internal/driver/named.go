@@ -91,7 +91,7 @@ func (d *Driver) lostAgent(l *live) bool {
 func (d *Driver) busy(ctx context.Context, id string) (*live, bool) {
 	d.mu.Lock()
 	l := d.live[id]
-	busy := l != nil && (l.closing || len(l.prompts) > 0 || len(l.requests) > 0)
+	busy := l != nil && (l.closing || l.busy())
 	key := ""
 	if l != nil {
 		key = l.sess.ProcKey()

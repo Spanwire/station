@@ -71,5 +71,5 @@ func (d *Driver) idleFor(now time.Time, limit time.Duration) []*live {
 
 // idle says nothing went on in l for limit, and nothing is open. With d.mu held.
 func idle(l *live, now time.Time, limit time.Duration) bool {
-	return !l.closing && l.why == "" && len(l.prompts) == 0 && len(l.requests) == 0 && now.Sub(l.active) >= limit
+	return !l.closing && l.why == "" && !l.busy() && now.Sub(l.active) >= limit
 }

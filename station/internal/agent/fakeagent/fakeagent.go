@@ -37,6 +37,8 @@ type Script struct {
 	FailSetMode bool `json:"failSetMode,omitempty"`
 	// QuietSetMode sends no current_mode_update after set_mode, as the adapter does for a client's set_mode.
 	QuietSetMode bool `json:"quietSetMode,omitempty"`
+	// OneAtATime refuses a prompt while a turn runs, as OpenCode does (#152).
+	OneAtATime bool `json:"oneAtATime,omitempty"`
 }
 
 // Step is one thing the agent does during a turn; exactly one field is set.
@@ -48,6 +50,7 @@ type Step struct {
 	Elicit     string          `json:"elicit,omitempty"`     // an elicitation/create with this message; says the answer
 	FS         string          `json:"fs,omitempty"`         // an fs/read_text_file request for this path; says the answer
 	Sleep      int             `json:"sleep,omitempty"`      // milliseconds
+	Fail       string          `json:"fail,omitempty"`       // answer the prompt with this error, and end the turn
 	Exit       *int            `json:"exit,omitempty"`       // exit at once with this code
 }
 

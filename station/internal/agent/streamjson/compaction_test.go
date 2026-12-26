@@ -146,3 +146,17 @@ func TestStreamAcrossACompaction(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// Only a compaction's boundary itself is read for the page after it, not a message that quotes one.
+func TestIsBoundary(t *testing.T) {
+	for line, want := range map[string]bool{
+		`{"type":"system","subtype":"compact_boundary","uuid":"b"}`:                                               true,
+		`{"type":"system","subtype":"turn_duration"}`:                                                             false,
+		`{"type":"user","message":{"role":"user","content":"what is \"subtype\":\"compact_boundary\"?"}}`:         false,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","input":{"subtype":"compact_boundary"}}]}}`: false,
+	} {
+		if got := isBoundary([]byte(line)); got != want {
+			t.Errorf("%s: %v", line, got)
+		}
+	}
+}
