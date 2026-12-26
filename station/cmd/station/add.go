@@ -448,12 +448,19 @@ func (a addPlan) failed(out io.Writer, done []string, step string, err error) er
 	return fmt.Errorf("%s (%w); run the same command again to go on: it looks at what is there first", what, err)
 }
 
-// apply runs the plan. It returns what station install said, for the report.
-func (a addPlan) apply(in io.Reader, out io.Writer) (string, error) {
+// installed is how the plan went: what station install said, and whether linger was refused.
+type installed struct {
+	said          string
+	lingerRefused bool
+}
+
+// apply runs the plan.
+func (a addPlan) apply(in io.Reader, out io.Writer) (installed, error) {
+	var went installed
 	done := []string{}
 	if a.get != "" {
 		if err := overSSH(a.host, nil, out, out, a.get, a.getArgs...); err != nil {
-			return "", a.failed(out, done, "installing the station program", err)
+			return went, a.failed(out, done, "installing the station program", err)
 		}
 		done = append(done, "the station program")
 	}
@@ -461,25 +468,24 @@ func (a addPlan) apply(in io.Reader, out io.Writer) (string, error) {
 	var said bytes.Buffer
 	both := io.MultiWriter(out, &said) // one writer for both, so that they are not written at once
 	if err := overSSH(a.host, in, both, both, `exec station install "$@"`, a.install...); err != nil {
-		return "", a.failed(out, done, "station install", err)
+		return went, a.failed(out, done, "station install", err)
 	}
 	done = append(done, "the station's configuration and service")
+	went.said = said.String()
 	if !a.linger {
-		return said.String(), nil
+		return went, nil
 	}
 	user := a.found.get("user")
 	err := overSSH(a.host, nil, out, out, `loginctl enable-linger "$1"`, user)
 	if lost(err) {
-		return "", a.failed(out, done, "loginctl enable-linger", err)
+		return went, a.failed(out, done, "loginctl enable-linger", err)
 	}
-	if err != nil {
-		fmt.Fprintf(out, "\nThe station stops when %s logs out. That needs root; run this on %s:\n    sudo loginctl enable-linger %s\n", user, a.host, user)
-	}
-	return said.String(), nil
+	went.lingerRefused = err != nil
+	return went, nil
 }
 
 // report waits for the services and says whether the station is online and Claude Code signed in.
-func (a addPlan) report(out io.Writer, said string) error {
+func (a addPlan) report(out io.Writer, went installed) error {
 	status, err := waitRunning(a.host, a.name)
 	if err != nil {
 		return a.failed(out, []string{"the station's configuration and service"}, "station status", err)
@@ -488,9 +494,10 @@ func (a addPlan) report(out io.Writer, said string) error {
 	switch {
 	case !running(status, a.name):
 		return fmt.Errorf("the station's services on %s don't run: look at its log there (journalctl --user -u %s on Linux)", a.host, service.Name(a.name))
-	case strings.Contains(said, "warning: Spanwire did not take"):
+	case strings.Contains(went.said, "warning: Spanwire did not take"):
 		return fmt.Errorf("the station is installed on %s but Spanwire did not take its first report (see above); it keeps trying", a.host)
-	case wire.Boundary(a.boundary) == wire.Local:
+	case went.lingerRefused: // said last, as the command's error
+	case strings.Contains(went.said, "boundary local:"): // also a station that keeps it, without --boundary
 		fmt.Fprintf(out, "The station on %s runs. Its boundary is local, so it never connects.\n", a.host)
 	default:
 		fmt.Fprintf(out, "The station on %s is online; Spanwire's Stations page shows it.\n", a.host)
@@ -499,6 +506,11 @@ func (a addPlan) report(out io.Writer, said string) error {
 		fmt.Fprintf(out, "Claude Code is on %s and signed in.\n", a.host)
 	} else {
 		fmt.Fprintf(out, "Claude Code is on %s but not signed in: run `ssh -t %s claude`, sign in there, and sessions can start.\n", a.host, a.host)
+	}
+	if went.lingerRefused {
+		user := a.found.get("user")
+		return fmt.Errorf("the station is installed on %s but stops when %s logs out, because keeping it running needs root there. Run on %s: sudo loginctl enable-linger %s",
+			a.host, user, a.host, user)
 	}
 	return nil
 }
@@ -529,11 +541,11 @@ func stationAdd(args []string, in io.Reader, out io.Writer) error {
 	if a := readLine(in); a != "y" && a != "yes" {
 		return errors.New("not confirmed: nothing was changed on " + r.host)
 	}
-	said, err := plan.apply(in, out)
+	went, err := plan.apply(in, out)
 	if err != nil {
 		return err
 	}
-	return plan.report(out, said)
+	return plan.report(out, went)
 }
 
 func nameFlag(name string) string {

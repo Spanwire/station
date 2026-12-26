@@ -32,7 +32,7 @@ Adding a machine takes a sign-in on it, the program, `station install` and, for 
 - **It shows the commands and asks; the default is no.** It runs only on a terminal, and not inside a session a station started. An existing station is named with its version; installing again keeps what was not given, and the program there is not upgraded.
 - **The program** comes, when `station` isn't there, from Homebrew on a Mac that has it, from the apt repository when the SSH user is root, and else from the latest release's archive into `~/.local/bin`, after its SHA-256 matches the release's `checksums.txt`.
 - **Pairing is install's own**, run through `ssh -t`: link, code and the question who approved are on the person's terminal (ADR 0029). The command handles no token and no set-up key, and forwards neither from its environment.
-- **The service runs as the user SSH signs in as.** The command never runs `sudo`. It tries `loginctl enable-linger` for that user, and if that is refused it prints the `sudo` command.
+- **The service runs as the user SSH signs in as.** The command never runs `sudo`. It tries `loginctl enable-linger` for that user, and if that is refused it ends with an error that names the `sudo` command, since the station would stop when the SSH session ends.
 - **The end**: it waits for both services to run, says whether Spanwire took the first report, and whether Claude Code is signed in or how to sign in. It holds no sign-in to Spanwire, so it does not ask the hub whether the station is online.
 - **Arguments** reach `ssh` as a vector. The other machine's login shell reads one line, so the script and every value are single-quoted; values with control characters or backslashes, and hosts that start with `-` or hold spaces, are refused.
 

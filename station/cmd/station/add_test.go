@@ -365,3 +365,30 @@ func TestAddTakesTheAddressOfThisMachinesStation(t *testing.T) {
 		t.Error(out, m.read("ran"))
 	}
 }
+
+// Without linger the station stops with the ssh session, so that must not end as a success.
+func TestAddLingerRefused(t *testing.T) {
+	m := newFarMachine(t)
+	m.program("loginctl", `[ "$1" = show-user ] && echo Linger=no && exit 0; exit 1`)
+	out, err := m.add("y\n", fresh...)
+	if err == nil || !strings.Contains(err.Error(), "stops when someone logs out") || !strings.Contains(err.Error(), "sudo loginctl enable-linger someone") {
+		t.Fatal(err, out)
+	}
+	if strings.Contains(out, "is online") || !strings.Contains(out, "signed in") {
+		t.Error(out)
+	}
+}
+
+// A station that keeps its boundary local is never called online, though --boundary was not given.
+func TestAddExistingLocalStation(t *testing.T) {
+	m := newFarMachine(t)
+	m.program("station", strings.Replace(m.fakeStation(), `echo "Spanwire has this station's 0 sessions"`,
+		`echo "boundary local: this station never connects to Spanwire"`, 1))
+	if err := os.WriteFile(filepath.Join(m.home, "installed"), []byte("(default)\tlocal\t\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := m.add("y\n", "box")
+	if err != nil || strings.Contains(out, "is online") || !strings.Contains(out, "it never connects") {
+		t.Fatal(err, out)
+	}
+}
