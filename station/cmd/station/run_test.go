@@ -14,7 +14,7 @@ import (
 )
 
 // A program watch ends the station when the program on disk is replaced.
-func TestWatchForReplacementEndsTheStation(t *testing.T) {
+func TestWatchProgramEndsTheStation(t *testing.T) {
 	version = "1.2.3"
 	t.Cleanup(func() { version = "dev" })
 	was := interactive
@@ -36,7 +36,7 @@ func TestWatchForReplacementEndsTheStation(t *testing.T) {
 		Interval:   10 * time.Millisecond,
 		Stop:       func() error { mu.Lock(); stopped++; mu.Unlock(); return nil },
 	}
-	watchForReplacement(context.Background(), o)
+	watchProgram(context.Background(), o)
 
 	// Replace the program on disk the way an upgrade does, and wait for the watch to notice.
 	deadline := time.Now().Add(5 * time.Second)
@@ -61,7 +61,7 @@ func TestWatchForReplacementEndsTheStation(t *testing.T) {
 
 // A station run by hand, or from a checkout at version "dev", is left alone: its program is never replaced,
 // and ending it would cut off whatever it is doing.
-func TestWatchForReplacementLeavesHandRunAndDevAlone(t *testing.T) {
+func TestWatchProgramLeavesHandRunAndDevAlone(t *testing.T) {
 	prog := filepath.Join(t.TempDir(), "station")
 	if err := os.WriteFile(prog, []byte("the program"), 0o755); err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestWatchForReplacementLeavesHandRunAndDevAlone(t *testing.T) {
 				Interval:   10 * time.Millisecond,
 				Stop:       func() error { mu.Lock(); stopped++; mu.Unlock(); return nil },
 			}
-			watchForReplacement(context.Background(), o)
+			watchProgram(context.Background(), o)
 
 			// Replace the program anyway: nothing should watch it.
 			if err := os.WriteFile(prog, []byte("the replaced program"), 0o755); err != nil {
