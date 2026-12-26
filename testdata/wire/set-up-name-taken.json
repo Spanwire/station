@@ -1,0 +1,3 @@
+{
+  "error": "there is already a station with this name, and this machine can't prove it is its own; choose another name, or have its person revoke it or give it a new install command in Spanwire"
+}

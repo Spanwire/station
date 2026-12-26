@@ -15,6 +15,8 @@ brew install spanwire/tap/station            # Mac; on Debian and Ubuntu: sudo a
 station install --url https://spanwire.example.org --start-dir ~/work   # prints a code to approve in Spanwire
 ```
 
+A machine with a set-up key from Spanwire sets itself up with nobody at a page: `STATION_SET_UP_KEY=…` (or `--set-up-key -` to paste it on stdin), and no token — Spanwire gives it its own station and token, no code to approve. The station keeps an install secret beside its configuration, so installing again renews the same station; `--station-name` chooses the name it gets in Spanwire. The key is refused next to a token and never goes on the command line: [ADR 0050](docs/adr/0050-install-takes-a-set-up-key.md).
+
 A set-up tool such as Ansible sets a station's folders and its agents on a local model (OpenCode, Qwen Code), without a person to confirm, in a file only root can write: see the end of `station --help` and [ADR 0037](docs/adr/0037-a-set-up-tool-manages-a-station-with-a-file-only-root-writes.md).
 
 For many machines there is an Ansible role: [ansible/](ansible/README.md).

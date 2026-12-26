@@ -1,0 +1,7 @@
+{
+  "installSecret": "swinst_Zk3vT8qLw1XyR5nB7cJ0sD4hG9mP2aFe6uKiO_tV-Qx",
+  "stationName": "build-01",
+  "name": "default",
+  "startDir": "/home/you/projects",
+  "hostname": "build-01"
+}

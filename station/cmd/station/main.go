@@ -62,6 +62,8 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         [--boundary connected|presence|local] [--approve] [--no-updates]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
+        with STATION_SET_UP_KEY=… (or --set-up-key - on stdin) and no token it sets itself up with a set-up key:
+        Spanwire gives it its own station and token, with nobody at a page (--station-name for the name it gets there)
         installing again keeps the agents, the approved folders (without --root), the running driven sessions,
         every flag you don't give again, and at the same address the token (--token "" pairs anew)
   station uninstall [--name <name>] [--keep-config]
@@ -214,6 +216,8 @@ func install(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	url := fs.String("url", "", "Spanwire's address, e.g. https://spanwire.example.org")
 	token := fs.String("token", "", "the station token from Spanwire; better: set STATION_TOKEN, or pass - to read it from stdin")
+	setupKey := fs.String("set-up-key", "", "read a set-up key from stdin (the key never goes on the command line; better: "+setUpKeyEnv+"=…): Spanwire then gives this station its own token, with nobody at a page")
+	stationName := fs.String("station-name", "", "the name this station gets in Spanwire when it sets itself up with a set-up key (default: this machine's name)")
 	startDir := fs.String("start-dir", "", "the folder new sessions start in; Claude Code must trust it")
 	doneAfter := fs.Duration("done-after", 2*time.Hour, "how long a session is idle, with nothing open, before it is done")
 	allowHTTP := fs.Bool("allow-http", false, "permit plain http to a Spanwire on the local network (private, loopback or link-local addresses), e.g. before TLS is set up; the token then travels unencrypted")
@@ -236,6 +240,16 @@ func install(args []string, out io.Writer) error {
 	if err := resolve(); err != nil {
 		return err
 	}
+	// The set-up key comes from the environment or stdin, never from an argument, and is refused next to a token:
+	// install takes one or the other, before anything is sent.
+	setUpKey, err := readSetUpKey(*setupKey, os.Getenv(setUpKeyEnv), os.Stdin)
+	if err != nil {
+		return err
+	}
+	if setUpKey != "" && (*token != "" || os.Getenv("STATION_TOKEN") != "") {
+		return errors.New("install takes a set-up key or a token, not both: leave out the token (unset STATION_TOKEN, drop --token), " +
+			"or leave out the set-up key (unset " + setUpKeyEnv + ", drop --set-up-key -)")
+	}
 	newStart := *startDir != ""
 	oldToken, err := keepFlags(fs, *cfgPath, want.set(), out)
 	if err != nil {
@@ -246,6 +260,12 @@ func install(args []string, out io.Writer) error {
 		return fmt.Errorf("the administrator's file can't be used, so the station would let no session start: %w", err)
 	}
 	b := wire.Boundary(*boundary)
+	if setUpKey != "" && b == wire.Local {
+		return errors.New("--boundary local: the station never connects, so it takes no set-up key")
+	}
+	if setUpKey != "" && want.set() {
+		return errors.New("--expect-org and --expect-handle check who approves a pairing; with a set-up key there is none")
+	}
 	tok := oldToken
 	if tok == "" {
 		if tok, err = installToken(b, *token, out); err != nil {
@@ -297,15 +317,47 @@ func install(args []string, out io.Writer) error {
 	if err := reachChecks(cfg, dir, out); err != nil {
 		return err
 	}
-	paired, err := tokenOrPair(&cfg, *name, *want, out)
-	if err != nil {
-		return err
+	// The token install saves: one from a set-up key when the station has none and a key was given, one from a
+	// pairing as before, or the one the installation was given or kept. A kept token is not asked about before
+	// Spanwire answers it: the set-up key is used only when that answer is 401 (firstContact below).
+	paired, via := false, "pairing"
+	switch {
+	case setUpKey != "" && cfg.Token == "":
+		tok, err := setUpForInstall(cfg, *name, *cfgPath, resolveStationName(*stationName), setUpKey, out)
+		if err != nil {
+			return err
+		}
+		cfg.Token, paired, via = tok, true, "set-up"
+		if err := cfg.Validate(); err != nil {
+			return err
+		}
+	case setUpKey != "":
+		if err := cfg.Validate(); err != nil {
+			return err
+		}
+	default:
+		paired, err = tokenOrPair(&cfg, *name, *want, out)
+		if err != nil {
+			return err
+		}
 	}
-	if err := saveInstall(*name, *cfgPath, cfg, paired, out); err != nil {
+	if err := saveInstall(*name, *cfgPath, cfg, paired, via, out); err != nil {
 		return err
 	}
 
-	firstContact(cfg, out)
+	if err := firstContact(cfg, out); err != nil && setUpKey != "" && errors.Is(err, hub.ErrUnauthorized) {
+		fmt.Fprintln(out, "Spanwire refused the station's token; setting the station up again with the set-up key")
+		tok, err := setUpForInstall(cfg, *name, *cfgPath, resolveStationName(*stationName), setUpKey, out)
+		if err != nil {
+			return err
+		}
+		cfg.Token = tok
+		if err := config.Save(*cfgPath, cfg); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "saved %s with the new token\n", *cfgPath)
+		firstContact(cfg, out)
+	}
 
 	return startServices(*name, *cfgPath, cfg, out)
 }
@@ -434,15 +486,15 @@ func reachChecks(cfg config.Config, dir string, out io.Writer) error {
 	return nil
 }
 
-// saveInstall writes the configuration and its approved folders; a token just paired for is dropped, and said so,
-// when the folders can't be approved.
-func saveInstall(name, cfgPath string, cfg config.Config, paired bool, out io.Writer) error {
+// saveInstall writes the configuration and its approved folders; a token just paired or set up for is dropped, and
+// said so, when the folders can't be approved.
+func saveInstall(name, cfgPath string, cfg config.Config, paired bool, via string, out io.Writer) error {
 	if old, err := config.Load(cfgPath, home()); err == nil && old.Approve && !cfg.Approve {
 		fmt.Fprintln(out, "warning: approve was on and is now off: named sessions get their agents' tokens and send without asking you. Install again with --approve to keep it.")
 	}
 	approved, err := installApproved(name, cfgPath, cfg)
 	if err != nil {
-		return dropped(paired, err)
+		return dropped(paired, via, err)
 	}
 	if err := config.Save(cfgPath, cfg); err != nil {
 		return err
@@ -523,6 +575,11 @@ func uninstall(args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "removed %s\n", *cfgPath)
+		if err := os.Remove(installSecretPath(*cfgPath)); err == nil {
+			fmt.Fprintf(out, "removed %s\n", installSecretPath(*cfgPath))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }
@@ -638,11 +695,12 @@ func snapshotCmd(args []string, out io.Writer) error {
 }
 
 // firstContact sends Spanwire what the boundary lets out, so the station shows there before its service runs: the
-// first snapshot, a presence report, or, for a local station, nothing.
-func firstContact(cfg config.Config, out io.Writer) {
+// first snapshot, a presence report, or, for a local station, nothing. It returns the error of that call when
+// Spanwire did not take it, so install can answer a refused token with the set-up key.
+func firstContact(cfg config.Config, out io.Writer) error {
 	if cfg.Bound() == wire.Local {
 		fmt.Fprintln(out, "boundary local: this station never connects to Spanwire; its sessions stay on this machine")
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -654,16 +712,17 @@ func firstContact(cfg config.Config, out io.Writer) {
 	if cfg.Bound() == wire.PresenceOnly {
 		if err := client.PostPresence(ctx, station.NeedsYou(snap)); err != nil {
 			fmt.Fprintf(out, "warning: Spanwire did not take a first presence report: %v\nThe service is installed anyway and keeps trying.\n", err)
-			return
+			return err
 		}
 		fmt.Fprintln(out, "Spanwire hears only that this station is online and how many sessions need you; its sessions stay on this machine")
-		return
+		return nil
 	}
 	if err := client.PostSnapshot(ctx, snap); err != nil {
 		fmt.Fprintf(out, "warning: Spanwire did not take a first snapshot: %v\nThe service is installed anyway and keeps trying.\n", err)
-	} else {
-		fmt.Fprintf(out, "Spanwire has this station's %d sessions\n", len(snap.Sessions))
+		return err
 	}
+	fmt.Fprintf(out, "Spanwire has this station's %d sessions\n", len(snap.Sessions))
+	return nil
 }
 
 // readToken takes the token from STATION_TOKEN, from stdin with --token -, or, with a warning, from --token itself,
