@@ -16,7 +16,7 @@ Protocol 14 adds two optional fields to the snapshot (the minimum stays 12).
 
 - `station.load`: `{ cpu, memoryFree, at }`, measured every 30 s. `cpu` is the 1-minute load average divided by the cores the station may use; `memoryFree` the share of memory a new program could use (0 to 1); `at` the time.
   - Linux: `/proc/loadavg` and `/proc/meminfo` (`MemAvailable`). In a container the cgroup's limits count where there are any: memory is the limit less the working set (usage less inactive file cache), if it is below the machine's; cores are the CPUs the process may run on (its affinity), or the cgroup's quota when that is lower (cgroup v2, else v1).
-  - macOS, without cgo: `sysctl -n vm.loadavg hw.logicalcpu hw.memsize` and `vm_stat`; memory is the free, inactive and speculative pages, which the system can reclaim.
+  - macOS, without cgo: `sysctl -n vm.loadavg hw.logicalcpu kern.memorystatus_level`; memory is the last value, the percentage macOS itself counts as free, divided by 100. It includes file caches a new program can have.
   - Left out where it can't be read, and once the last reading is 5 minutes old.
 - `station.agents[].wait`: `{ ms, at }`, for an agent with a model of the station's own (Qwen Code, OpenCode, and one set in the administrator's file, ADR 0037, like any other): how long a one-token request to its model server took. `ms` is null when the server didn't answer within 60 s or refused (any status but 2xx, a redirect included).
   - The request is `POST <baseUrl>/chat/completions` with `max_tokens` 1 and one message, the word `ping`, and the server's key as the sessions have it. It works with any OpenAI-compatible server and needs no setting there.

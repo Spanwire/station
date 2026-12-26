@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,29 +91,38 @@ func TestLinuxUnreadable(t *testing.T) {
 	}
 }
 
-const vmStat = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
-Pages free:                               10000.
-Pages active:                            500000.
-Pages inactive:                           30000.
-Pages speculative:                         5000.
-Pages purgeable:                           7000.
-`
+// darwin is a Mac whose kern.memorystatus_level reads level.
+func darwin(level string) *runtest.Fake {
+	return &runtest.Fake{Replies: map[string]runtest.Reply{
+		"/usr/sbin/sysctl -n vm.loadavg hw.logicalcpu kern.memorystatus_level": {Out: "{ 2.00 1.50 1.00 }\n10\n" + level + "\n"},
+	}}
+}
 
 func TestDarwin(t *testing.T) {
-	f := &runtest.Fake{Replies: map[string]runtest.Reply{
-		"/usr/sbin/sysctl -n vm.loadavg hw.logicalcpu hw.memsize": {Out: "{ 2.00 1.50 1.00 }\n10\n8589934592\n"}, // 8 GiB
-		"/usr/bin/vm_stat": {Out: vmStat},
-	}}
-	l, err := Reader{OS: "darwin", Runner: f, Now: func() time.Time { return at }}.Read(context.Background())
+	l, err := Reader{OS: "darwin", Runner: darwin("26"), Now: func() time.Time { return at }}.Read(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// (10000+30000+5000) pages of 16 KiB = 737280000 bytes of 8 GiB
-	if l.CPU != 0.2 || l.MemoryFree != 0.086 {
+	if l.CPU != 0.2 || l.MemoryFree != 0.26 {
 		t.Fatalf("%+v", l)
 	}
 	if _, err := (Reader{OS: "darwin", Runner: &runtest.Fake{}}).Read(context.Background()); err == nil {
 		t.Fatal("sysctl failed and there is a load")
 	}
-	var _ run.Runner = f
+	var _ run.Runner = &runtest.Fake{}
+}
+
+func TestDarwinMemoryLevel(t *testing.T) {
+	for level, want := range map[string]float64{"0": 0, "100": 1} {
+		l, err := Reader{OS: "darwin", Runner: darwin(level)}.Read(context.Background())
+		if err != nil || l.MemoryFree != want {
+			t.Errorf("%s: %+v %v", level, l, err)
+		}
+	}
+	for _, level := range []string{"many", "NaN", "101", "-1"} {
+		_, err := Reader{OS: "darwin", Runner: darwin(level)}.Read(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "kern.memorystatus_level") || !strings.Contains(err.Error(), level) {
+			t.Errorf("%s: %v", level, err)
+		}
+	}
 }
