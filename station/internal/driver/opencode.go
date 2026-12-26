@@ -148,6 +148,7 @@ func openCodeConfig(o OpenCode) map[string]any {
 	for _, hidden := range []string{"build", "plan", "general", "explore"} {
 		agents[hidden] = map[string]any{"hidden": true}
 	}
+	agents["title"] = map[string]any{"disabled": true} // its request outlives a cancel and holds the model (#108)
 	modes := map[string][]openCodeRule{
 		"ask":                    {},
 		"edit":                   edit,
