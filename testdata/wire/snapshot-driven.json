@@ -60,6 +60,19 @@
       "error": "apt-get install ended with an error",
       "output": "Reading package lists...\nE: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4711 (unattended-upgr)"
     },
+    "workingCopies": "keep",
+    "cleanUp": {
+      "waiting": ["c2f81e4a-9d63-4b07-a5e1-7f0b3c8d2e19"],
+      "kept": [{ "path": "/home/you/projects/tmp/webapp", "why": "unpushed", "reason": "commits of 1 local branch or tag are on no remote" }],
+      "last": {
+        "at": "2026-12-05T08:30:00.000Z",
+        "freedBytes": 734003200,
+        "removed": [
+          { "path": "/home/you/projects/tmp/hub", "what": "copy", "bytes": 524288000 },
+          { "path": "/home/you/projects/tmp/station", "what": "build_output", "bytes": 209715200 }
+        ]
+      }
+    },
     "claudeUsage": { "fiveHour": { "utilization": 81, "resetsAt": "2026-12-05T12:00:00.000Z" }, "sevenDay": { "utilization": 33.5, "resetsAt": "2026-12-09T08:00:00.000Z" }, "at": "2026-12-05T09:20:00.000Z" },
     "connectors": [
       {
@@ -91,7 +104,8 @@
       "allowBypass": false,
       "roots": [
         "/home/you/projects"
-      ]
+      ],
+      "workingCopies": "clean"
     }
   },
   "sessions": [

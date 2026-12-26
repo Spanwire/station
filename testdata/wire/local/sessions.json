@@ -15,6 +15,7 @@
       "roots": ["/home/you/projects"],
       "stopIdleAfterMinutes": 60,
       "defaultRemoteControl": false,
+      "workingCopies": "keep",
       "claudeUsage": {
         "fiveHour": { "utilization": 81, "resetsAt": "2026-12-05T12:00:00.000Z" },
         "sevenDay": { "utilization": 33.5, "resetsAt": "2026-12-09T08:00:00.000Z" },
@@ -32,7 +33,8 @@
       "limits": {
         "allowSlashCommands": true,
         "allowBypass": false,
-        "roots": ["/home/you/projects"]
+        "roots": ["/home/you/projects"],
+        "workingCopies": "clean"
       }
     },
     "sessions": [

@@ -8,6 +8,7 @@
     "defaultMode": "acceptEdits",
     "roots": ["/home/you/projects/spanwire"],
     "stopIdleAfterMinutes": 60,
-    "defaultRemoteControl": false
+    "defaultRemoteControl": false,
+    "workingCopies": "clean"
   }
 }
