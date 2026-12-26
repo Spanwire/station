@@ -28,6 +28,7 @@ type session struct {
 	// mapped between it and id, so Spanwire sees only id.
 	agentID string
 	modes   []string
+	images  bool // the agent takes images in a prompt (initialize)
 	next    int64
 	calls   map[string]chan acp.Message
 	quiet   atomic.Bool // while the station settles the session: what the agent says to the station's commands is not relayed
@@ -35,13 +36,10 @@ type session struct {
 	onEnd   func()      // once the process ended
 }
 
-func newSession(proc agent.Proc, key, id string) *session {
-	return newSessionEnding(proc, key, id, nil)
-}
-
-// newSessionEnding is a session that runs onEnd once its process ended.
-func newSessionEnding(proc agent.Proc, key, id string, onEnd func()) *session {
-	s := &session{ProcSession: agent.NewProcSession(proc), key: key, claude: true, id: id, calls: map[string]chan acp.Message{}, onEnd: onEnd}
+// newSession is a session of the runner r that runs onEnd, when there is one, once its process ended.
+func (r *runner) newSession(proc agent.Proc, key, id string, onEnd func()) *session {
+	s := &session{ProcSession: agent.NewProcSession(proc), key: key, claude: r.claude(), modeOption: r.cfg.ModeOption, id: id,
+		calls: map[string]chan acp.Message{}, onEnd: onEnd}
 	go s.read()
 	return s
 }
@@ -161,8 +159,16 @@ func (s *session) write(m acp.Message) error {
 }
 
 // initialize declares form elicitation (so questions arrive) and subagents; never fs or terminal.
+// It keeps whether the agent takes images in a prompt.
 func (s *session) initialize(ctx context.Context, version string) error {
-	return s.call(ctx, "initialize", map[string]any{
+	var res struct {
+		AgentCapabilities struct {
+			PromptCapabilities struct {
+				Image bool `json:"image"`
+			} `json:"promptCapabilities"`
+		} `json:"agentCapabilities"`
+	}
+	err := s.call(ctx, "initialize", map[string]any{
 		"protocolVersion": 1,
 		"clientCapabilities": map[string]any{
 			"fs":          map[string]bool{"readTextFile": false, "writeTextFile": false},
@@ -171,7 +177,18 @@ func (s *session) initialize(ctx context.Context, version string) error {
 			"subagents":   map[string]any{},
 		},
 		"clientInfo": map[string]string{"name": "spanwire-station", "version": version},
-	}, nil)
+	}, &res)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.images = res.AgentCapabilities.PromptCapabilities.Image
+	return err
+}
+
+// TakesImages is what the agent's initialize said (agent.ImageTaker).
+func (s *session) TakesImages() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.images
 }
 
 func (s *session) setID(id string, modes *modeState) {
@@ -302,8 +319,12 @@ func (s *session) mapID(m acp.Message, from, to string) acp.Message {
 
 // learnID takes the agent's own id of the session from what the agent says, when it isn't the session's id and not
 // a UUID: one process serves one session, so it can only be this one's. A session taken over after a restart
-// (Attach) maps the lines handed over before the driver told it the id (MapAgentSessionID).
+// (Attach) maps the lines handed over before the driver told it the id (MapAgentSessionID). Claude Code takes the
+// session's id for its own, so such an id there is a subagent's.
 func (s *session) learnID(m acp.Message) {
+	if s.claude {
+		return
+	}
 	var p struct {
 		SessionID string `json:"sessionId"`
 	}

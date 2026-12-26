@@ -29,8 +29,10 @@ import "encoding/json"
 // that names an agent the station doesn't offer is refused; one that names none is Claude Code's, as before.
 // Protocol 14 adds how busy the station is (Spanwire #475, ADR 0038), both optional: Station.Load, and Wait in an
 // agent's entry that runs the station's own model. Spanwire still serves protocol 12 and up.
+// Protocol 15 adds Room to an agent's entry (Spanwire #490, ADR 0039): the station's own word on whether it takes
+// another task for that agent, optional too.
 const (
-	Protocol       = 14
+	Protocol       = 15
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -136,6 +138,27 @@ type Wait struct {
 	At string `json:"at"`
 }
 
+// Room is whether a station takes another task for an agent now. Reason says why not, in words that don't move with
+// every measurement, so that a snapshot goes out only when the answer changes; Why is the same as one of Spanwire's
+// codes (RoomTasks and so on), "" where none fits. At is when the station worked it out.
+type Room struct {
+	Free   bool   `json:"free"`
+	Reason string `json:"reason,omitempty"`
+	Why    string `json:"why,omitempty"`
+	At     string `json:"at"`
+}
+
+// The codes of Room.Why, as Spanwire's pages know them.
+const (
+	RoomTasks       = "tasks"
+	RoomStarting    = "starting"
+	RoomUnmeasured  = "unmeasured"
+	RoomCPU         = "cpu"
+	RoomMemory      = "memory"
+	RoomModelServer = "model_server"
+	RoomClaudeLimit = "claude_limit"
+)
+
 // ClaudeUsage is a Claude login's 5-hour and 7-day use, as Claude Code's /usage shows it, and when the station read it.
 // Only these numbers: never the token they were read with.
 type ClaudeUsage struct {
@@ -181,6 +204,8 @@ type DrivenAgent struct {
 	Model *string `json:"model"` // the model it runs, when the station sets it (Qwen Code's); null: the agent's own choice
 	// Wait is how long its model server took for one token (protocol 14); only with a Model of the station's own.
 	Wait *Wait `json:"wait,omitempty"`
+	// Room is whether the station takes another task for it (protocol 15); only a connected station says it.
+	Room *Room `json:"room,omitempty"`
 	// Modes are the permission modes a start may name, bypass ones only where the station allows them.
 	Modes []Mode `json:"modes"`
 	// DefaultMode is what a start of it without a mode gets: the station's defaultMode for Claude Code, "default"
@@ -292,6 +317,16 @@ type Driven struct {
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
 	// RemoteControl: whether the session is on claude.ai and in the Claude apps (protocol 12, ADR 0034).
 	RemoteControl bool `json:"remoteControl"`
+	// PromptCapabilities: what the session's agent takes in a prompt beside text (Spanwire #299); nil: text only.
+	PromptCapabilities *PromptCapabilities `json:"promptCapabilities,omitempty"`
+	// Retry: the model request the agent is retrying (#142); nil when it is not retrying. For the snapshot's state and
+	// reason only, not on the wire.
+	Retry *Retry `json:"-"`
+}
+
+// PromptCapabilities are ACP's promptCapabilities as far as the station relays them: whether the agent takes images.
+type PromptCapabilities struct {
+	Image bool `json:"image"`
 }
 
 type Mode struct {
@@ -311,6 +346,13 @@ type Request struct {
 type Usage struct {
 	Used int64 `json:"used"`
 	Size int64 `json:"size"`
+}
+
+// Retry is a model request the agent retries while it works (#142): Attempt which try it is of the same request,
+// Message what the last try answered.
+type Retry struct {
+	Attempt int
+	Message string
 }
 
 type Subagent struct {
@@ -655,6 +697,10 @@ const (
 type RefusalData struct {
 	Code string `json:"code"`
 }
+
+// MaxPromptBytes is the most a prompt with its images may hold (Spanwire's MAX_PROMPT_BYTES, Spanwire ADR 0102): its
+// echo, one message per block, fits in the largest message Spanwire takes (6 MiB).
+const MaxPromptBytes = 5 << 20
 
 // MaxPostMessages and MaxPostBytes bound one POST to PathACP.
 const (

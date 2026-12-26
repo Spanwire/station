@@ -287,7 +287,7 @@ func lastLine(s string) string {
 	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
 		s = s[i+1:]
 	}
-	return truncateRunes(s, 500)
+	return TruncateRunes(s, 500)
 }
 
 // exitedBy reports whether err is a process's exit, and its wait status.

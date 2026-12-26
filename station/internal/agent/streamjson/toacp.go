@@ -98,15 +98,17 @@ func (t *Translator) user(l line, child string) []acp.Message {
 	if l.IsReplay && child == "" {
 		t.consumeOne()
 	}
+	person := t.History && !l.IsMeta && child == ""
 	var msgs []acp.Message
 	for _, b := range blocks(l.Message.Content) {
-		switch b.Type {
-		case "tool_result":
+		switch {
+		case b.Type == "tool_result":
 			msgs = append(msgs, t.toolResult(b, child)...)
-		case "text":
-			if t.History && !l.IsMeta && child == "" && b.Text != "" {
-				msgs = append(msgs, t.said(b.Text)...)
-			}
+		case b.Type == "text" && person && b.Text != "":
+			msgs = append(msgs, t.said(b.Text)...)
+		case b.Type == "image" && person && b.Source != nil && b.Source.Type == "base64":
+			msgs = append(msgs, t.update("", map[string]any{"sessionUpdate": "user_message_chunk",
+				"content": map[string]string{"type": "image", "mimeType": b.Source.MediaType, "data": b.Source.Data}}))
 		}
 	}
 	return msgs

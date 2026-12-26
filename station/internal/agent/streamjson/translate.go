@@ -115,6 +115,14 @@ type block struct {
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"`
 	IsError   bool            `json:"is_error"`
+	Source    *imageSource    `json:"source"`
+}
+
+// imageSource is where an image block of Claude's API has its image: in base64 ("base64"), or elsewhere.
+type imageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
 }
 
 func blocks(raw json.RawMessage) []block {

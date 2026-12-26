@@ -12,11 +12,17 @@ import (
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
-// shrink cuts the longest texts of a message until it fits in MaxMessageBytes, and marks its update truncated.
+// shrink cuts the longest texts of a message until it fits in MaxMessageBytes, and marks its update truncated. An
+// image of a person's message stays whole: MaxPromptBytes bounds it.
 func shrink(data []byte) []byte {
 	var m map[string]any
 	if json.Unmarshal(data, &m) != nil {
 		return data
+	}
+	if p, ok := m["params"].(map[string]any); ok {
+		if u, ok := p["update"].(map[string]any); ok && agent.IsPersonImage(u) {
+			return data
+		}
 	}
 	for _, limit := range []int{100_000, 20_000, 2_000, 200} {
 		cut := false
@@ -139,7 +145,9 @@ func (d *Driver) forget(batch []wire.ACPItem) {
 		}
 		kept := l.ring[:0]
 		for _, it := range l.ring {
-			if !seqs[it.Seq] {
+			if seqs[it.Seq] {
+				l.ringBytes -= len(it.Message)
+			} else {
 				kept = append(kept, it)
 			}
 		}
@@ -152,12 +160,14 @@ func (d *Driver) flush(ctx context.Context) error {
 	for {
 		batch, taken := d.take()
 		if len(taken) == 0 {
+			d.writeRecords()
 			return nil
 		}
 		if err := d.post(ctx, batch); err != nil {
 			return err
 		}
 		d.done(batch, taken)
+		d.writeRecords() // before persist: a restart goes on after the lines persisted
 		d.persist(taken)
 	}
 }

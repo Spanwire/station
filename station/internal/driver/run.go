@@ -47,7 +47,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	}
 	dir, _ := agent.CheckFolder(folder, d.roots.Get())
 	e := agent.Entry{SessionID: sess.ID(), AgentSessionID: agentSessionID(sess), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
-		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), ProcKey: sess.ProcKey(), Gen: 1,
+		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), Images: agent.TakesImages(sess), ProcKey: sess.ProcKey(), Gen: 1,
 		AgentName: named.name, Key: named.key, AgentReason: named.reason, Selection: kept(a.Selection)}
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)
@@ -55,7 +55,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	}
 	l := d.adopt(e, runner, sess)
 	if a.Prompt != "" {
-		if err := d.prompt(ctx, e.SessionID, l, a.Prompt); err != nil {
+		if err := d.prompt(ctx, l, agent.TextPrompt(e.SessionID, a.Prompt)); err != nil {
 			return wire.StartResult{}, err
 		}
 	}
@@ -247,25 +247,28 @@ func (d *Driver) startRunner(tool string) (agent.Agent, error) {
 }
 
 // prompt sends the station's own prompt (the first, or one sent again after a resume).
-func (d *Driver) prompt(ctx context.Context, id string, l *live, text string) error {
+func (d *Driver) prompt(ctx context.Context, l *live, p agent.PromptParams) error {
 	d.mu.Lock()
 	d.next++
 	pid := json.RawMessage(strconv.Quote(acp.StationPrefix + "p" + strconv.FormatInt(d.next, 10)))
 	d.mu.Unlock()
-	m, err := acp.NewRequest(pid, agent.MethodPrompt, agent.TextPrompt(id, text))
+	m, err := acp.NewRequest(pid, agent.MethodPrompt, p)
 	if err != nil {
 		return err
 	}
-	d.sent(id, l, m, text)
+	d.sent(p.SessionID, l, m, p)
 	return l.sess.Send(ctx, m)
 }
 
 // adopt follows a session with a process.
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
-	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, kind: agent.ToolOf(e.Agent), sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), prompts: map[string]string{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
+	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, kind: agent.ToolOf(e.Agent), sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), images: e.Images, prompts: map[string]agent.PromptParams{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now(), active: d.o.Now()}
 	for _, id := range e.Prompts { // open when the station stopped; what the agent answered meanwhile comes with its lines
-		l.prompts[id], l.status = "", "working"
+		l.prompts[id], l.status = agent.PromptParams{}, "working"
+	}
+	if d.recorded(e.Agent) {
+		l.rec = d.o.Records.Open(e.SessionID, l.gen)
 	}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
@@ -402,6 +405,7 @@ func (d *Driver) detach() {
 	defer d.mu.Unlock()
 	for id, l := range d.live {
 		l.closing = true
+		l.rec.Close(true)
 		l.sess.Detach()
 		delete(d.live, id)
 	}

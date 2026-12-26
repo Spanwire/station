@@ -42,9 +42,11 @@ func (d *Driver) filterNow() agent.Filter {
 	return agent.Filter{AllowBypass: s.AllowBypass, NoSlashCommands: !s.AllowSlashCommands}
 }
 
-// filterOf is the filter for a session of the agent tool: its modes, and for Qwen Code the model the station sets.
-func (d *Driver) filterOf(tool string) agent.Filter {
+// filterOf is the filter for a session of the agent tool: its modes, whether it takes images, and for Qwen Code the
+// model the station sets.
+func (d *Driver) filterOf(tool string, images bool) agent.Filter {
 	f := d.filterNow()
+	f.Images = images
 	f.Known = agent.ModesOf(tool)
 	if k := agent.KindOf(tool); k.StationModel {
 		f.Model = d.o.Models[k.ID]

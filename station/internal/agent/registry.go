@@ -36,6 +36,8 @@ type Entry struct {
 	StoppedAt      *time.Time `json:"stoppedAt,omitempty"` // when it stopped, for the snapshot's statusSince
 	RemoteControl  bool       `json:"remoteControl"`
 	Modes          []string   `json:"modes,omitempty"` // the modes the agent offered
+	// Images: the agent takes images in a prompt, as it said when its process started; kept for a restart and a resume.
+	Images bool `json:"images,omitempty"`
 	// Where the relay stands, so a restarted station attaches to the supervisor's process where it left off:
 	// the process (ProcKey), the last line handled whole (LineSeq) and the last seq posted to Spanwire (Seq).
 	ProcKey string `json:"procKey,omitempty"`

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
+	"github.com/Spanwire/station/station/internal/agent/record"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/appstop"
@@ -34,9 +35,11 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 // f is the configuration file the person changes the station's folders in (ADR 0025): a start outside them names
 // the command that adds one, and on a station set to approve, Touch ID may let it in.
 func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, ap approval.Approver, f Folders, log *slog.Logger) *driver.Driver {
+	// A hand-approved folder is held where its links lead (#118); the administrator's folders stay as written, each
+	// only while its path has no link in it (ADR 0037).
 	roots := agent.NewRoots(cfg.Roots)
-	if f.Managed {
-		roots = agent.NewFixedRoots(cfg.Roots)
+	if !f.Managed {
+		roots = agent.NewRoots(agent.ResolveFolders(cfg.Roots))
 	}
 	sp := spawner(ctx, cfg, log)
 	rc, stopDir := runnerConfig(ctx, cfg, version, roots, ap, log)
@@ -70,6 +73,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		LiveRoots: roots, AddFolder: addCommand(f.Name), ManagedFolders: f.Managed, OutsideFolder: outside,
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason, Models: agentModels(cfg),
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Histories: map[string]streamjson.History{agent.QwenCode: acprunner.QwenHistory(cfg.Home)}, Spawner: sp,
+		Records:    &record.Store{Dir: filepath.Join(cfg.DataDir, "history"), Log: log},
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
 		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,

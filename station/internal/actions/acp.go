@@ -33,6 +33,13 @@ const (
 	LoadFlush = 2 * time.Second
 )
 
+// LoadImages is how many bytes of the person's images a session/load replays, newest kept: Spanwire drops the oldest
+// entries of a load over 32 MiB, and images must not cost the conversation its text. An older one is replayed as the
+// text olderImage.
+var LoadImages = 16 << 20
+
+const olderImage = `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"[image]"}}`
+
 // acpDriven is what ACP needs of the driver beyond the commands.
 type acpDriven interface {
 	// Deliver is Send that says whether the message was kept for a stopped session's resume rather than given to
@@ -194,6 +201,7 @@ func (a *Actions) sessionLoad(ctx context.Context, m acp.Message, sessionID stri
 		}
 		before = page.Before
 	}
+	boundImages(pages)
 	out := make([]json.RawMessage, 0, total+1)
 	for i := len(pages) - 1; i >= 0; i-- {
 		for _, e := range pages[i] {
@@ -212,6 +220,22 @@ func (a *Actions) sessionLoad(ctx context.Context, m acp.Message, sessionID stri
 		out = out[len(out)-LoadLimit:]
 	}
 	return append(out, answer(m, json.RawMessage("{}"))...), nil
+}
+
+// boundImages holds the images of a load's pages (newest page first, entries oldest first) to LoadImages bytes.
+func boundImages(pages [][]wire.HistoryEntry) {
+	left := LoadImages
+	for _, page := range pages {
+		for i := len(page) - 1; i >= 0; i-- {
+			var u map[string]any
+			if json.Unmarshal(page[i].Update, &u) != nil || !agent.IsPersonImage(u) {
+				continue
+			}
+			if left -= len(page[i].Update); left < 0 {
+				page[i].Update = json.RawMessage(olderImage)
+			}
+		}
+	}
 }
 
 // sessionEnd stops (session/close) or removes (session/delete) a driven session.

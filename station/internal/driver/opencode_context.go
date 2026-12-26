@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/Spanwire/station/station/internal/config"
 )
 
 // openCodeOutput is the longest answer OpenCode asks the model for, in tokens: its own default.
@@ -53,7 +55,7 @@ func (o OpenCode) withContext(ctx context.Context) OpenCode {
 			continue
 		}
 		if o.Context = m.MaxModelLen; o.Context == 0 {
-			o.Context = m.Meta.Ctx / 3 // so that three long sessions fit beside each other
+			o.Context = m.Meta.Ctx / config.ContextShare // so that that many long sessions fit beside each other
 		}
 	}
 	return o

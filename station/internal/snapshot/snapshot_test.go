@@ -293,6 +293,41 @@ func TestBuild_Driven(t *testing.T) {
 	}
 }
 
+// A driven session whose agent retries the model request (#142): while it retries, the reason says so; from the
+// third attempt the session needs its person, as a failed turn does.
+func TestBuild_DrivenRetry(t *testing.T) {
+	home := t.TempDir()
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: `[]`},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	working := func(id, short string, attempt int) wire.Session {
+		return wire.Session{SessionID: id, ShortID: wire.Str(short), Name: "devbox-5e", Kind: "driven", Cwd: "/home/you/projects",
+			StartedAt: "2026-12-03T08:00:00.000Z", Status: "working", StatusSince: "2026-12-03T08:59:00.000Z", Clones: []wire.Clone{},
+			Driven: &wire.Driven{Agent: "claude-code", Runner: "acp", Mode: "auto", Retry: &wire.Retry{Attempt: attempt, Message: "Context size has been exceeded."}}}
+	}
+	b := &Builder{
+		Station: wire.Station{Hostname: "devbox", OS: "linux", Version: "test", StartDir: "/home/you/projects", DoneAfterMinutes: 120},
+		Claude:  claude.CLI{Runner: fake, ConfigDir: home},
+		Runner:  fake,
+		Tmux:    tmux.Tmux{Runner: fake},
+		Now:     func() time.Time { return now },
+		Driven:  drivenSource{working(idInteractive, "73fa1024", 2), working(idHalf, "faa684c4", 3)},
+	}
+	s := b.Build(context.Background(), true)
+	if len(s.Sessions) != 2 {
+		t.Fatalf("%+v", s)
+	}
+	if x := s.Sessions[0]; x.State != wire.Working || x.StateReason != "the model doesn't answer: Context size has been exceeded., attempt 2" {
+		t.Errorf("attempt 2: %s %q", x.State, x.StateReason)
+	}
+	if x := s.Sessions[1]; x.State != wire.NeedsYou || x.StateReason != "the model doesn't answer: Context size has been exceeded., attempt 3" {
+		t.Errorf("attempt 3: %s %q", x.State, x.StateReason)
+	}
+}
+
 // After /clear a driven session's Claude Code runs as another session, which claude agents lists: it is the driven
 // one's process (under its ACP adapter), not a terminal session, and is not shown twice (ADR 0015).
 func TestBuild_DrivenClearedIsNotListedTwice(t *testing.T) {
@@ -363,5 +398,16 @@ func TestSameIgnoresLoadAndWait(t *testing.T) {
 	c.Station.Agents[0].ID = "opencode"
 	if Same(a, c) {
 		t.Fatal("another agent counts as no change")
+	}
+}
+
+func TestSameCountsARoomButNotWhenItWasWorkedOut(t *testing.T) {
+	of := func(free bool, at string) wire.Snapshot {
+		room := &wire.Room{Free: free, At: at}
+		return wire.Snapshot{Station: wire.Station{DrivenStation: &wire.DrivenStation{Agents: []wire.DrivenAgent{{ID: "claude-code", Room: room}}}}}
+	}
+	a := of(true, "1")
+	if !Same(a, of(true, "2")) || Same(a, of(false, "1")) || a.Station.Agents[0].Room.At != "1" {
+		t.Error("a room's time must not count, its answer must, and the snapshot stays as it was")
 	}
 }

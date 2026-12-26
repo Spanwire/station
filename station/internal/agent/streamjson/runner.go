@@ -232,6 +232,9 @@ func (s *session) ID() string      { return s.id }
 func (s *session) ProcKey() string { return s.id }
 func (s *session) Modes() []string { return append([]string(nil), Modes...) }
 
+// TakesImages is true: Claude Code takes image blocks in a stream-json user line.
+func (s *session) TakesImages() bool { return true }
+
 func (s *session) Send(_ context.Context, m acp.Message) error {
 	lines, replies, err := s.tr.FromACP(m)
 	if err != nil {

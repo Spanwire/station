@@ -26,7 +26,7 @@ func (f Filter) answer(m acp.Message, pending PendingRequests) (acp.Message, err
 	}
 	out := acp.Message{JSONRPC: acp.Version, ID: m.ID}
 	if m.Error != nil {
-		out.Error = &acp.Error{Code: m.Error.Code, Message: truncateRunes(m.Error.Message, 1000)}
+		out.Error = &acp.Error{Code: m.Error.Code, Message: TruncateRunes(m.Error.Message, 1000)}
 		return out, nil
 	}
 	result, err := f.result(req, m.Result)
@@ -144,7 +144,8 @@ func plainValue(v json.RawMessage) bool {
 	return json.Unmarshal(v, &n) == nil
 }
 
-func truncateRunes(s string, n int) string {
+// TruncateRunes is the first n characters of s.
+func TruncateRunes(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}

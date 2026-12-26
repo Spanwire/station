@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -77,6 +78,15 @@ func LineHistory(path func(sessionID, folder string) string, count func([]byte) 
 	}
 }
 
+// ParseCursor is the byte offset a page's cursor names, from 0 to end.
+func ParseCursor(cursor string, end int64) (int64, error) {
+	b, err := strconv.ParseInt(cursor, 10, 64)
+	if err != nil || b < 0 || b > end {
+		return 0, fmt.Errorf("%q is not a cursor of this history", cursor)
+	}
+	return b, nil
+}
+
 // readPage reads the transcript's lines backwards from before (its end when nil) until they hold limit entries:
 // the lines, newest first, and the offset of the oldest.
 func readPage(ctx context.Context, f *os.File, before *string, limit int, count func([]byte) int) ([][]byte, int64, error) {
@@ -86,9 +96,9 @@ func readPage(ctx context.Context, f *os.File, before *string, limit int, count 
 	}
 	end := info.Size()
 	if before != nil {
-		b, err := strconv.ParseInt(*before, 10, 64)
-		if err != nil || b < 0 || b > end {
-			return nil, 0, fmt.Errorf("%q is not a cursor of this history", *before)
+		b, err := ParseCursor(*before, end)
+		if err != nil {
+			return nil, 0, err
 		}
 		end = b
 	}
@@ -142,8 +152,8 @@ func translate(tr *Translator, data []byte) []wire.HistoryEntry {
 	return out
 }
 
-// EntryUpdate is a session/update's update for a history entry, its long texts cut and marked truncated; nil for
-// any other message.
+// EntryUpdate is a session/update's update for a history entry, its long texts cut and marked truncated, a person's
+// image whole; nil for any other message.
 func EntryUpdate(m acp.Message) json.RawMessage {
 	var p struct {
 		Update map[string]any `json:"update"`
@@ -153,7 +163,9 @@ func EntryUpdate(m acp.Message) json.RawMessage {
 	}
 	cut := false
 	for k, v := range p.Update {
-		p.Update[k] = truncateStrings(v, &cut)
+		if !agent.IsPersonImage(p.Update) {
+			p.Update[k] = truncateStrings(v, &cut)
+		}
 	}
 	if cut {
 		p.Update["truncated"] = true
@@ -180,6 +192,27 @@ func truncateStrings(v any, cut *bool) any {
 		}
 	}
 	return v
+}
+
+// LastLine is a file's last line that isn't empty and the byte offset it starts at; none for a missing or empty file.
+func LastLine(path string) (at int64, line []byte, err error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil, nil
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, nil, err
+	}
+	err = linesBackward(f, info.Size(), func(offset int64, data []byte) bool {
+		at, line = offset, bytes.Clone(data)
+		return false
+	})
+	return at, line, err
 }
 
 const readBlock = 64 << 10

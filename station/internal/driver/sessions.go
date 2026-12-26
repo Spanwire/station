@@ -7,10 +7,11 @@ import (
 	"sort"
 
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/record"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// History is a page of the session's past, from its transcript.
+// History is a page of the session's past, from its agent's transcript or the station's record (ADR 0041).
 func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryPage, error) {
 	e, ok := d.entry(a.SessionID)
 	if !ok {
@@ -30,7 +31,10 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 		seq = &n
 	}
 	history := d.o.History
-	if tool := agent.ToolOf(e.Agent); tool != agent.ClaudeCode {
+	if tool := agent.ToolOf(e.Agent); d.recorded(tool) {
+		d.writeRecords()
+		history = d.o.Records.History
+	} else if tool != agent.ClaudeCode {
 		history = d.o.Histories[tool]
 	}
 	if history == nil {
@@ -42,6 +46,28 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 	}
 	page.Seq = seq
 	return page, nil
+}
+
+// recorded reports whether the station keeps the history of the agent tool's sessions itself: it reads no transcript of
+// that agent (ADR 0041).
+func (d *Driver) recorded(tool string) bool {
+	tool = agent.ToolOf(tool)
+	return d.o.Records != nil && tool != agent.ClaudeCode && d.o.Histories[tool] == nil
+}
+
+// writeRecords writes the running sessions' histories up to what Spanwire took.
+func (d *Driver) writeRecords() {
+	posted := map[*record.Session]int64{}
+	d.mu.Lock()
+	for _, l := range d.live {
+		if l.rec != nil {
+			posted[l.rec] = l.posted
+		}
+	}
+	d.mu.Unlock()
+	for rec, seq := range posted {
+		rec.Write(seq)
+	}
 }
 
 // Stop ends the session's process; the session stays, stopped, and a prompt resumes it.
@@ -116,6 +142,9 @@ func (d *Driver) Remove(ctx context.Context, sessionID string) error {
 	if err := d.o.Registry.Delete(sessionID); err != nil {
 		return err
 	}
+	if err := d.o.Records.Remove(sessionID); err != nil {
+		d.o.Log.Error("driven session removed: its history is left", "session", sessionID, "error", err)
+	}
 	d.o.Changed()
 	return nil
 }
@@ -182,6 +211,9 @@ func stoppedSession(e agent.Entry) wire.Session {
 	dr := &wire.Driven{Agent: e.Agent, Runner: e.Runner, Model: e.Model, Mode: e.Mode, Modes: modes(e.Modes), Requests: []wire.Request{},
 		Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason, ContinuedAs: e.ContinuedAs, ReachableAs: reachableAs(e),
 		Selection: selected(e.Selection), RemoteControl: e.RemoteControl}
+	if e.Images {
+		dr.PromptCapabilities = &wire.PromptCapabilities{Image: true}
+	}
 	since := e.Created
 	if e.StoppedAt != nil {
 		since = *e.StoppedAt
@@ -190,12 +222,13 @@ func stoppedSession(e agent.Entry) wire.Session {
 		StartedAt: stamp(e.Created), Status: "stopped", StatusSince: stamp(since), Clones: []wire.Clone{}, Driven: dr}
 }
 
-// liveSession adds what a running session says of itself: its status, mode, model, use, open requests and
+// liveSession adds what a running session says of itself: its status, mode, model, use, retries, open requests and
 // subagents. With d.mu held.
 func liveSession(s *wire.Session, l *live, pids map[string]int) {
 	dr := s.Driven
 	s.Status, s.StatusSince, s.Pid = l.status, stamp(l.since), pids[l.sess.ProcKey()]
 	dr.Mode, dr.Model, dr.Usage, dr.LastSeq = l.mode, l.model, l.usage, l.seq
+	dr.Retry = l.retry
 	if m := l.sess.Modes(); len(m) > 0 {
 		dr.Modes = modes(m)
 	}
