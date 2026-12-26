@@ -19,6 +19,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/shell"
 )
 
 // Command is the station's subcommand the hook runs: station app-stop <folder>.
@@ -38,12 +39,9 @@ func Ends(text string) bool {
 // Settings are the Claude Code settings that install the hook: exe is the station's binary, folder where it leaves
 // requests. Claude Code runs a command hook through a shell, so both are quoted.
 func Settings(exe, folder string) map[string]any {
-	hook := map[string]any{"type": "command", "command": quote(exe) + " " + Command + " " + quote(folder)}
+	hook := map[string]any{"type": "command", "command": shell.Quote(exe) + " " + Command + " " + shell.Quote(folder)}
 	return map[string]any{"hooks": map[string]any{"UserPromptSubmit": []any{map[string]any{"hooks": []any{hook}}}}}
 }
-
-// quote makes s one word for a POSIX shell.
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // Hook is the hook itself: it reads Claude Code's UserPromptSubmit input from in and, for a prompt that Ends, leaves
 // the request in folder and writes the block to out. Any other prompt passes untouched. A prompt it can't read

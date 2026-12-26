@@ -17,6 +17,7 @@ import (
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/service"
+	"github.com/Spanwire/station/station/internal/shell"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -103,9 +104,8 @@ cp "$tmp/station" "$HOME/.local/bin/station.new"
 chmod 755 "$HOME/.local/bin/station.new"
 mv "$HOME/.local/bin/station.new" "$HOME/.local/bin/station"`
 
-// quote makes s one word of a POSIX shell. ssh hands the other machine one line for its login shell, so every value
-// goes through here; what a shell could read differently inside the quotes is refused before (plain).
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+// ssh hands the other machine one line for its login shell, so the script and every value are quoted (shell.Quote);
+// what a shell could read differently inside the quotes is refused before (plain).
 
 // plain refuses what can't be passed on unchanged: control characters, and the backslash, which some login shells
 // read inside quotes.
@@ -118,9 +118,9 @@ func plain(what, s string) error {
 
 // remoteCommand is script with args as sh runs it on the other machine.
 func remoteCommand(script string, args ...string) string {
-	words := []string{"sh", "-c", quote(`PATH="$PATH:` + addExtraPath + `"; export PATH; UNITS="` + addUnitDir + `"` + "\n" + script), "spanwire-add"}
+	words := []string{"sh", "-c", shell.Quote(`PATH="$PATH:` + addExtraPath + `"; export PATH; UNITS="` + addUnitDir + `"` + "\n" + script), "spanwire-add"}
 	for _, a := range args {
-		words = append(words, quote(a))
+		words = append(words, shell.Quote(a))
 	}
 	return strings.Join(words, " ")
 }
@@ -425,7 +425,7 @@ func (a addPlan) showCommands(out io.Writer) {
 	shown := []string{"station", "install"}
 	for _, arg := range a.install {
 		if strings.ContainsAny(arg, " '\"$;&|()<>*?") {
-			arg = quote(arg)
+			arg = shell.Quote(arg)
 		}
 		shown = append(shown, arg)
 	}
