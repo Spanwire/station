@@ -72,8 +72,9 @@
     that:
       - __station_version is version(__station_min_version, '>=')
       - station_working_copies is not defined or __station_version is version(__station_min_version, '>')
+      - "'images' not in (station_opencode | default({})) or __station_version is version(__station_min_version, '>')"
     fail_msg: >-
-      This role needs station {{ __station_min_version }} or newer, with station_working_copies one newer than that,
+      This role needs station {{ __station_min_version }} or newer, with station_working_copies or station_opencode.images one newer than that,
       and {{ __station_program }} is '{{ __station_version }}'. Run it once with station_package_state=latest.
     quiet: true
   when: __station_version | length > 0 or not ansible_check_mode

@@ -115,6 +115,9 @@ type OpenCode struct {
 	// AllowCommands are commands (a command and its first words, such as "make check") that run without asking in
 	// the work mode, with any arguments: added by the machine's owner only, never by a project or Spanwire.
 	AllowCommands []string `json:"allowCommands,omitempty"`
+	// Images says that the model takes images. Off, OpenCode is told that it takes text only and a prompt with an
+	// image is refused: a model server without image support refuses every request of a session that holds one (#155).
+	Images bool `json:"images,omitempty"`
 }
 
 // Check refuses an OpenCode setting the station can't run sessions with.

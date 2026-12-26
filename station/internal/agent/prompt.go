@@ -55,6 +55,15 @@ func TakesImages(s Session) bool {
 	return ok && t.TakesImages()
 }
 
+// TextOnly is an agent that may be set up for a model that takes no images, whatever the agent says in initialize.
+type TextOnly interface{ TextOnly() bool }
+
+// IsTextOnly says whether a's model is set to take text only.
+func IsTextOnly(a Agent) bool {
+	t, ok := a.(TextOnly)
+	return ok && t.TextOnly()
+}
+
 // IsPersonImage says whether a session/update's update is an image of a person's message, which is never cut: half an
 // image is none.
 func IsPersonImage(update map[string]any) bool {

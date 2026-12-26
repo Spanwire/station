@@ -113,7 +113,7 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 		}
 	}
 	if o := cfg.OpenCode; o != nil {
-		oc := &driver.OpenCode{Command: o.Command, BaseURL: o.BaseURL, Model: o.Model, APIKey: o.APIKey, AllowCommands: o.AllowCommands,
+		oc := &driver.OpenCode{Command: o.Command, BaseURL: o.BaseURL, Model: o.Model, APIKey: o.APIKey, AllowCommands: o.AllowCommands, Images: o.Images,
 			DataDir: cfg.DataDir, Env: otherAgentEnv(cfg)}
 		if err := driver.CheckOpenCode(ctx, run.Exec{}, *oc); err != nil {
 			log.Warn("driven sessions: OpenCode is not offered", "reason", err.Error())

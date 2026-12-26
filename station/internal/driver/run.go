@@ -360,6 +360,7 @@ func (d *Driver) recover(ctx context.Context) {
 		return
 	}
 	for _, e := range entries {
+		e = d.withoutImages(e)
 		if d.recoverable(e) {
 			d.reattach(ctx, e)
 		} else if d.leftBehind(e) {
@@ -367,6 +368,22 @@ func (d *Driver) recover(ctx context.Context) {
 		}
 	}
 	d.o.Changed()
+}
+
+// withoutImages is e, and the registry's entry with it, without "takes images" where its agent is set to text only now:
+// the session may have started before that (#155).
+func (d *Driver) withoutImages(e agent.Entry) agent.Entry {
+	if !e.Images {
+		return e
+	}
+	if runner, err := d.runnerOf(e); err != nil || !agent.IsTextOnly(runner) {
+		return e
+	}
+	e.Images = false
+	if _, err := d.o.Registry.Update(e.SessionID, func(e *agent.Entry) { e.Images = false }); err != nil {
+		d.o.Log.Warn("driven session: noting that it takes no images", "session", e.SessionID, "error", err)
+	}
+	return e
 }
 
 // leftBehind is a session whose process ended by itself while prompts waited, and that the station didn't resume before

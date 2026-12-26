@@ -132,6 +132,23 @@ func effect(t *testing.T, cfg map[string]any, mode, action, resource string) str
 	return out
 }
 
+// OpenCode is told what the model takes: text only, unless the setting says images too (#155).
+func TestOpenCodeCapabilities(t *testing.T) {
+	for images, want := range map[bool]string{
+		false: `"capabilities":{"input":["text"],"output":["text"]}`,
+		true:  `"capabilities":{"input":["text","image"],"output":["text"]}`,
+	} {
+		o := OpenCode{Model: "m", Images: images}
+		if cfg, _ := json.Marshal(openCodeConfig(o)); !strings.Contains(string(cfg), want) {
+			t.Errorf("images %v: want %s in %s", images, want, cfg)
+		}
+		agents, _, _ := Agents(RunnerConfig{OpenCode: &o}, nil)
+		if agent.IsTextOnly(agents[agent.OpenCode]) == images {
+			t.Errorf("images %v: the runner says the opposite", images)
+		}
+	}
+}
+
 // The modes' rules (ADR 0036): ask asks for all but reading; edit lets edits run; work runs the list and the owner's
 // commands, and asks for anything chained, piped, redirected or substituted, a push to main, a path outside the
 // folder, and a command behind bin/task run that isn't on the list; yolo runs every

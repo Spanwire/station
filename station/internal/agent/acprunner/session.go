@@ -21,6 +21,7 @@ type session struct {
 	// modeOption, when set, is the config option that holds the agent's mode (OpenCode's "mode", ADR 0036): it
 	// offers no ACP modes, so session/set_mode is sent as session/set_config_option of this option.
 	modeOption string
+	textOnly   bool // Config.TextOnly
 
 	mu sync.Mutex
 	id string
@@ -28,7 +29,7 @@ type session struct {
 	// mapped between it and id, so Spanwire sees only id.
 	agentID string
 	modes   []string
-	images  bool // the agent takes images in a prompt (initialize)
+	images  bool // the agent takes images in a prompt (initialize), and its model does (Config.TextOnly)
 	next    int64
 	calls   map[string]chan acp.Message
 	quiet   atomic.Bool // while the station settles the session: what the agent says to the station's commands is not relayed
@@ -38,7 +39,7 @@ type session struct {
 
 // newSession is a session of the runner r that runs onEnd, when there is one, once its process ended.
 func (r *runner) newSession(proc agent.Proc, key, id string, onEnd func()) *session {
-	s := &session{ProcSession: agent.NewProcSession(proc), key: key, claude: r.claude(), modeOption: r.cfg.ModeOption, id: id,
+	s := &session{ProcSession: agent.NewProcSession(proc), key: key, claude: r.claude(), modeOption: r.cfg.ModeOption, textOnly: r.cfg.TextOnly, id: id,
 		calls: map[string]chan acp.Message{}, onEnd: onEnd}
 	go s.read()
 	return s
@@ -180,11 +181,14 @@ func (s *session) initialize(ctx context.Context, version string) error {
 	}, &res)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.images = res.AgentCapabilities.PromptCapabilities.Image
+	s.images = res.AgentCapabilities.PromptCapabilities.Image && !s.textOnly
 	return err
 }
 
-// TakesImages is what the agent's initialize said (agent.ImageTaker).
+// TextOnly says whether the runner's agent is set up for a model that takes no images (agent.TextOnly).
+func (r *runner) TextOnly() bool { return r.cfg.TextOnly }
+
+// TakesImages is what the agent's initialize said, false for a model that takes text only (agent.ImageTaker).
 func (s *session) TakesImages() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

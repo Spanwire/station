@@ -24,6 +24,8 @@ type OpenCode struct {
 	// AllowCommands are the machine owner's commands that run without asking in the work mode, besides
 	// OpenCodeCommands.
 	AllowCommands []string
+	// Images: the model takes images; otherwise OpenCode is told that it takes text only (ADR 0040).
+	Images bool
 	// DataDir is the station's folder for OpenCode's configuration, data, state and cache, in place of the person's.
 	DataDir string
 	// Env is its environment besides OpenCode's own: the sessions' marker and PATH, without CLAUDE_CONFIG_DIR.
@@ -109,7 +111,13 @@ func rule(action, resource, effect string) openCodeRule {
 // isn't allowed asks, reading runs, Code Mode is off (execute denied: its script could reach OpenCode's own tools,
 // and MCP tools are listed directly), and Spanwire's tools run without asking.
 func openCodeConfig(o OpenCode) map[string]any {
-	model := map[string]any{"name": o.Model}
+	// Without capabilities OpenCode takes a model for one that takes images; with text only it puts an error text in
+	// an image's place in every request, so one image doesn't end the session (#155).
+	input := []string{"text"}
+	if o.Images {
+		input = append(input, "image")
+	}
+	model := map[string]any{"name": o.Model, "capabilities": map[string][]string{"input": input, "output": {"text"}}}
 	if o.Context > 0 {
 		model["limit"] = map[string]int{"context": o.Context, "output": min(openCodeOutput, o.Context/4)}
 	}
