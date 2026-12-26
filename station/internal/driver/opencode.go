@@ -26,6 +26,9 @@ type OpenCode struct {
 	AllowCommands []string
 	// Images: the model takes images; otherwise OpenCode is told that it takes text only (ADR 0040).
 	Images bool
+	// WebSearch names the provider OpenCode searches the web through; empty: the agent searches nowhere, since its
+	// words would go to an outside service and the machine's owner turns it on (#160).
+	WebSearch string
 	// DataDir is the station's folder for OpenCode's configuration, data, state and cache, in place of the person's.
 	DataDir string
 	// Env is its environment besides OpenCode's own: the sessions' marker and PATH, without CLAUDE_CONFIG_DIR.
@@ -164,9 +167,19 @@ func openCodeConfig(o OpenCode) map[string]any {
 		"share":         "disabled",
 		"update":        "disable",
 		"permissions":   base,
+		"websearch":     webSearchSetting(o.WebSearch),
 		"default_agent": agent.KindOf(agent.OpenCode).DefaultMode,
 		"agents":        agents,
 	}
+}
+
+// webSearchSetting is OpenCode's websearch setting: false while the machine's owner hasn't named a provider, and then
+// that provider's. Off, the agent searches the web nowhere, since its words would go to an outside service (#160).
+func webSearchSetting(provider string) any {
+	if provider == "" {
+		return false
+	}
+	return map[string]any{"provider": provider}
 }
 
 // MCPToolsAction is OpenCode's permission action of Spanwire's MCP server's tools (<server>_<tool>).

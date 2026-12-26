@@ -149,6 +149,20 @@ func TestOpenCodeCapabilities(t *testing.T) {
 	}
 }
 
+// OpenCode is told about web search (#160): off unless the setting names a provider, and then that provider's.
+func TestOpenCodeWebSearch(t *testing.T) {
+	for search, want := range map[string]string{
+		"":      `"websearch":false`,
+		"exa":   `"websearch":{"provider":"exa"}`,
+		"brave": `"websearch":{"provider":"brave"}`,
+	} {
+		cfg, _ := json.Marshal(openCodeConfig(OpenCode{Model: "m", WebSearch: search}))
+		if !strings.Contains(string(cfg), want) {
+			t.Errorf("web search %q: want %s in %s", search, want, cfg)
+		}
+	}
+}
+
 // The modes' rules (ADR 0036): ask asks for all but reading; edit lets edits run; work runs the list and the owner's
 // commands, and asks for anything chained, piped, redirected or substituted, a push to main, a path outside the
 // folder, and a command behind bin/task run that isn't on the list; yolo runs every

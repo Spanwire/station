@@ -119,6 +119,9 @@ type OpenCode struct {
 	// Images says that the model takes images. Off, OpenCode is told that it takes text only and a prompt with an
 	// image is refused: a model server without image support refuses every request of a session that holds one (#155).
 	Images bool `json:"images,omitempty"`
+	// WebSearch names the provider OpenCode searches the web through, an id such as "exa". Off, the agent searches
+	// the web nowhere: its words would go to an outside service, so the machine's owner turns it on (#160).
+	WebSearch string `json:"webSearch,omitempty"`
 }
 
 // Check refuses an OpenCode setting the station can't run sessions with.
@@ -130,6 +133,9 @@ func (o OpenCode) Check() error {
 		if err := CheckAllowCommand(c); err != nil {
 			return fmt.Errorf("openCode.allowCommands: %w", err)
 		}
+	}
+	if o.WebSearch != "" && !webSearchPattern.MatchString(o.WebSearch) {
+		return fmt.Errorf("openCode.webSearch %q: a provider id, up to 40 lowercase letters, digits and dashes", o.WebSearch)
 	}
 	return nil
 }
@@ -215,6 +221,10 @@ func PathFor(root bool, home, name string) string {
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// webSearchPattern is a web search provider id: lowercase letters, digits and dashes, at most 40, not starting with a
+// dash. It reaches OpenCode's config, so only an id-shaped value passes.
+var webSearchPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
 // CheckName accepts an instance name: empty for the default instance, otherwise lowercase letters, digits and
 // dashes, at most 32, not starting with a dash. It ends up in file and service names, so nothing else is allowed.

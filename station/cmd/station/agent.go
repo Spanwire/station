@@ -43,7 +43,7 @@ var errAgentInSession = errors.New("agent can't run inside a session the station
 //	station agent list
 //	station agent qwen-code --url <model server> --model <model> [--command <qwen>]   (the key in QWEN_CODE_API_KEY)
 //	station agent qwen-code --off
-//	station agent opencode --url <model server> --model <model> [--command <opencode>] [--allow-command "<command>"]… [--images]   (the key in STATION_OPENCODE_API_KEY)
+//	station agent opencode --url <model server> --model <model> [--command <opencode>] [--allow-command "<command>"]… [--images] [--web-search <id>]   (the key in STATION_OPENCODE_API_KEY)
 //	station agent opencode --off
 func agentCmd(args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -60,6 +60,7 @@ func agentCmd(args []string, out io.Writer) error {
 	var allow commandList
 	fs.Var(&allow, "allow-command", "opencode: a command that runs without asking in the work mode, with any arguments (repeat it)")
 	images := fs.Bool("images", false, "opencode: the model takes images; without it OpenCode is told that it takes text only")
+	webSearch := fs.String("web-search", "", "opencode: the web search provider's id (e.g. exa); without it OpenCode searches the web nowhere")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return fmt.Errorf("agent %s: %w", sub, err)
@@ -87,11 +88,13 @@ func agentCmd(args []string, out io.Writer) error {
 	case sub == "opencode" && *off:
 		return removeOpenCode(*name, *cfgPath, out)
 	case sub == "opencode":
-		return setOpenCode(*name, *cfgPath, *command, *url, *model, allow, *images, out)
+		return setOpenCode(*name, *cfgPath, *command, *url, *model, allow, *images, *webSearch, out)
 	case len(allow) > 0:
 		return errors.New("agent qwen-code takes no --allow-command")
 	case *images:
 		return errors.New("agent qwen-code takes no --images")
+	case *webSearch != "":
+		return errors.New("agent qwen-code takes no --web-search")
 	case *off:
 		return removeQwen(*name, *cfgPath, out)
 	}
@@ -120,19 +123,23 @@ func removeOpenCode(name, cfgPath string, out io.Writer) error {
 }
 
 // setOpenCode sets OpenCode up in the configuration at cfgPath, with the commands its work mode may run without
-// asking and whether its model takes images, once the person at the machine confirmed it.
-func setOpenCode(name, cfgPath, command, url, model string, allow []string, images bool, out io.Writer) error {
+// asking, whether its model takes images and which provider it searches the web through (empty: nowhere), once the
+// person at the machine confirmed it.
+func setOpenCode(name, cfgPath, command, url, model string, allow []string, images bool, webSearch string, out io.Writer) error {
 	s, err := modelAgentSetting("opencode", command, url, model, os.Getenv(OpenCodeKeyEnv), exec.LookPath)
 	if err != nil {
 		return err
 	}
-	o := &config.OpenCode{QwenCode: *s, AllowCommands: allow, Images: images}
+	o := &config.OpenCode{QwenCode: *s, AllowCommands: allow, Images: images, WebSearch: webSearch}
 	if err := o.Check(); err != nil {
 		return err
 	}
 	what := "OpenCode (" + o.Command + "), which sends their code to " + o.BaseURL + " (model " + o.Model + ")"
 	if len(allow) > 0 {
 		what += " and runs " + strings.Join(allow, ", ") + " without asking"
+	}
+	if o.WebSearch != "" {
+		what += " and searches the web through " + o.WebSearch
 	}
 	if err := confirmAgent(name, what); err != nil {
 		return err
@@ -231,7 +238,11 @@ func listAgents(name, cfgPath string, out io.Writer) error {
 		if o.Images {
 			images = "\timages"
 		}
-		fmt.Fprintf(out, "opencode\t%s\t%s\t%s\t%s%s\n", o.Command, o.BaseURL, o.Model, strings.Join(o.AllowCommands, ", "), images)
+		webSearch := ""
+		if o.WebSearch != "" {
+			webSearch = "\tweb search " + o.WebSearch
+		}
+		fmt.Fprintf(out, "opencode\t%s\t%s\t%s\t%s%s%s\n", o.Command, o.BaseURL, o.Model, strings.Join(o.AllowCommands, ", "), images, webSearch)
 	}
 	return managedErr
 }
