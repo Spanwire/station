@@ -47,12 +47,13 @@ func (st *scanned) gitCalls(line []byte) {
 			var in struct {
 				Command string `json:"command"`
 			}
-			if json.Unmarshal(b.Input, &in) == nil && MakesCopy(in.Command) {
-				if st.gitOpen == nil {
-					st.gitOpen = map[string]GitCall{}
-				}
-				st.gitOpen[b.ID] = GitCall{ID: b.ID, Command: in.Command, Cwd: e.Cwd, From: e.Timestamp}
+			if json.Unmarshal(b.Input, &in) != nil || !MakesCopy(in.Command) {
+				continue
 			}
+			if st.gitOpen == nil {
+				st.gitOpen = map[string]GitCall{}
+			}
+			st.gitOpen[b.ID] = GitCall{ID: b.ID, Command: in.Command, Cwd: e.Cwd, From: e.Timestamp}
 		case e.Type == "user" && b.Type == "tool_result":
 			if c, ok := st.gitOpen[b.ToolUseID]; ok {
 				delete(st.gitOpen, b.ToolUseID)

@@ -13,7 +13,7 @@ import (
 
 // folders writes a configuration with fields of a newer station too, mode 0640, and returns its path and its start
 // folder (resolved, as on macOS where the temporary folder is a link).
-func folders(t *testing.T, extra map[string]any) (path, start string) {
+func tempFolders(t *testing.T, extra map[string]any) (path, start string) {
 	t.Helper()
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	start = filepath.Join(base, "start")
@@ -52,7 +52,7 @@ func fileFields(t *testing.T, path string) map[string]json.RawMessage {
 // Adding a folder resolves it (absolute, cleaned, links resolved), keeps the start folder a file without roots had,
 // and leaves every other field, an unknown one too, and the file's mode as they were.
 func TestAddRoot(t *testing.T) {
-	path, start := folders(t, nil)
+	path, start := tempFolders(t, nil)
 	repo := filepath.Join(filepath.Dir(start), "repo")
 	_ = os.MkdirAll(repo, 0o755)
 	link := filepath.Join(filepath.Dir(start), "link")
@@ -83,7 +83,7 @@ func TestAddRoot(t *testing.T) {
 
 // A folder a root covers already changes nothing and says which root; a missing folder or a file is refused.
 func TestAddRootCoveredOrNotAFolder(t *testing.T) {
-	path, start := folders(t, nil)
+	path, start := tempFolders(t, nil)
 	sub := filepath.Join(start, "sub")
 	_ = os.MkdirAll(sub, 0o755)
 	data, _ := os.ReadFile(path)
@@ -116,7 +116,7 @@ func TestRemoveFolder(t *testing.T) {
 		return d
 	}
 	both, other, configOnly, approvedOnly := dir("both"), dir("other"), dir("config-only"), dir("approved-only")
-	path, _ := folders(t, map[string]any{"roots": []string{both, other, configOnly}})
+	path, _ := tempFolders(t, map[string]any{"roots": []string{both, other, configOnly}})
 	data := filepath.Join(t.TempDir(), "data")
 	if err := WriteApproved(data, []string{both, other, approvedOnly}); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestRemoveFolderKeepsTheLastRoot(t *testing.T) {
 	inner := filepath.Join(outer, "inner")
 	_ = os.MkdirAll(inner, 0o755)
 	_ = os.MkdirAll(waiting, 0o755)
-	path, _ := folders(t, map[string]any{"roots": []string{inner, waiting}})
+	path, _ := tempFolders(t, map[string]any{"roots": []string{inner, waiting}})
 	data := filepath.Join(t.TempDir(), "data")
 	_ = WriteApproved(data, []string{outer})
 	if err := RemoveFolder(path, "/home/you", data, outer); err == nil || !strings.Contains(err.Error(), "only folder in use") {
@@ -228,7 +228,7 @@ func TestListInstalled(t *testing.T) {
 
 // The filesystem's root is refused: it would let sessions work anywhere; the home folder is a folder like any.
 func TestAddRootRefusesTheWholeMachine(t *testing.T) {
-	path, _ := folders(t, nil)
+	path, _ := tempFolders(t, nil)
 	if _, _, _, err := AddRoot(path, "/home/you", "/"); err == nil || !strings.Contains(err.Error(), "whole machine") {
 		t.Fatalf("added /: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestAddRootRefusesTheWholeMachine(t *testing.T) {
 
 // A configuration file that is a link (dotfiles) is written through to its target, and stays a link.
 func TestAddRootWritesThroughALink(t *testing.T) {
-	path, start := folders(t, nil)
+	path, start := tempFolders(t, nil)
 	link := filepath.Join(t.TempDir(), "config.json")
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
@@ -261,7 +261,7 @@ func TestAddRootWritesThroughALink(t *testing.T) {
 
 // The file keeps its owner and group (as root, sudo station folder add; as anyone else, their own).
 func TestReplaceKeepsOwner(t *testing.T) {
-	path, start := folders(t, nil)
+	path, start := tempFolders(t, nil)
 	before, _ := os.Stat(path)
 	repo := filepath.Join(filepath.Dir(start), "repo")
 	_ = os.MkdirAll(repo, 0o755)

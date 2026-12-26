@@ -23,6 +23,27 @@ var (
 // counts only when Git's own record says that it was made while the call ran (read, Keeper.Note); what this misses (a
 // folder from mktemp, say) stays on the machine.
 func candidates(c claude.GitCall, home string) []string {
+	vars := variables(c, home)
+	list := words(c.Command)
+	bases := workFolders(c.Cwd, list, vars, home)
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		if !seen[p] && len(out) < maxCandidates {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, name := range named(list, vars, home) {
+		for _, base := range bases {
+			add(resolve(base, name))
+		}
+	}
+	return out
+}
+
+// variables are what a command itself sets, by assignment or as a loop's, with every value each may have.
+func variables(c claude.GitCall, home string) map[string][]string {
 	vars := map[string][]string{"HOME": {home}, "PWD": {c.Cwd}}
 	for _, m := range assigned.FindAllStringSubmatch(c.Command, -1) {
 		vars[m[1]] = append(vars[m[1]], expand(strings.Trim(m[2], `"'`), vars, home)...)
@@ -32,33 +53,34 @@ func candidates(c claude.GitCall, home string) []string {
 			vars[m[1]] = append(vars[m[1]], expand(w, vars, home)...)
 		}
 	}
-	bases := []string{c.Cwd}
-	list := words(c.Command)
+	return vars
+}
+
+// workFolders are the folders a command works in: the one it starts in, and each it changes to.
+func workFolders(cwd string, list []string, vars map[string][]string, home string) []string {
+	bases := []string{cwd}
 	for i, w := range list {
-		if (w == "cd" || w == "pushd" || w == "-C") && i+1 < len(list) {
-			for _, dir := range expand(list[i+1], vars, home) {
-				bases = append(bases, resolve(bases[len(bases)-1], dir))
-			}
+		if (w != "cd" && w != "pushd" && w != "-C") || i+1 == len(list) {
+			continue
+		}
+		for _, dir := range expand(list[i+1], vars, home) {
+			bases = append(bases, resolve(bases[len(bases)-1], dir))
 		}
 	}
-	seen := map[string]bool{}
+	return bases
+}
+
+// named is every word that may name a folder, and the name Git gives a clone of it.
+func named(list []string, vars map[string][]string, home string) []string {
 	var out []string
 	for _, w := range list {
 		if strings.HasPrefix(w, "-") {
 			continue
 		}
 		for _, x := range expand(w, vars, home) {
-			for _, name := range []string{x, cloneName(x)} {
-				for _, base := range bases {
-					p := resolve(base, name)
-					if name == "" || seen[p] {
-						continue
-					}
-					if seen[p] = true; len(seen) > maxCandidates {
-						return out
-					}
-					out = append(out, p)
-				}
+			out = append(out, x)
+			if name := cloneName(x); name != "" {
+				out = append(out, name)
 			}
 		}
 	}

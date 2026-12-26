@@ -17,9 +17,9 @@ func aside(path string) string {
 // through it stays in it, whatever is put in the path's place meanwhile (os.Root).
 func holding(path string) (*os.Root, error) {
 	dir := filepath.Dir(path)
-	if real, err := filepath.EvalSymlinks(dir); err != nil {
+	if resolved, err := filepath.EvalSymlinks(dir); err != nil {
 		return nil, err
-	} else if real != dir {
+	} else if resolved != dir {
 		return nil, errNoCopy
 	}
 	return os.OpenRoot(dir)
@@ -93,7 +93,7 @@ func eraseOutput(c disk, path string) error {
 	if err != nil {
 		return err
 	}
-	if real, err := filepath.EvalSymlinks(filepath.Dir(path)); err != nil || real != filepath.Dir(path) {
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(path)); err != nil || resolved != filepath.Dir(path) {
 		return errNoCopy
 	}
 	return r.RemoveAll(rel)

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Spanwire/station/station/internal/folders"
 )
 
 // disk is a working copy as it is on disk: enough to tell it from another folder that takes its place later.
@@ -30,12 +32,12 @@ var errNoCopy = errors.New("not a working copy that Git says when it made")
 // read reads the working copy at path. The first entry of HEAD's reflog says when Git made it: for a clone it says
 // "clone: from …", and a worktree's own HEAD starts with it. A repository made otherwise (git init) is none.
 func read(path string) (disk, error) {
-	real, err := filepath.EvalSymlinks(path)
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return disk{}, err
 	}
-	c := disk{Path: real, GitDir: filepath.Join(real, ".git")}
-	if c.Dev, c.Ino, err = identity(real); err != nil {
+	c := disk{Path: resolved, GitDir: filepath.Join(resolved, ".git")}
+	if c.Dev, c.Ino, err = identity(resolved); err != nil {
 		return disk{}, err
 	}
 	info, err := os.Lstat(c.GitDir)
@@ -44,7 +46,7 @@ func read(path string) (disk, error) {
 		return disk{}, err
 	case info.Mode().IsRegular():
 		c.Worktree = true
-		if c.GitDir, err = worktreeDir(real); err != nil {
+		if c.GitDir, err = worktreeDir(resolved); err != nil {
 			return disk{}, err
 		}
 	case !info.IsDir():
@@ -142,18 +144,13 @@ func firstEntry(path string) (at time.Time, message string, err error) {
 // below reports whether path, which has no link in it, lies below one of roots and is none itself. A root whose own path
 // has a link in it doesn't count: it is not where it was allowed.
 func below(path string, roots []string) bool {
-	if real, err := filepath.EvalSymlinks(path); err != nil || real != path {
+	if resolved, err := filepath.EvalSymlinks(path); err != nil || resolved != path {
 		return false
 	}
 	for _, r := range roots {
-		if real, err := filepath.EvalSymlinks(r); err == nil && real == filepath.Clean(r) && path != real && inside(path, real) {
+		if resolved, err := filepath.EvalSymlinks(r); err == nil && resolved == filepath.Clean(r) && path != resolved && folders.Within(path, resolved) {
 			return true
 		}
 	}
 	return false
-}
-
-// inside reports whether path is dir or lies in it, by their names.
-func inside(path, dir string) bool {
-	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }

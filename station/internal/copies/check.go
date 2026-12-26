@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/folders"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -248,7 +249,7 @@ func (g git) tips(ctx context.Context, path string, mine refs, worktree bool) (r
 func (g git) missingOn(ctx context.Context, path, remote string, mine, tips refs, others []string) (refs, error) {
 	if dir := g.localRemote(ctx, path, remote); dir != "" {
 		for _, o := range append([]string{path}, others...) {
-			if inside(dir, o) {
+			if folders.Within(dir, o) {
 				return tips, nil
 			}
 		}
@@ -270,18 +271,7 @@ func (g git) missingOn(ctx context.Context, path, remote string, mine, tips refs
 			left[name] = id
 		}
 	}
-	// The remote's branches this copy knows, as they are now; those that moved on are fetched, without a reference.
-	var heads, moved []string
-	for name, id := range mine {
-		branch, ok := strings.CutPrefix(name, "refs/remotes/"+remote+"/")
-		now := theirs["refs/heads/"+branch]
-		if !ok || now == "" {
-			continue
-		}
-		if heads = append(heads, now); now != id {
-			moved = append(moved, "refs/heads/"+branch)
-		}
-	}
+	heads, moved := branches(remote, mine, theirs)
 	if len(left) == 0 || len(heads) == 0 {
 		return left, nil
 	}
@@ -306,6 +296,22 @@ func (g git) missingOn(ctx context.Context, path, remote string, mine, tips refs
 	return left, nil
 }
 
+// branches are the remote's branches this copy knows, as they are there now (heads), and those that moved on since, which
+// have to be fetched, without a reference, before the copy can look into their past.
+func branches(remote string, mine, theirs refs) (heads, moved []string) {
+	for name, id := range mine {
+		branch, ok := strings.CutPrefix(name, "refs/remotes/"+remote+"/")
+		now := theirs["refs/heads/"+branch]
+		if !ok || now == "" {
+			continue
+		}
+		if heads = append(heads, now); now != id {
+			moved = append(moved, "refs/heads/"+branch)
+		}
+	}
+	return heads, moved
+}
+
 // localRemote is the folder a remote on this machine is in; "" for one elsewhere.
 func (g git) localRemote(ctx context.Context, path, remote string) string {
 	out, err := g.in(ctx, path, "remote", "get-url", remote)
@@ -321,8 +327,8 @@ func (g git) localRemote(ctx context.Context, path, remote string) string {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(path, dir)
 	}
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		return real
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
 	}
 	return filepath.Clean(dir)
 }
@@ -386,7 +392,7 @@ func mounted(path string) bool {
 	}
 	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
 	for _, line := range strings.Split(string(data), "\n") {
-		if f := strings.Fields(line); len(f) > 4 && inside(unescape.Replace(f[4]), path) {
+		if f := strings.Fields(line); len(f) > 4 && folders.Within(unescape.Replace(f[4]), path) {
 			return true
 		}
 	}

@@ -67,6 +67,40 @@ func TestEveryStepRefusesAFolderSwappedForALink(t *testing.T) {
 	}
 }
 
+// Another folder has the copy's name by the time of the removal: it is told apart by what it is, not by its name.
+func TestEveryStepRefusesAnotherFolderOfThatName(t *testing.T) {
+	for name, step := range map[string]func(d disk) error{
+		"move":        func(d disk) error { return move(d, d.Path, aside(d.Path)) },
+		"erase":       func(d disk) error { return erase(d, d.Path) },
+		"eraseOutput": func(d disk) error { return eraseOutput(d, filepath.Join(d.Path, "dist")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := aCopy(t)
+			if err := os.Rename(d.Path, d.Path+"-away"); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(d.Path, "dist", "b"), "somebody else's")
+			if step(d) == nil {
+				t.Error("it went on")
+			}
+			there(t, filepath.Join(d.Path, "dist", "b"))
+		})
+	}
+}
+
+// Build output is removed where it lies, not through a link that leads elsewhere in the copy.
+func TestBuildOutputBehindALinkInTheCopy(t *testing.T) {
+	d := aCopy(t)
+	write(t, filepath.Join(d.Path, "real", "dist", "a"), "x")
+	if err := os.Symlink("real", filepath.Join(d.Path, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if eraseOutput(d, filepath.Join(d.Path, "link", "dist")) == nil {
+		t.Error("it went on")
+	}
+	there(t, filepath.Join(d.Path, "real", "dist", "a"))
+}
+
 func TestMoveTakesNobodysName(t *testing.T) {
 	d := aCopy(t)
 	mkdir(t, aside(d.Path)) // empty: a rename alone would take its place
@@ -134,5 +168,19 @@ func TestWorkingIn(t *testing.T) {
 	}
 	if _, err = workingIn(context.Background(), "darwin", &runtest.Fake{}); err == nil {
 		t.Error("lsof is missing, and it says nobody works anywhere")
+	}
+}
+
+// A Python environment is told by the file that makes it one, not by its folder's name alone.
+func TestAPythonEnvironmentIsBuildOutput(t *testing.T) {
+	d := aCopy(t)
+	venv := filepath.Join(d.Path, ".venv")
+	write(t, filepath.Join(venv, "notes.txt"), "mine")
+	if known(venv) {
+		t.Error("a folder called .venv counts without pyvenv.cfg")
+	}
+	write(t, filepath.Join(venv, "pyvenv.cfg"), "home = /usr/bin")
+	if !known(venv) {
+		t.Error("a Python environment doesn't count")
 	}
 }
