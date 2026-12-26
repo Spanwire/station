@@ -34,9 +34,11 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 // f is the configuration file the person changes the station's folders in (ADR 0025): a start outside them names
 // the command that adds one, and on a station set to approve, Touch ID may let it in.
 func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, ap approval.Approver, f Folders, log *slog.Logger) *driver.Driver {
+	// A hand-approved folder is held where its links lead (#118); the administrator's folders stay as written, each
+	// only while its path has no link in it (ADR 0037).
 	roots := agent.NewRoots(cfg.Roots)
-	if f.Managed {
-		roots = agent.NewFixedRoots(cfg.Roots)
+	if !f.Managed {
+		roots = agent.NewRoots(agent.ResolveFolders(cfg.Roots))
 	}
 	sp := spawner(ctx, cfg, log)
 	rc, stopDir := runnerConfig(ctx, cfg, version, roots, ap, log)

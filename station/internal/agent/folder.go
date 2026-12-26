@@ -58,37 +58,40 @@ func CheckFolder(folder string, roots []string) (string, error) {
 	return "", fmt.Errorf("%w: %s is %w (%s)", ErrRefused, folder, ErrOutside, strings.Join(roots, ", "))
 }
 
+// ResolveFolders resolves each folder's symlinks once and keeps the folders it cannot resolve as they are written.
+// The station holds the resolved folders (#118): a folder replaced by a link afterwards is not where it was
+// approved, and Get drops it.
+func ResolveFolders(list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, folder := range list {
+		if dir, err := filepath.EvalSymlinks(folder); err == nil {
+			folder = dir
+		}
+		out = append(out, folder)
+	}
+	return out
+}
+
 // Roots are the station's folders as they hold now: the person adds and removes them on the machine (station folder
 // add, ADR 0025) while the station runs. Safe for concurrent use.
 type Roots struct {
-	mu    sync.RWMutex
-	list  []string
-	fixed bool
+	mu   sync.RWMutex
+	list []string
 }
 
-// NewRoots holds list.
+// NewRoots holds list, each folder only while its path has no link in it: a session that puts a link in a folder's
+// place doesn't move the folder elsewhere (#118, ADR 0037). ResolveFolders the list first to hold where the
+// folders' links lead.
 func NewRoots(list []string) *Roots { return &Roots{list: append([]string{}, list...)} }
 
-// NewFixedRoots holds the administrator's list (ADR 0037), each folder only while its path has no link in it: a session
-// that puts a link in a folder's place doesn't move the folder elsewhere.
-func NewFixedRoots(list []string) *Roots {
-	r := NewRoots(list)
-	r.fixed = true
-	return r
-}
-
-// Get is a copy of the folders.
+// Get is a copy of the folders, minus those whose path has a link in it.
 func (r *Roots) Get() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	list := append([]string{}, r.list...)
-	if r.fixed {
-		list = slices.DeleteFunc(list, func(root string) bool {
-			dir, err := filepath.EvalSymlinks(root)
-			return err == nil && dir != root
-		})
-	}
-	return list
+	return slices.DeleteFunc(append([]string{}, r.list...), func(root string) bool {
+		dir, err := filepath.EvalSymlinks(root)
+		return err == nil && dir != root
+	})
 }
 
 // Set replaces the folders; false when they were the same already.

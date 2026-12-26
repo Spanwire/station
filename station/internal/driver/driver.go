@@ -237,7 +237,7 @@ func New(o Options) *Driver {
 		o.Changed = func() {}
 	}
 	if o.LiveRoots == nil {
-		o.LiveRoots = agent.NewRoots(o.Roots)
+		o.LiveRoots = agent.NewRoots(agent.ResolveFolders(o.Roots)) // held where the links lead (#118)
 	}
 	if o.Git == "" {
 		o.Git = "git"

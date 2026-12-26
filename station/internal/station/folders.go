@@ -10,6 +10,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/driver"
@@ -117,6 +118,7 @@ func (w *follower) reload(context.Context) {
 	for _, r := range waiting {
 		w.logged[r] = true
 	}
+	hold = agent.ResolveFolders(hold) // held where the links lead (#118)
 	if !slices.Equal(hold, w.current()) {
 		w.set(hold)
 	}
@@ -190,7 +192,7 @@ func outsideFolder(held *approval.Held, f Folders, set func([]string)) func(ctx 
 		}
 		approved, _, _ := config.ReadApproved(f.DataDir)
 		hold, _ := config.SplitApproved(roots, approved)
-		set(hold)
+		set(agent.ResolveFolders(hold)) // held where the links lead (#118)
 		return true, nil
 	}
 }
