@@ -1,0 +1,52 @@
+# As https://docs.spanwire.app/stations/install/ does it by hand, with the same files: a machine set up by hand gets no second entry.
+- name: Install what apt needs for Spanwire's repository
+  ansible.builtin.apt:
+    name: ca-certificates
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+  become_user: root
+  register: __station_certificates
+
+- name: Make the folder of apt's keys
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  become_user: root
+
+- name: Fetch the key of Spanwire's apt repository
+  ansible.builtin.get_url:
+    url: https://apt.spanwire.app/spanwire-archive-keyring.gpg
+    dest: /etc/apt/keyrings/spanwire.gpg
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  become_user: root
+  when: not (ansible_check_mode and __station_certificates is changed) # it asks the server in a check too, which needs them
+
+- name: Add Spanwire's apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/spanwire.list
+    content: |
+      deb [signed-by=/etc/apt/keyrings/spanwire.gpg] https://apt.spanwire.app stable main
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  become_user: root
+  register: __station_repository
+
+- name: Install the station
+  ansible.builtin.apt:
+    name: spanwire-station
+    state: "{{ station_package_state }}"
+    update_cache: true
+  become: true
+  become_user: root
+  when: not (ansible_check_mode and __station_repository is changed) # a check can't know the packages of a repository it didn't add

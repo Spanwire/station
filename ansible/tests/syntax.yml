@@ -1,0 +1,28 @@
+# For --syntax-check: the files the role includes only at run time are read too.
+- name: Parse every task file of the role
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Parse main
+      ansible.builtin.import_role:
+        name: spanwire.station.station
+    - name: Parse the steps for Homebrew
+      ansible.builtin.import_role:
+        name: spanwire.station.station
+        tasks_from: darwin
+    - name: Parse the steps for apt
+      ansible.builtin.import_role:
+        name: spanwire.station.station
+        tasks_from: debian
+    - name: Parse the administrator's file
+      ansible.builtin.import_role:
+        name: spanwire.station.station
+        tasks_from: managed
+    - name: Parse the registration
+      ansible.builtin.import_role:
+        name: spanwire.station.station
+        tasks_from: register
+    - name: Parse the service
+      ansible.builtin.import_role:
+        name: spanwire.station.station
+        tasks_from: service

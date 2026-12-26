@@ -1,0 +1,26 @@
+# Only the station's own service. spanwire-station-sessions[-<name>] holds the running sessions: restarting it would end them.
+- name: Restart the station (systemd)
+  ansible.builtin.systemd_service:
+    name: "{{ __station_service }}"
+    scope: "{{ 'system' if __station_root else 'user' }}"
+    state: restarted
+  environment: "{{ __station_environment }}"
+  listen: Restart the station
+  when:
+    - ansible_facts.os_family != 'Darwin'
+    - __station_ran_before
+
+- name: Restart the station (launchd)
+  ansible.builtin.command:
+    argv:
+      [
+        launchctl,
+        kickstart,
+        -k,
+        "gui/{{ __station_uid }}/{{ __station_service }}",
+      ]
+  changed_when: true
+  listen: Restart the station
+  when:
+    - ansible_facts.os_family == 'Darwin'
+    - __station_ran_before

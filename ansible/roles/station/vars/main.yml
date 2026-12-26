@@ -1,0 +1,39 @@
+# The oldest station that knows every field of the administrator's file this role writes, but workingCopies: that came after it.
+__station_min_version: "0.22.0"
+
+# Homebrew's folder: /usr/local on an Intel Mac.
+__station_brew: "{{ '/opt/homebrew' if ansible_facts.architecture == 'arm64' else '/usr/local' }}"
+__station_program: "{{ __station_brew ~ '/bin/station' if ansible_facts.os_family == 'Darwin' else '/usr/bin/station' }}"
+
+# The user the station runs as, read in tasks/main.yml: id, group id, name, home folder, PATH.
+__station_uid: "{{ __station_whoami.stdout_lines[0] }}"
+__station_gid: "{{ __station_whoami.stdout_lines[1] }}"
+__station_user: "{{ __station_whoami.stdout_lines[2] }}"
+__station_home: "{{ __station_whoami.stdout_lines[3] }}"
+__station_root: "{{ __station_uid == '0' }}"
+
+# `station install` keeps its PATH for the service. Ansible's own is short: no ~/.local/bin, no Homebrew.
+__station_environment:
+  PATH: >-
+    {{ (station_path + [__station_home ~ '/.local/bin']
+    + ([__station_brew ~ '/bin'] if ansible_facts.os_family == 'Darwin' else [])
+    + __station_whoami.stdout_lines[4].split(':')) | unique | join(':') }}
+  XDG_RUNTIME_DIR: "{{ '/run/user/' ~ __station_uid if ansible_facts.os_family != 'Darwin' and not __station_root else '' }}"
+
+__station_name_args: "{{ ['--name', station_name] if station_name | length > 0 else [] }}"
+__station_file: "{{ station_name if station_name | length > 0 else 'config' }}.json"
+__station_service: "spanwire-station{{ '-' ~ station_name if station_name | length > 0 else '' }}"
+__station_config: "{{ '/etc' if __station_root else __station_home ~ '/.config' }}/spanwire-station/{{ __station_file }}"
+
+# The administrator's file (ADR 0037): only the fields that are set, so the others stay as the station has them.
+__station_managed_dir: "{{ '/private/etc' if ansible_facts.os_family == 'Darwin' else '/etc' }}/spanwire-station-managed"
+__station_managed: >-
+  {{ {}
+  | combine({'folders': station_folders} if station_folders is defined else {})
+  | combine({'openCode': station_opencode} if station_opencode is defined else {})
+  | combine({'qwenCode': station_qwen_code} if station_qwen_code is defined else {})
+  | combine({'tasks': station_tasks} if station_tasks is defined else {})
+  | combine({'wakeOnLan': station_wake_on_lan | bool} if station_wake_on_lan is defined else {})
+  | combine({'updates': station_updates | bool} if station_updates is defined else {})
+  | combine({'workingCopies': station_working_copies} if station_working_copies is defined else {}) }}
+__station_managed_has_key: "{{ 'apiKey' in (station_opencode | default({})) or 'apiKey' in (station_qwen_code | default({})) }}"

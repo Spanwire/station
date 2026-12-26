@@ -1,0 +1,97 @@
+name: ansible
+# The collection in ansible/ (ADR 0049). Only when it changes, or what it stands on: the station's install command, the administrator's
+# file, the services and the package.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - ansible/**
+      - .github/workflows/ansible.yml
+      - .goreleaser.yaml
+      - packaging/**
+      - station/cmd/station/**
+      - station/internal/config/**
+      - station/internal/service/**
+      - "!station/**/*_test.go"
+  pull_request:
+    paths: *paths
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+env:
+  ANSIBLE_FORCE_COLOR: "1"
+jobs:
+  lint:
+    name: Ansible lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -q -r ansible/tests/requirements.txt
+      # As an operator installs it, from this commit.
+      - run: ansible-galaxy collection install "git+file://$PWD#/ansible/"
+      - run: ansible-lint
+        working-directory: ansible
+  # The role against a throwaway container with systemd: root and an ordinary user, the released station and this checkout's. One with the
+  # oldest ansible-core the collection allows, which doesn't blank secrets by itself as newer ones do: there a missing no_log shows.
+  role:
+    name: Role on ${{ matrix.base }} as ${{ matrix.user }} (${{ matrix.station }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { base: "debian:13", user: root, station: released }
+          - {
+              base: "debian:13",
+              user: worker,
+              station: checkout,
+              core: "2.18.*",
+            }
+          - { base: "ubuntu:24.04", user: root, station: checkout }
+          - { base: "ubuntu:24.04", user: become, station: released }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -q -r ansible/tests/requirements.txt
+      - run: pip install -q "ansible-core==$CORE"
+        if: matrix.core
+        env:
+          CORE: ${{ matrix.core }}
+      - run: ansible-galaxy collection install "git+file://$PWD#/ansible/" community.docker
+      - uses: actions/setup-go@v7
+        if: matrix.station == 'checkout'
+        with:
+          go-version-file: station/go.mod
+      - name: Build the station
+        if: matrix.station == 'checkout'
+        working-directory: station
+        run: |
+          CGO_ENABLED=0 go build -ldflags '-X main.version=99.0.0' -o "$RUNNER_TEMP/station" ./cmd/station
+          echo "STATION=$RUNNER_TEMP/station" >> "$GITHUB_ENV"
+      - run: ansible/tests/run.sh "$BASE" "$RUN_AS"
+        env:
+          BASE: ${{ matrix.base }}
+          RUN_AS: ${{ matrix.user }}
+          ANSIBLE_FORCE_COLOR: "0" # the script reads the output
+  # The steps for Homebrew and launchd are only parsed: nothing is set up on a Mac here (ADR 0049).
+  macos:
+    name: Syntax on macOS
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -q -r ansible/tests/requirements.txt
+      - run: ansible-galaxy collection install "git+file://$PWD#/ansible/"
+      - run: ansible-playbook --syntax-check -i localhost, ansible/tests/syntax.yml

@@ -10,7 +10,10 @@ jobs:
     steps:
       - id: meta
         uses: dependabot/fetch-metadata@v3
-      - if: steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor'
+      # Not Ansible's (pip): the workflow that tests it runs only for some paths, so it can't be required, and a merge wouldn't wait for it.
+      - if: >-
+          steps.meta.outputs.package-ecosystem != 'pip' && (steps.meta.outputs.update-type == 'version-update:semver-patch'
+          || steps.meta.outputs.update-type == 'version-update:semver-minor')
         run: gh pr merge --auto --merge "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}

@@ -1,0 +1,5 @@
+# Every variable, those without a default too, is described in meta/argument_specs.yml and the README.
+station_name: "{{ inventory_hostname_short }}"
+station_package_state: present
+station_claude: claude
+station_path: []

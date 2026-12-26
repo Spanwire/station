@@ -1,0 +1,141 @@
+# Runs as the user whose sessions the station manages; only the tasks that write as root become root.
+- name: Check the station's name and the machine
+  ansible.builtin.assert:
+    that:
+      - station_name is match('^([a-z0-9][a-z0-9-]{0,31})?$')
+      - station_name != 'config'
+      - ansible_facts.os_family in ['Debian', 'Darwin']
+      - ansible_facts.os_family == 'Darwin' or ansible_facts.service_mgr == 'systemd'
+    fail_msg: >-
+      station_name must be up to 32 lowercase letters, digits and dashes ('{{ station_name }}' is not, or is 'config'),
+      and the machine a Mac, or Debian or Ubuntu with systemd.
+    quiet: true
+
+- name: Read who the station runs as
+  ansible.builtin.command:
+    argv: [sh, -c, 'id -u; id -g; id -un; echo "$HOME"; echo "$PATH"']
+  register: __station_whoami
+  changed_when: false
+  check_mode: false
+
+- name: On a Mac the station runs as an ordinary user
+  ansible.builtin.assert:
+    that: ansible_facts.os_family != 'Darwin' or not __station_root
+    fail_msg: "Run the role as the user who uses Claude Code there, without become: a Mac's station runs in that user's session."
+    quiet: true
+
+- name: Read the version of a station that is there
+  ansible.builtin.command:
+    argv: ["{{ __station_program }}", version]
+  register: __station_version_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install the package (apt)
+  ansible.builtin.include_tasks: debian.yml
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Install the package (Homebrew)
+  ansible.builtin.include_tasks: darwin.yml
+  when: ansible_facts.os_family == 'Darwin'
+
+# Its version, the address it is registered at, and its service. The output has the token's first characters, so it is never shown.
+- name: Read the station's state
+  ansible.builtin.command:
+    argv: "{{ [__station_program, 'status'] + __station_name_args }}"
+  environment: "{{ __station_environment }}"
+  register: __station_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Is this station registered
+  ansible.builtin.stat:
+    path: "{{ __station_config }}"
+    get_checksum: false
+  register: __station_config_file
+
+- name: Know the station's state
+  ansible.builtin.set_fact:
+    __station_version: "{{ __station_status.stdout | default('') | regex_search('(?m)^version +(\\S+)', '\\1') | default([''], true) | first }}"
+    __station_url: "{{ __station_status.stdout | default('') | regex_search('(?m)^spanwire +(\\S+)', '\\1') | default([''], true) | first }}"
+    __station_registered: "{{ __station_config_file.stat.exists }}"
+    __station_ran_before: >-
+      {{ __station_config_file.stat.exists
+      and 'service   ' ~ __station_service ~ ': not installed' not in __station_status.stdout | default('') }}
+
+# Before anything is written: an older station refuses a file with a field it doesn't know, or ignores it.
+- name: Check the station's version
+  ansible.builtin.assert:
+    that:
+      - __station_version is version(__station_min_version, '>=')
+      - station_working_copies is not defined or __station_version is version(__station_min_version, '>')
+    fail_msg: >-
+      This role needs station {{ __station_min_version }} or newer, with station_working_copies one newer than that,
+      and {{ __station_program }} is '{{ __station_version }}'. Run it once with station_package_state=latest.
+    quiet: true
+  when: __station_version | length > 0 or not ansible_check_mode
+
+- name: Check that the station is registered where station_url says
+  ansible.builtin.assert:
+    that: __station_url | regex_replace('/+$', '') == station_url | regex_replace('/+$', '')
+    fail_msg: >-
+      This station is registered at {{ __station_url }}, not at {{ station_url }}. The role doesn't move a station:
+      remove it there with `station uninstall`, which ends its sessions, and run the role again with a token.
+    quiet: true
+  when: __station_registered and __station_url | length > 0
+
+- name: Check that a new station can be registered
+  ansible.builtin.assert:
+    that:
+      - station_token | default('') | length > 0
+      - station_folders | default([]) | length > 0
+    fail_msg: >-
+      No station '{{ station_name }}' is registered here yet. A new one needs station_token (in Spanwire: Stations, Add station)
+      and at least one folder in station_folders.
+    quiet: true
+  when: not __station_registered
+
+# From 0.20.0 on a running station restarts itself once its program was replaced, at a moment when nothing is on its way (ADR 0042, 0047).
+- name: An updated station from before 0.20.0 is restarted
+  ansible.builtin.debug:
+    msg: "{{ __station_version_before.stdout | default('') }} is replaced by {{ __station_version }}"
+  changed_when: true
+  notify: Restart the station
+  when:
+    - __station_version_before.rc | default(1) == 0
+    - __station_version_before.stdout is version('0.20.0', '<')
+    - __station_version is version('0.20.0', '>=')
+
+# A folder that is there keeps its owner and mode.
+- name: Make the folders sessions may work in # noqa: risky-file-permissions
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+  loop: "{{ station_folders | default([]) }}"
+
+- name: Say what the station may do
+  ansible.builtin.include_tasks: managed.yml
+  when: __station_managed | length > 0
+
+- name: Register the station
+  ansible.builtin.include_tasks: register.yml
+  when: not __station_ran_before
+
+- name: Run the service
+  ansible.builtin.include_tasks: service.yml
+  when: not ansible_check_mode or __station_ran_before
+
+# It fails closed: with a file it can't use, no session starts. This says so, on every run, before a restart takes the file up.
+- name: The station accepts the administrator's file
+  ansible.builtin.command:
+    argv: "{{ [__station_program, 'folder', 'list'] + __station_name_args }}"
+  environment: "{{ __station_environment }}"
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode or __station_ran_before
+
+- name: Restart the station now if something changed
+  ansible.builtin.meta: flush_handlers
