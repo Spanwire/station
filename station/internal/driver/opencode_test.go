@@ -163,6 +163,14 @@ func TestOpenCodeWebSearch(t *testing.T) {
 	}
 }
 
+// OpenCode asks the model for no session title, since the station names sessions itself (#108).
+func TestOpenCodeNoTitle(t *testing.T) {
+	cfg, _ := json.Marshal(openCodeConfig(OpenCode{Model: "m"}))
+	if !strings.Contains(string(cfg), `"title":{"disabled":true}`) {
+		t.Errorf("want %s in %s", `"title":{"disabled":true}`, cfg)
+	}
+}
+
 // The modes' rules (ADR 0036): ask asks for all but reading; edit lets edits run; work runs the list and the owner's
 // commands, and asks for anything chained, piped, redirected or substituted, a push to main, a path outside the
 // folder, and a command behind bin/task run that isn't on the list; yolo runs every
