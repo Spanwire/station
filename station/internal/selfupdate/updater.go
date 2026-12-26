@@ -17,6 +17,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/renew"
 	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/snapshot"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -88,7 +89,7 @@ func (u *Updater) Start() error {
 		}
 		release = r
 	}
-	l := wire.LastUpdate{State: wire.UpdateRunning, From: u.Version, StartedAt: stamp()}
+	l := wire.LastUpdate{State: wire.UpdateRunning, From: u.Version, StartedAt: snapshot.Timestamp(time.Now())}
 	u.keep(l)
 	u.log().Info("updating the station: Spanwire asked", "with", string(u.By), "version", u.Version)
 	go func() {
@@ -106,7 +107,7 @@ func (u *Updater) finish(l wire.LastUpdate) {
 	if err == nil && !replaced() {
 		err = errors.New("the package manager ended without an error but installed no newer station")
 	}
-	end := stamp()
+	end := snapshot.Timestamp(time.Now())
 	l.State, l.EndedAt, l.Output = wire.UpdateDone, &end, output
 	if err != nil {
 		l.State, l.Error = wire.UpdateFailed, clean(err.Error(), u.Tokens)
@@ -218,7 +219,7 @@ func (u *Updater) Load() {
 		return
 	}
 	if l.State == wire.UpdateRunning {
-		end := stamp()
+		end := snapshot.Timestamp(time.Now())
 		l.State, l.EndedAt = wire.UpdateDone, &end
 		if l.From == u.Version {
 			l.State, l.Error = wire.UpdateFailed, "the station was stopped while its package manager ran"
@@ -257,5 +258,3 @@ func (u *Updater) log() *slog.Logger {
 	}
 	return u.Log
 }
-
-func stamp() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
