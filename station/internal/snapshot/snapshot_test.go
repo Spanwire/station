@@ -365,3 +365,14 @@ func TestSameIgnoresLoadAndWait(t *testing.T) {
 		t.Fatal("another agent counts as no change")
 	}
 }
+
+func TestSameCountsARoomButNotWhenItWasWorkedOut(t *testing.T) {
+	of := func(free bool, at string) wire.Snapshot {
+		room := &wire.Room{Free: free, At: at}
+		return wire.Snapshot{Station: wire.Station{DrivenStation: &wire.DrivenStation{Agents: []wire.DrivenAgent{{ID: "claude-code", Room: room}}}}}
+	}
+	a := of(true, "1")
+	if !Same(a, of(true, "2")) || Same(a, of(false, "1")) || a.Station.Agents[0].Room.At != "1" {
+		t.Error("a room's time must not count, its answer must, and the snapshot stays as it was")
+	}
+}

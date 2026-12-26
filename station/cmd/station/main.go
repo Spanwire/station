@@ -111,6 +111,8 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         of the user the station runs as; the station reads it when it starts:
           {"folders": ["/srv/work"],
            "openCode": {"command": "/usr/local/bin/opencode", "baseUrl": "http://127.0.0.1:8090/v1", "model": "<model>"}}
+        "tasks": {"at_once": 1, "hours": "19:00-07:00"} limits the tasks Spanwire hands the station, as the same
+        field of the station's configuration does (and in its place).
         Every field may be left out. "folders" are all the folders driven sessions may work in, instead of those
         added here; "openCode" and "qwenCode" (with "apiKey" if wanted, and "allowCommands" for OpenCode) replace
         the agent set here. Only root may be able to write the file and the folders above it, none of them a link,
@@ -309,7 +311,7 @@ func keepBefore(cfg *config.Config, cfgPath string, newStart bool, out io.Writer
 		fmt.Fprintf(out, "warning: the configuration before can't be read, so its agents and folders are not kept: %v\n", err)
 		return nil
 	}
-	cfg.QwenCode, cfg.OpenCode, cfg.KeepPlugins, cfg.StopIdleAfterMinutes = old.QwenCode, old.OpenCode, old.KeepPlugins, old.StopIdleAfterMinutes
+	cfg.QwenCode, cfg.OpenCode, cfg.KeepPlugins, cfg.StopIdleAfterMinutes, cfg.Tasks = old.QwenCode, old.OpenCode, old.KeepPlugins, old.StopIdleAfterMinutes, old.Tasks
 	if len(cfg.Roots) > 0 {
 		return nil
 	}
