@@ -77,19 +77,7 @@ func write(dir string, p *Prompt) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".new-*") // mode 0600
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
-	if err := errors.Join(err, tmp.Close()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, p.file()))
+	return agent.WriteFile(filepath.Join(dir, p.file()), data)
 }
 
 // Mark notes how a prompt stands now, on p and in its file.

@@ -148,12 +148,17 @@ func stoppedFor(reason string) func(json.RawMessage) acp.Message {
 	}
 }
 
+// answerSender answers the prompt rid in the agent's place, unless the station sent it itself. With d.mu held.
+func (d *Driver) answerSender(id string, l *live, rid json.RawMessage, with func(id json.RawMessage) acp.Message) {
+	if !(acp.Message{ID: rid}).StationID() {
+		d.enqueue(id, l, with(rid))
+	}
+}
+
 // drop answers every waiting prompt and lets it go. With d.mu held.
 func (d *Driver) drop(l *live, answer func(id json.RawMessage) acp.Message) {
 	for _, p := range l.waits {
-		if !(acp.Message{ID: p.ID}).StationID() {
-			d.enqueue(l.id, l, answer(p.ID))
-		}
+		d.answerSender(l.id, l, p.ID, answer)
 		d.o.Waiting.Remove(l.id, p)
 	}
 	l.waits = nil

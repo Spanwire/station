@@ -36,7 +36,9 @@ func texts(ps []*Prompt) string {
 // Prompts come back in order, with how each stands, readable only by the station's user.
 func TestStoreKeepsTheOrderAndHowEachStands(t *testing.T) {
 	st := &Store{Dir: filepath.Join(t.TempDir(), "waiting"), Log: slog.New(slog.DiscardHandler)}
-	one, two, ten := text(1, "one"), text(2, "two"), text(10, "ten")
+	one := text(1, "one")
+	two := text(2, "two")
+	ten := text(10, "ten")
 	for _, p := range []*Prompt{ten, one, two} {
 		st.Put(session, p)
 	}

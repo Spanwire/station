@@ -360,7 +360,7 @@ func TestWaitingPromptsSurviveTheStationAndTheProcess(t *testing.T) {
 	f.send(t, id, prompt(id, "sw-1", "work"))
 	f.send(t, id, prompt(id, "sw-2", "two"))
 	waitFor(t, "the turn", before.has("working"))
-	waitFor(t, "the turn noted", func() bool { e, _ := d.entry(id); return len(e.Prompts) == 1 })
+	waitFor(t, "the turn noted", func() bool { return openPrompts(d, id) == 1 })
 	restart()
 	sp := supervisor.Dial(socket)
 	kill(t, sp)
@@ -393,7 +393,7 @@ func TestAnEchoLostInARestartIsSentAgain(t *testing.T) {
 	f := &fixture{d: d, post: before}
 	id := startQueueing(t, d)
 	f.send(t, id, prompt(id, "sw-1", "work"))
-	waitFor(t, "the turn noted", func() bool { e, _ := d.entry(id); return before.has("working")() && len(e.Prompts) == 1 })
+	waitFor(t, "the turn noted", func() bool { return before.has("working")() && openPrompts(d, id) == 1 })
 	offline.Store(true)
 	f.send(t, id, prompt(id, "sw-2", "two"))
 	restart()
@@ -482,38 +482,51 @@ func TestPromptsLeftByAStoppedStationAreSent(t *testing.T) {
 // A cancel or a stop that comes while a session without a process has prompts left answers them as cancelled; one that
 // comes while the session is being resumed for them reaches the resumed session.
 func TestCancelAndStopReachPromptsLeftByAProcess(t *testing.T) {
-	for name, end := range map[string]func(f *fixture, id string) error{
-		"cancel": func(f *fixture, id string) error {
-			raw, _ := cancel(id).Marshal()
-			return f.d.Send(context.Background(), id, raw)
-		},
-		"stop": func(f *fixture, id string) error { return f.d.Stop(context.Background(), id) },
-	} {
-		for _, resuming := range []bool{false, true} {
-			t.Run(name+" resuming "+strconv.FormatBool(resuming), func(t *testing.T) {
-				dir := t.TempDir()
-				f := setup(t, fakeagent.Script{}, false, queueing(dir, oneAtATime))
-				id := startQueueing(t, f.d)
-				if err := f.d.Stop(context.Background(), id); err != nil {
-					t.Fatal(err)
-				}
-				f.d.o.Waiting.Put(id, &waiting.Prompt{N: 1, ID: json.RawMessage(`"sw-1"`), Params: agent.TextPrompt(id, "slow")})
-				if resuming {
-					f.tokens.delay = 300 * time.Millisecond
-					go f.d.resumeLeft(id)
-					waitFor(t, "the resume", func() bool { return f.d.resumingNow(id) })
-				}
-				if err := end(f, id); err != nil {
-					t.Fatal(err)
-				}
-				waitFor(t, "the prompt answered", f.post.has(`"id":"sw-1"`))
-				waitFor(t, "nothing kept", func() bool { return len(leftOver(dir)) == 0 })
-				if s := f.session(t, id).Status; name == "stop" && s != "stopped" {
-					t.Fatalf("%s after the stop", s)
-				}
-			})
-		}
+	stop := func(f *fixture, id string) error { return f.d.Stop(context.Background(), id) }
+	cancelIt := func(f *fixture, id string) error {
+		raw, _ := cancel(id).Marshal()
+		return f.d.Send(context.Background(), id, raw)
 	}
+	t.Run("cancel", func(t *testing.T) { endWithPromptLeft(t, false, cancelIt) })
+	t.Run("cancel while resuming", func(t *testing.T) { endWithPromptLeft(t, true, cancelIt) })
+	for _, resuming := range []bool{false, true} {
+		t.Run("stop, resuming "+strconv.FormatBool(resuming), func(t *testing.T) {
+			f, id := endWithPromptLeft(t, resuming, stop)
+			if s := f.session(t, id).Status; s != "stopped" {
+				t.Fatalf("%s after the stop", s)
+			}
+		})
+	}
+}
+
+// endWithPromptLeft ends, with end, a session without a process that has a prompt left, and checks that the prompt is
+// answered and gone.
+func endWithPromptLeft(t *testing.T, resuming bool, end func(f *fixture, id string) error) (*fixture, string) {
+	t.Helper()
+	dir := t.TempDir()
+	f := setup(t, fakeagent.Script{}, false, queueing(dir, oneAtATime))
+	id := startQueueing(t, f.d)
+	if err := f.d.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	f.d.o.Waiting.Put(id, &waiting.Prompt{N: 1, ID: json.RawMessage(`"sw-1"`), Params: agent.TextPrompt(id, "slow")})
+	if resuming {
+		f.tokens.delay = 300 * time.Millisecond
+		go f.d.resumeLeft(id)
+		waitFor(t, "the resume", func() bool { return f.d.resumingNow(id) })
+	}
+	if err := end(f, id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the prompt answered", f.post.has(`"id":"sw-1"`))
+	waitFor(t, "nothing kept", func() bool { return len(leftOver(dir)) == 0 })
+	return f, id
+}
+
+// openPrompts is how many prompts the registry notes as given to the session's agent.
+func openPrompts(d *Driver, id string) int {
+	e, _ := d.entry(id)
+	return len(e.Prompts)
 }
 
 // A reload is refused while prompts wait, and removing the session leaves nothing of them.
