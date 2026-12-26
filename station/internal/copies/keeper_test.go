@@ -625,6 +625,17 @@ func TestARestartWaitsForNoRemoval(t *testing.T) {
 	w.stays(p, "")
 }
 
+// A removal the station can't write down doesn't begin: after a stop it wouldn't know what it had moved aside.
+func TestNothingGoesThatCantBeNoted(t *testing.T) {
+	w := newWorld(t)
+	p := w.clone("app")
+	blocked := filepath.Join(t.TempDir(), "file")
+	write(t, blocked, "x")
+	w.k.o.File = filepath.Join(blocked, "copies.json")
+	w.finish()
+	w.stays(p, wire.StaysUnknown)
+}
+
 func TestABrokenFileStartsAnew(t *testing.T) {
 	w := newWorld(t)
 	w.clone("app")
