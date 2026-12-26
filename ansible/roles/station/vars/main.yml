@@ -1,6 +1,5 @@
-# The oldest station that knows every field of the administrator's file this role writes, but workingCopies and openCode's images and
-# webSearch: those came after it.
-__station_min_version: "0.22.0"
+# The oldest station that knows every field of the administrator's file this role writes, and a set-up key: 0.23.0 is the first.
+__station_min_version: "0.23.0"
 
 # Homebrew's folder: /usr/local on an Intel Mac.
 __station_brew: "{{ '/opt/homebrew' if ansible_facts.architecture == 'arm64' else '/usr/local' }}"
@@ -22,6 +21,13 @@ __station_environment:
   XDG_RUNTIME_DIR: "{{ '/run/user/' ~ __station_uid if ansible_facts.os_family != 'Darwin' and not __station_root else '' }}"
 
 __station_name_args: "{{ ['--name', station_name] if station_name | length > 0 else [] }}"
+
+# A new station (not registered here) with a set-up key and no token: `station install` takes the key from its environment and the
+# station's name in Spanwire from --station-name, and gets the station's own token from Spanwire; no token goes in on stdin.
+__station_set_up: >-
+  {{ not __station_registered
+  and station_set_up_key | default('') | length > 0
+  and station_token | default('') | length == 0 }}
 __station_file: "{{ station_name if station_name | length > 0 else 'config' }}.json"
 __station_service: "spanwire-station{{ '-' ~ station_name if station_name | length > 0 else '' }}"
 __station_config: "{{ '/etc' if __station_root else __station_home ~ '/.config' }}/spanwire-station/{{ __station_file }}"

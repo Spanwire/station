@@ -22,6 +22,17 @@ argument_specs:
         description:
           - The station's token (V(sta_…)), which Spanwire shows once under Stations, Add station. Keep it in a vault.
           - Read only while the station is not registered on this machine yet.
+      station_set_up_key:
+        type: str
+        no_log: true
+        description:
+          - One set-up key for many machines, which a person makes under Stations, Set up a station. Keep it in a vault.
+          - Read only while the station is not registered on this machine yet, and instead of station_token, since a new station
+            takes one of the two, not both.
+      station_spanwire_name:
+        type: str
+        default: "{{ inventory_hostname_short }}"
+        description: The name the new station gets in Spanwire when it is registered with a set-up key. It must be free there.
       station_folders:
         type: list
         elements: path
@@ -55,11 +66,11 @@ argument_specs:
             description: Commands that run without asking besides the station's own list, e.g. V(make check).
           images:
             type: bool
-            description: Whether the model takes images. Left out, OpenCode is told that it takes text only. Needs a station newer than 0.22.0.
+            description: Whether the model takes images. Left out, OpenCode is told that it takes text only.
           webSearch:
             type: str
             description:
-              - The provider OpenCode searches the web through, an id such as V(exa). Needs a station newer than 0.22.0.
+              - The provider OpenCode searches the web through, an id such as V(exa).
               - Off by default, since it sends the agent's words to an outside service.
       station_qwen_code:
         type: dict

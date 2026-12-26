@@ -66,17 +66,14 @@
       {{ __station_config_file.stat.exists
       and 'service   ' ~ __station_service ~ ': not installed' not in __station_status.stdout | default('') }}
 
-# Before anything is written: an older station refuses a file with a field it doesn't know, or ignores it.
+# Before anything is written: an older station refuses a file with a field it doesn't know, or ignores it. 0.23.0 is the first
+# that knows them all and takes a set-up key.
 - name: Check the station's version
   ansible.builtin.assert:
     that:
       - __station_version is version(__station_min_version, '>=')
-      - station_working_copies is not defined or __station_version is version(__station_min_version, '>')
-      - "'images' not in (station_opencode | default({})) or __station_version is version(__station_min_version, '>')"
-      - "'webSearch' not in (station_opencode | default({})) or __station_version is version(__station_min_version, '>')"
     fail_msg: >-
-      This role needs station {{ __station_min_version }} or newer, with station_working_copies or station_opencode.images or
-      station_opencode.webSearch one newer than that,
+      This role needs station {{ __station_min_version }} or newer,
       and {{ __station_program }} is '{{ __station_version }}'. Run it once with station_package_state=latest.
     quiet: true
   when: __station_version | length > 0 or not ansible_check_mode
@@ -93,11 +90,18 @@
 - name: Check that a new station can be registered
   ansible.builtin.assert:
     that:
-      - station_token | default('') | length > 0
+      - station_token | default('') | length > 0 or station_set_up_key | default('') | length > 0
       - station_folders | default([]) | length > 0
     fail_msg: >-
       No station '{{ station_name }}' is registered here yet. A new one needs station_token (in Spanwire: Stations, Add station)
-      and at least one folder in station_folders.
+      or station_set_up_key, and at least one folder in station_folders.
+    quiet: true
+  when: not __station_registered
+
+- name: Check that a new station has a token or a set-up key, not both
+  ansible.builtin.assert:
+    that: not (station_token | default('') | length > 0 and station_set_up_key | default('') | length > 0)
+    fail_msg: A new station takes station_token or station_set_up_key, not both.
     quiet: true
   when: not __station_registered
 
