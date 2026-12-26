@@ -33,8 +33,9 @@ case $state in running | degraded) ;; *) echo "systemd did not start: $state" &&
 
 token=sta_canary-token-0123456789abcdefghijklmnopqrstuv
 key=canary-model-key-0123456789
+set_up_key=canary-set-up-key-0123456789
 
-# play <settings> [ansible-playbook's arguments]: one run, its output in $work/out. Neither secret may ever be in it.
+# play <settings> [ansible-playbook's arguments]: one run, its output in $work/out. No secret may ever be in it.
 play() {
   local settings=$1
   shift
@@ -42,7 +43,7 @@ play() {
   local rc=0
   ansible-playbook -vvv --diff -i "$box," -c community.docker.docker "${as[@]}" -e ansible_python_interpreter=/usr/bin/python3 \
     -e "@$settings" "$@" station.yml > "$work/out" 2>&1 || rc=$?
-  if grep -qF -e "$token" -e "$key" "$work/out"; then
+  if grep -qF -e "$token" -e "$key" -e "$set_up_key" "$work/out"; then
     echo "a secret is in Ansible's output" && exit 1
   fi
   return "$rc"
@@ -72,12 +73,11 @@ else
 fi
 
 printf '%s\n' '{"station_url": "https://spanwire.invalid", "station_name": "builder"}' > "$work/none.json"
-newer= images= web_search= # what only a station newer than the released one knows
-[ -z "${STATION:-}" ] || newer=', "station_working_copies": "keep"' images=', "images": true' web_search=', "webSearch": "exa"'
 cat > "$work/set.json" << JSON
 {"station_url": "https://spanwire.invalid", "station_name": "builder", "station_token": "$token", "station_folders": ["$folder"],
- "station_opencode": {"command": "/usr/local/bin/opencode", "baseUrl": "http://127.0.0.1:8090/v1", "model": "m", "apiKey": "$key"$images$web_search},
- "station_tasks": {"at_once": 1, "hours": "19:00-07:00"}, "station_updates": false$newer}
+ "station_opencode": {"command": "/usr/local/bin/opencode", "baseUrl": "http://127.0.0.1:8090/v1", "model": "m", "apiKey": "$key",
+  "images": true, "webSearch": "exa"},
+ "station_tasks": {"at_once": 1, "hours": "19:00-07:00"}, "station_updates": false, "station_working_copies": "keep"}
 JSON
 sed 's/"at_once": 1/"at_once": 2/' "$work/set.json" > "$work/changed.json"
 sed 's/19:00-07:00/25:00-07:00/' "$work/set.json" > "$work/refused.json"
@@ -91,6 +91,11 @@ in_box test ! -e "$managed" || fail "something was approved without being asked 
 if [ -n "${STATION:-}" ]; then # the package is there now
   docker cp -q "$STATION" "$box:/usr/bin/station"
   in_box chmod 755 /usr/bin/station
+  printf '%s\n' "{\"station_url\": \"https://spanwire.invalid\", \"station_name\": \"builder\", \"station_token\": \"$token\",
+\"station_set_up_key\": \"$set_up_key\", \"station_folders\": [\"$folder\"]}" > "$work/both.json"
+  play "$work/both.json" && fail "a new station with a token and a set-up key was not refused"
+  grep -q "not both" "$work/out" || fail "it was refused for another reason"
+  in_box test ! -e "$managed" -a ! -e "$config" || fail "a refused pair wrote something"
 fi
 
 play "$work/set.json" || fail "the first run"
