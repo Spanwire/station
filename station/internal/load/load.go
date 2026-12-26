@@ -27,7 +27,7 @@ type Reader struct {
 	OS     string     // runtime.GOOS when empty
 	Root   string     // where /proc and /sys are; "/" when empty (tests)
 	Cores  func() int // the cores the process may run on: runtime.NumCPU when nil (it honours the CPU affinity)
-	Runner run.Runner // for macOS's sysctl and vm_stat
+	Runner run.Runner // for macOS's sysctl
 	Now    func() time.Time
 }
 
@@ -199,8 +199,8 @@ func (r Reader) stat(p, key string) float64 {
 	return 0
 }
 
-// darwin reads the load average, the cores and the memory with sysctl, and the pages the system can reclaim
-// (free, inactive and speculative) with vm_stat. No cgo.
+// darwin reads the load average, the cores and the share of memory macOS itself counts as free with sysctl. That
+// share (a percentage, what memory_pressure prints) includes file caches a new program can have. No cgo.
 func (r Reader) darwin(ctx context.Context) (cpu, mem float64, err error) {
 	runner := r.Runner
 	if runner == nil {
@@ -208,7 +208,7 @@ func (r Reader) darwin(ctx context.Context) (cpu, mem float64, err error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := runner.Run(ctx, run.Cmd{Name: "/usr/sbin/sysctl", Args: []string{"-n", "vm.loadavg", "hw.logicalcpu", "hw.memsize"}})
+	out, err := runner.Run(ctx, run.Cmd{Name: "/usr/sbin/sysctl", Args: []string{"-n", "vm.loadavg", "hw.logicalcpu", "kern.memorystatus_level"}})
 	if err != nil {
 		return 0, 0, err
 	}
@@ -222,42 +222,15 @@ func (r Reader) darwin(ctx context.Context) (cpu, mem float64, err error) {
 	}
 	avg, err1 := strconv.ParseFloat(f[0], 64)
 	cores, err2 := strconv.ParseFloat(strings.TrimSpace(lines[1]), 64)
-	memsize, err3 := strconv.ParseFloat(strings.TrimSpace(lines[2]), 64)
-	if err := errors.Join(err1, err2, err3); err != nil || cores <= 0 || memsize <= 0 {
+	if err := errors.Join(err1, err2); err != nil || cores <= 0 {
 		return 0, 0, errors.New("sysctl answered numbers that can't be read")
 	}
-	out, err = runner.Run(ctx, run.Cmd{Name: "/usr/bin/vm_stat"})
+	level, err := strconv.Atoi(strings.TrimSpace(lines[2]))
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, fmt.Errorf("sysctl kern.memorystatus_level: %w", err)
 	}
-	reclaim, err := reclaimable(string(out))
-	if err != nil {
-		return 0, 0, err
+	if level < 0 || level > 100 {
+		return 0, 0, fmt.Errorf("sysctl kern.memorystatus_level: %d is not between 0 and 100", level)
 	}
-	return avg / cores, reclaim / memsize, nil
-}
-
-// reclaimable is the bytes of free, inactive and speculative pages in vm_stat's output.
-func reclaimable(s string) (float64, error) {
-	var page, pages float64
-	for _, l := range strings.Split(s, "\n") {
-		switch {
-		case strings.Contains(l, "page size of"):
-			for _, w := range strings.Fields(l) {
-				if v, err := strconv.ParseFloat(w, 64); err == nil {
-					page = v
-				}
-			}
-		case strings.HasPrefix(l, "Pages free:"), strings.HasPrefix(l, "Pages inactive:"), strings.HasPrefix(l, "Pages speculative:"):
-			v, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(l[strings.Index(l, ":")+1:]), "."), 64)
-			if err != nil {
-				return 0, fmt.Errorf("vm_stat: %w", err)
-			}
-			pages += v
-		}
-	}
-	if page <= 0 {
-		return 0, errors.New("vm_stat gave no page size")
-	}
-	return pages * page, nil
+	return avg / cores, float64(level) / 100, nil
 }
