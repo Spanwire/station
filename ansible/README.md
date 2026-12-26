@@ -17,4 +17,4 @@ collections:
 
 It needs ansible-core 2.18 or newer, and brings `community.general` for Homebrew. It is not on Ansible Galaxy.
 
-To register a station, set either `station_set_up_key` — one [set-up key](https://docs.spanwire.app/stations/install/#set-up-many-servers-with-one-key) for many machines, made under Stations, Set up a station — or `station_token`, one token per machine from Stations, Add station. A new station takes one of the two, not both.
+To register a station, set either `station_set_up_key` — one [set-up key](https://docs.spanwire.app/stations/install/#set-up-many-servers-with-one-key) for many machines, made under Stations, Set-up keys — or `station_token`, one token per machine from Stations, Add station. A new station takes one of the two, not both.
