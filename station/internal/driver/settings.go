@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -301,14 +300,7 @@ func (d *Driver) saveSettings(s wire.StationSettings) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(d.o.SettingsPath), 0o700); err != nil {
-		return err
-	}
-	tmp := d.o.SettingsPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, d.o.SettingsPath)
+	return agent.WriteFile(d.o.SettingsPath, data, 0o600)
 }
 
 // SetRoots changes the machine owner's roots while the station runs: the person added or removed a folder on the

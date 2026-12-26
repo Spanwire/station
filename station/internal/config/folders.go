@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/folders"
 )
 
@@ -202,33 +202,7 @@ func editRoots(path, home string, change func(cfg Config) ([]string, error)) ([]
 	if err != nil {
 		return nil, err
 	}
-	return next, replace(path, append(out, '\n'), info.Mode().Perm())
-}
-
-// replace writes data to path with mode perm through a file next to it, renamed over path in one step. A file that
-// was there keeps its owner and group: sudo station folder add leaves the user's configuration the user's.
-func replace(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := keepOwner(tmp, path); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return next, agent.WriteFile(path, append(out, '\n'), info.Mode().Perm())
 }
 
 // Installed is a station installed on this machine, as station list shows it: never its token.
@@ -277,23 +251,6 @@ func ListInstalled(root bool, home string) ([]Installed, error) {
 	}
 	slices.SortFunc(out, func(a, b Installed) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
-}
-
-// keepOwner gives tmp the owner and group of the file at path, when there is one. Only root can give a file away;
-// anyone else's files are theirs already, or the change is left as it is.
-func keepOwner(tmp *os.File, path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return nil
-	}
-	if err := tmp.Chown(int(st.Uid), int(st.Gid)); err != nil && os.Geteuid() == 0 {
-		return err
-	}
-	return nil
 }
 
 // TokenHolder is the configuration of another station on this machine, among those ListInstalled finds, that

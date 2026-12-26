@@ -239,7 +239,7 @@ func (u *Updater) keep(l wire.LastUpdate) {
 	u.last = &l
 	data, err := json.Marshal(l)
 	if err == nil {
-		err = agent.WriteFile(u.file(), data)
+		err = agent.WriteFile(u.file(), data, 0o600)
 	}
 	if err != nil {
 		u.log().Warn("how the update goes can't be kept for the time after a restart", "error", err)
