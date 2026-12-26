@@ -1,0 +1,5 @@
+# The role as an operator would use it, against a Spanwire that doesn't exist (tests/run.sh).
+- name: Set up a station
+  hosts: all
+  roles:
+    - role: spanwire.station.station

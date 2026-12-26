@@ -1,0 +1,14 @@
+galaxy_info:
+  author: Spanwire
+  description: A Spanwire station on Debian, Ubuntu and macOS, with the file that says what it may do.
+  license: GPL-3.0-only
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [bookworm, trixie]
+    - name: Ubuntu
+      versions: [jammy, noble]
+    - name: MacOSX
+      versions: [all]
+  galaxy_tags: [spanwire, claude, agents]
+dependencies: []

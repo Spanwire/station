@@ -1,0 +1,111 @@
+argument_specs:
+  main:
+    short_description: Sets up a Spanwire station.
+    description:
+      - Installs the station from Spanwire's apt repository or Homebrew tap, registers it, says what it may do, and keeps its service running.
+      - Runs as the user whose sessions the station manages. Only the package, the administrator's file and the user's linger setting are written as root.
+      - Everything the station may do has no default here. What is not set is left to the station and to the person at the machine.
+    options:
+      station_url:
+        type: str
+        required: true
+        description: Spanwire's address, e.g. V(https://spanwire.example.org).
+      station_name:
+        type: str
+        default: "{{ inventory_hostname_short }}"
+        description:
+          - The station's name on this machine, up to 32 lowercase letters, digits and dashes. It names the configuration file and the service.
+          - Empty for the station that was installed without a name.
+      station_token:
+        type: str
+        no_log: true
+        description:
+          - The station's token (V(sta_…)), which Spanwire shows once under Stations, Add station. Keep it in a vault.
+          - Read only while the station is not registered on this machine yet.
+      station_folders:
+        type: list
+        elements: path
+        description:
+          - All the folders sessions may work in, or below, as absolute paths. The first one is where a session starts that names none.
+          - A folder that is missing is made. An empty list allows none.
+          - A new station needs at least one. Left out, the folders a person approved on the machine hold.
+      station_opencode:
+        type: dict
+        description: OpenCode with a model server. The role does not install OpenCode.
+        options:
+          command:
+            type: path
+            required: true
+            description: The agent's program, as an absolute path.
+          baseUrl:
+            type: str
+            required: true
+            description: The model server's OpenAI-compatible address, https, or http on this machine or its network.
+          model:
+            type: str
+            required: true
+            description: The model's name on that server.
+          apiKey:
+            type: str
+            no_log: true
+            description: The model server's key, if it wants one. Keep it in a vault. The station's user and group can read it on the machine.
+          allowCommands:
+            type: list
+            elements: str
+            description: Commands that run without asking besides the station's own list, e.g. V(make check).
+      station_qwen_code:
+        type: dict
+        description: Qwen Code with a model server. The role does not install Qwen Code.
+        options:
+          command:
+            type: path
+            required: true
+            description: The agent's program, as an absolute path.
+          baseUrl:
+            type: str
+            required: true
+            description: The model server's OpenAI-compatible address, https, or http on this machine or its network.
+          model:
+            type: str
+            required: true
+            description: The model's name on that server.
+          apiKey:
+            type: str
+            no_log: true
+            description: The model server's key, if it wants one. Keep it in a vault. The station's user and group can read it on the machine.
+      station_tasks:
+        type: dict
+        description: Limits on the tasks Spanwire hands the station.
+        options:
+          at_once:
+            type: int
+            description: How many sessions may run for the station to take another task. V(0) takes none.
+          hours:
+            type: str
+            description: When the station takes tasks, in the machine's time, e.g. V(19:00-07:00).
+      station_wake_on_lan:
+        type: bool
+        description: Whether the machine's network is told to Spanwire, so that it can be woken over it and wake others.
+      station_updates:
+        type: bool
+        description: Whether the station updates itself when Spanwire asks.
+      station_working_copies:
+        type: str
+        choices: ["off", keep, clean]
+        description: What may be removed of the working copies finished sessions left.
+      station_package_state:
+        type: str
+        choices: [present, latest]
+        default: present
+        description: V(latest) also updates a station that is installed. A running station takes up its new program by itself.
+      station_claude:
+        type: str
+        default: claude
+        description: The Claude Code command of a new station, a name on PATH or a path.
+      station_path:
+        type: list
+        elements: path
+        default: []
+        description:
+          - Folders to put ahead of the station's PATH when it is registered, e.g. the one of a Node.js that a version manager installed.
+          - The user's V(~/.local/bin) and Homebrew's folder are on it anyway.

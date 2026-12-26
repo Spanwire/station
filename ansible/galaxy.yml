@@ -1,0 +1,19 @@
+# Installed from Git, not published on Ansible Galaxy (ADR 0049):
+#   ansible-galaxy collection install git+https://github.com/Spanwire/station.git#/ansible/
+namespace: spanwire
+name: station
+version: 0.1.0
+readme: README.md
+authors:
+  - Spanwire (https://spanwire.app)
+description: Sets up a Spanwire station on Debian, Ubuntu and macOS.
+license:
+  - GPL-3.0-only
+tags: [spanwire, claude, agents, linux, macos]
+repository: https://github.com/Spanwire/station
+documentation: https://docs.spanwire.app/stations/install/
+homepage: https://docs.spanwire.app
+issues: https://github.com/Spanwire/station/issues
+dependencies:
+  community.general: ">=9.0.0" # homebrew_cask, for a Mac
+build_ignore: [tests, .ansible-lint.yml]
