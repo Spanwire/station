@@ -26,7 +26,7 @@ func (d *Driver) track(id string, l *live, m acp.Message) {
 // answered notes the agent's answer to a request from Spanwire: the prompt is done; a set_mode it said yes to is
 // the mode now, since the adapter sends no current_mode_update for a client's set_mode. With d.mu held.
 func (d *Driver) answered(id string, l *live, m acp.Message) {
-	delete(l.prompts, acp.IDKey(m.ID))
+	d.turnOver(l, m.ID)
 	mode, ok := l.setModes[acp.IDKey(m.ID)]
 	if !ok {
 		return
@@ -153,7 +153,7 @@ func (d *Driver) status(l *live) {
 	switch {
 	case len(l.requests) > 0:
 		s = "waiting"
-	case len(l.prompts) > 0:
+	case l.busy():
 		s = "working"
 	}
 	if s != l.status {
@@ -183,16 +183,29 @@ func (d *Driver) sent(id string, l *live, m acp.Message, p agent.PromptParams) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	l.prompts[acp.IDKey(m.ID)] = p
+	d.echo(id, l, m.ID, p, true)
+	d.status(l)
+}
+
+// echo shows the page the prompt promptID, and keeps it in the session's history when keep is set. With d.mu held.
+func (d *Driver) echo(id string, l *live, promptID json.RawMessage, p agent.PromptParams, keep bool) {
 	for _, b := range p.Prompt {
 		chunk, err := acp.NewNotification(agent.MethodUpdate, map[string]any{"sessionId": id, "update": map[string]any{
 			"sessionUpdate": "user_message_chunk", "content": b},
-			"_meta": map[string]json.RawMessage{wire.MetaPrompt: m.ID}})
-		if err == nil {
-			d.enqueue(id, l, chunk)
+			"_meta": map[string]json.RawMessage{wire.MetaPrompt: promptID}})
+		if err != nil {
+			continue
+		}
+		d.enqueue(id, l, chunk)
+		if keep {
 			l.rec.Add(stamp(d.o.Now()), l.seq, 0, chunk)
 		}
 	}
 	// the words count in the seq kept: a restart must not give the next message their seq
-	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen, prompts: l.openPrompts()})
-	d.status(l)
+	d.stands(l)
+}
+
+// stands notes where the session stands, to be kept once what was said so far is posted. With d.mu held.
+func (d *Driver) stands(l *live) {
+	d.queue = append(d.queue, queued{n: d.count(), sessionID: l.id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen, prompts: l.openPrompts()})
 }

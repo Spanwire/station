@@ -670,3 +670,13 @@ func acpSent(t *testing.T, f *station) []wire.Command {
 	t.Fatal("no acp action")
 	return nil
 }
+
+// A prompt can wait over a restart of the station (ADR 0044), so its answer may come to the next door: an id the door
+// gives must not be one an earlier door gave, or another client's request gets that answer.
+func TestRequestIDsAreNotUsedAgainAfterARestart(t *testing.T) {
+	before := (&Server{}).wait(&conn{}, json.RawMessage(`1`), s1, false)
+	after := (&Server{}).wait(&conn{}, json.RawMessage(`1`), s1, false)
+	if string(before) == string(after) {
+		t.Fatalf("both doors gave %s", before)
+	}
+}

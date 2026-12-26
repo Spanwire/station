@@ -61,3 +61,13 @@ func TestQwenKind(t *testing.T) {
 		}
 	}
 }
+
+// Only Claude Code takes a prompt while it works on another; an agent the station doesn't know better gets one at a time
+// (ADR 0044).
+func TestOnlyClaudeCodeQueuesPrompts(t *testing.T) {
+	for _, k := range Kinds() {
+		if k.QueuesPrompts != (k.ID == ClaudeCode) {
+			t.Errorf("%s queues prompts: %t", k.ID, k.QueuesPrompts)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/Spanwire/station/station/internal/acp"
@@ -127,7 +128,7 @@ func startSupervisor(t *testing.T) string {
 
 // stations starts a station's driver posting to post, its sessions held by the supervisor on socket, run through
 // the fake ACP agent that asks for permission on "ask"; the func it returns stops it. All share one registry.
-func stations(t *testing.T, socket string, opts ...func(*Options)) func(post *poster) (*Driver, func()) {
+func stations(t *testing.T, socket string, opts ...func(*Options)) func(post *poster, more ...func(*Options)) (*Driver, func()) {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	root, logFile := filepath.Join(base, "projects"), filepath.Join(base, "received.jsonl")
 	_ = os.MkdirAll(root, 0o755)
@@ -135,13 +136,13 @@ func stations(t *testing.T, socket string, opts ...func(*Options)) func(post *po
 	exe, _ := os.Executable()
 	sc, _ := json.Marshal(fakeagent.Script{Prompts: map[string][]fakeagent.Step{"ask": {{Say: "about to push"}, {Permission: "git push -u origin fix-login"}},
 		"build": {{Say: "building"}, {Sleep: 3000}, {Say: "built"}}}})
-	return func(post *poster) (*Driver, func()) {
+	return func(post *poster, more ...func(*Options)) (*Driver, func()) {
 		sp := supervisor.Dial(socket)
 		runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{root},
 			Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + logFile, fakeagent.EnvScript + "=" + string(sc)}}, sp)
 		o := Options{Registry: reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{root},
 			History: streamjson.TranscriptHistory(base), Spawner: sp, Post: post, Tokens: &tokens{}}
-		for _, opt := range opts {
+		for _, opt := range append(slices.Clone(opts), more...) {
 			opt(&o)
 		}
 		d := New(o)
