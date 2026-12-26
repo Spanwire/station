@@ -22,6 +22,7 @@ type Options struct {
 	Log        *slog.Logger  // where to report; nil means slog.Default()
 	OldVersion string        // the version now running, for the log line
 	Stop       func() error  // how to end the station; nil sends SIGTERM to this process
+	Gate       *Gate         // what must be over before the station ends; nil: nothing
 }
 
 // Watcher watches the station's own program file for replacement. New takes the first look, the baseline the
@@ -74,8 +75,16 @@ func (w *Watcher) Run(ctx context.Context) error {
 			if !w.d.update(cur) {
 				continue
 			}
-			o.Log.Info("the program on disk was replaced; stopping so the service starts the new one", "version", o.OldVersion)
+			o.Log.Info("the program on disk was replaced; stopping, once nothing is on its way, so the service starts the new one", "version", o.OldVersion)
+			if o.Gate != nil {
+				if err := o.Gate.Close(ctx); err != nil {
+					return err
+				}
+			}
 			if err := o.Stop(); err != nil {
+				if o.Gate != nil {
+					o.Gate.Open()
+				}
 				o.Log.Warn("could not end the station to start the new program", "error", err)
 				return err
 			}

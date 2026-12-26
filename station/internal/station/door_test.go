@@ -66,7 +66,7 @@ func TestNewDoor_SameActionsAsTheHub(t *testing.T) {
 	s := newDoor("/tmp/x.sock", config.Config{}, "work", "v-test", p, func() *wire.DrivenStation {
 		return &wire.DrivenStation{DefaultMode: "plan", Limits: &wire.StationLimits{Roots: []string{"/srv"}}}
 	}, nil)
-	if s.Actions != p.Actions {
+	if g, ok := s.Actions.(gated); !ok || g.Doer != p.Actions {
 		t.Fatal("the door has actions of its own")
 	}
 	if _, ok := s.Verify.(door.Signed); !ok {

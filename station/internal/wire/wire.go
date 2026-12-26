@@ -32,8 +32,10 @@ import "encoding/json"
 // Protocol 15 adds Room to an agent's entry (Spanwire #490, ADR 0039): the station's own word on whether it takes
 // another task for that agent, optional too.
 // Protocol 16 adds waking a switched-off machine (Spanwire #322, ADR 0043): Station.Network, optional, and wake_peer.
+// Protocol 17 adds update (#112, ADR 0047): the station updates itself through its package manager. Station.Updates and
+// Station.LastUpdate say whether it can, and how the last try went.
 const (
-	Protocol       = 16
+	Protocol       = 17
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -123,9 +125,49 @@ type Station struct {
 	Load *Load `json:"load,omitempty"`
 	// Network is the one the station reaches Spanwire through (protocol 16, ADR 0043); nil where there is none, where
 	// the machine's owner turned it off, and on a presence-only or local station.
-	Network        *Network `json:"network,omitempty"`
-	*DrivenStation          // protocol 4; absent from an older station's snapshot
+	Network *Network `json:"network,omitempty"`
+	// Updates is the package manager the station updates itself through when Spanwire asks (protocol 17, ADR 0047);
+	// null when it can't, or its machine's owner switched it off.
+	Updates *Updates `json:"updates,omitempty"`
+	// LastUpdate is how the last update Spanwire asked for went; nil before the first.
+	LastUpdate     *LastUpdate `json:"lastUpdate,omitempty"`
+	*DrivenStation             // protocol 4; absent from an older station's snapshot
 }
+
+// Updates names the package manager a station updates itself through.
+type Updates string
+
+const (
+	UpdatesNone     Updates = "" // null on the wire
+	UpdatesHomebrew Updates = "homebrew"
+	UpdatesApt      Updates = "apt"
+)
+
+// MarshalJSON writes UpdatesNone as null.
+func (u Updates) MarshalJSON() ([]byte, error) {
+	if u == UpdatesNone {
+		return []byte("null"), nil
+	}
+	return json.Marshal(string(u))
+}
+
+// LastUpdate is how an update went: State is one of the Update constants, From the version it ran from. EndedAt is nil
+// while it runs. Error says in a sentence why it failed; Output is the package manager's last lines, without tokens.
+type LastUpdate struct {
+	State     string  `json:"state"`
+	From      string  `json:"from"`
+	StartedAt string  `json:"startedAt"`
+	EndedAt   *string `json:"endedAt"`
+	Error     string  `json:"error,omitempty"`
+	Output    string  `json:"output"`
+}
+
+// The states of an update. UpdateDone means the package manager replaced the program: the station restarts with it.
+const (
+	UpdateRunning = "running"
+	UpdateDone    = "done"
+	UpdateFailed  = "failed"
+)
 
 // Network is the network of the interface a station reaches Spanwire through: its MAC address, its IPv4 address with the
 // prefix length, the network's broadcast address, and its default gateway's MAC address, null when the system doesn't
@@ -421,6 +463,7 @@ const (
 	ActionTakeOver = "take_over" // protocol 5: a terminal session goes on as a driven one
 	ActionReload   = "reload"    // protocol 6: restart a driven session's process and resume it
 	ActionWakePeer = "wake_peer" // protocol 16: send a wake-up packet for another machine in the station's own network
+	ActionUpdate   = "update"    // protocol 17: update the station through its package manager; it takes no argument
 )
 
 // Command is one `command` event of GET PathCommands.
@@ -475,6 +518,9 @@ type StartResult struct {
 	// ReachableAs: a start through the door that named an agent (door protocol 3); never to the hub.
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
 }
+
+// UpdateArgs is what update takes: nothing. Spanwire can't name a version, an address, a package or a command.
+type UpdateArgs struct{}
 
 // WakePeerArgs name the machine to wake, by its MAC address, and the station's own broadcast address, which it checks:
 // it sends to no other, and there is no field for a port.

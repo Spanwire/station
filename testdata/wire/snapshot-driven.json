@@ -51,6 +51,15 @@
     "defaultRemoteControl": false,
     "load": { "cpu": 0.42, "memoryFree": 0.37, "at": "2026-12-05T09:20:45.000Z" },
     "network": { "mac": "00:00:5e:00:53:01", "address": "192.0.2.10/24", "broadcast": "192.0.2.255", "gatewayMac": "00:00:5e:00:53:fe" },
+    "updates": "apt",
+    "lastUpdate": {
+      "state": "failed",
+      "from": "0.1.0",
+      "startedAt": "2026-12-05T09:10:00.000Z",
+      "endedAt": "2026-12-05T09:10:42.000Z",
+      "error": "apt-get install ended with an error",
+      "output": "Reading package lists...\nE: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4711 (unattended-upgr)"
+    },
     "claudeUsage": { "fiveHour": { "utilization": 81, "resetsAt": "2026-12-05T12:00:00.000Z" }, "sevenDay": { "utilization": 33.5, "resetsAt": "2026-12-09T08:00:00.000Z" }, "at": "2026-12-05T09:20:00.000Z" },
     "connectors": [
       {

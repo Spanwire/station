@@ -16,15 +16,15 @@ var readManaged = func(name string) (config.Managed, string, error) {
 	return a, path, err
 }
 
-// withManaged is cfg as the station runs it: with the folders, agents, task limits and waking the administrator's file names. A
-// file that can't be used leaves no folder, no tasks, no waking and no agent but Claude Code: it may have been there to narrow what the configuration
-// says.
+// withManaged is cfg as the station runs it: with the folders, agents, task limits, waking and updating the
+// administrator's file names. A file that can't be used leaves no folder, no tasks, no waking, no updating and no agent
+// but Claude Code: it may have been there to narrow what the configuration says.
 func withManaged(cfg config.Config, name string) (config.Config, error) {
 	a, _, err := readManaged(name)
 	if err != nil {
 		cfg.QwenCode, cfg.OpenCode, cfg.Roots, cfg.ManagedFolders = nil, nil, nil, true
-		cfg.Tasks, cfg.WakeOnLAN = &config.Tasks{AtOnce: new(int)}, new(bool)
-		return cfg, fmt.Errorf("no folder is used, no task is taken, no machine is woken, and no agent but Claude Code: the administrator's file can't be used: %w", err)
+		cfg.Tasks, cfg.WakeOnLAN, cfg.Updates = &config.Tasks{AtOnce: new(int)}, new(bool), new(bool)
+		return cfg, fmt.Errorf("no folder is used, no task is taken, no machine is woken, no update from Spanwire is taken, and no agent but Claude Code: the administrator's file can't be used: %w", err)
 	}
 	return cfg.WithManaged(a), nil
 }
@@ -43,6 +43,9 @@ func logManaged(name string, log *slog.Logger) {
 	}
 	if w := a.WakeOnLAN; w != nil {
 		log.Info("waking over the network is set by the administrator's file", "file", path, "wake_on_lan", *w)
+	}
+	if u := a.Updates; u != nil {
+		log.Info("updating from Spanwire is set by the administrator's file", "file", path, "updates", *u)
 	}
 	if q := a.QwenCode; q != nil {
 		log.Info("Qwen Code is set by the administrator's file", "file", path, "command", q.Command, "server", q.BaseURL, "model", q.Model)

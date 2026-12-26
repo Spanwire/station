@@ -81,7 +81,7 @@ func TestInstallAgain_WhenTheTokenIsKept(t *testing.T) {
 		for _, name := range []string{"token", "url", "start-dir", "claude", "claude-config-dir", "runner", "done-after"} {
 			fs.String(name, "", "")
 		}
-		for _, name := range []string{"approve", "allow-bypass", "allow-http", "no-slash-commands"} {
+		for _, name := range []string{"approve", "allow-bypass", "allow-http", "no-slash-commands", "no-updates"} {
 			fs.Bool(name, false, "")
 		}
 		if err := fs.Parse(c.args); err != nil {

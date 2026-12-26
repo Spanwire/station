@@ -426,3 +426,19 @@ func TestSameCountsARoomButNotWhenItWasWorkedOut(t *testing.T) {
 		t.Error("a room's time must not count, its answer must, and the snapshot stays as it was")
 	}
 }
+
+// How an update goes is said at once, not with the next regular snapshot.
+func TestUpdateCountsAsAChange(t *testing.T) {
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude agents --json --all": {Out: "[]"}}}
+	last := &wire.LastUpdate{State: wire.UpdateRunning, From: "v1"}
+	b := &Builder{Claude: claude.CLI{Runner: fake, ConfigDir: t.TempDir()}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+		Update: func() (wire.Updates, *wire.LastUpdate) { return wire.UpdatesApt, last }}
+	before := b.Build(context.Background(), false)
+	if s := before.Station; s.Updates == nil || *s.Updates != wire.UpdatesApt || s.LastUpdate == nil || *s.LastUpdate != *last {
+		t.Fatalf("%+v", s)
+	}
+	last = &wire.LastUpdate{State: wire.UpdateFailed, From: "v1"}
+	if Same(before, b.Build(context.Background(), false)) {
+		t.Fatal("a failed update counts as no change")
+	}
+}
