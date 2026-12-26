@@ -35,13 +35,10 @@ type session struct {
 	onEnd   func()      // once the process ended
 }
 
-func newSession(proc agent.Proc, key, id string) *session {
-	return newSessionEnding(proc, key, id, nil)
-}
-
-// newSessionEnding is a session that runs onEnd once its process ended.
-func newSessionEnding(proc agent.Proc, key, id string, onEnd func()) *session {
-	s := &session{ProcSession: agent.NewProcSession(proc), key: key, claude: true, id: id, calls: map[string]chan acp.Message{}, onEnd: onEnd}
+// newSession is a session of the runner r that runs onEnd, when there is one, once its process ended.
+func (r *runner) newSession(proc agent.Proc, key, id string, onEnd func()) *session {
+	s := &session{ProcSession: agent.NewProcSession(proc), key: key, claude: r.claude(), modeOption: r.cfg.ModeOption, id: id,
+		calls: map[string]chan acp.Message{}, onEnd: onEnd}
 	go s.read()
 	return s
 }
@@ -302,8 +299,12 @@ func (s *session) mapID(m acp.Message, from, to string) acp.Message {
 
 // learnID takes the agent's own id of the session from what the agent says, when it isn't the session's id and not
 // a UUID: one process serves one session, so it can only be this one's. A session taken over after a restart
-// (Attach) maps the lines handed over before the driver told it the id (MapAgentSessionID).
+// (Attach) maps the lines handed over before the driver told it the id (MapAgentSessionID). Claude Code takes the
+// session's id for its own, so such an id there is a subagent's.
 func (s *session) learnID(m acp.Message) {
+	if s.claude {
+		return
+	}
 	var p struct {
 		SessionID string `json:"sessionId"`
 	}
