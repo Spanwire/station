@@ -108,6 +108,11 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         after it opened an image, and Spanwire offers none to send; --images says that the model and its
         server take images. Web search is off, because it sends the agent's words to an outside service;
         --web-search <id> (e.g. exa) names the provider it searches through
+  station add <ssh host> [--name <name>] [--start-dir <folder>] [--root <folder>]… [--boundary connected|presence|local]
+        [--url <spanwire url>] [--allow-http]
+        add a station to another machine with your own ssh: it looks at the machine, shows what it will run there
+        and asks, installs the released station, pairs it on your terminal and says whether Claude Code there is
+        signed in. It never uses sudo. --url defaults to the address of this machine's station; put ~ in quotes
   station list [--json]
         the stations installed on this machine: name, boundary, Spanwire's address (never the token)
 
@@ -148,6 +153,8 @@ func main() {
 	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
 	case "install":
 		err = install(args, os.Stdout)
+	case "add":
+		err = stationAdd(args, os.Stdin, os.Stdout)
 	case "uninstall":
 		err = uninstall(args, os.Stdout)
 	case "status":
