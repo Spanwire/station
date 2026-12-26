@@ -37,7 +37,8 @@ jobs:
       - run: ansible-galaxy collection install "git+file://$PWD#/ansible/"
       - run: ansible-lint
         working-directory: ansible
-  # The role against a throwaway container with systemd: root and an ordinary user, the released station and this checkout's.
+  # The role against a throwaway container with systemd: root and an ordinary user, the released station and this checkout's. One with the
+  # oldest ansible-core the collection allows, which doesn't blank secrets by itself as newer ones do: there a missing no_log shows.
   role:
     name: Role on ${{ matrix.base }} as ${{ matrix.user }} (${{ matrix.station }})
     runs-on: ubuntu-latest
@@ -47,7 +48,12 @@ jobs:
       matrix:
         include:
           - { base: "debian:13", user: root, station: released }
-          - { base: "debian:13", user: worker, station: checkout }
+          - {
+              base: "debian:13",
+              user: worker,
+              station: checkout,
+              core: "2.18.*",
+            }
           - { base: "ubuntu:24.04", user: root, station: checkout }
           - { base: "ubuntu:24.04", user: become, station: released }
     steps:
@@ -56,6 +62,10 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -q -r ansible/tests/requirements.txt
+      - run: pip install -q "ansible-core==$CORE"
+        if: matrix.core
+        env:
+          CORE: ${{ matrix.core }}
       - run: ansible-galaxy collection install "git+file://$PWD#/ansible/" community.docker
       - uses: actions/setup-go@v7
         if: matrix.station == 'checkout'
