@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -142,8 +143,8 @@ func translate(tr *Translator, data []byte) []wire.HistoryEntry {
 	return out
 }
 
-// EntryUpdate is a session/update's update for a history entry, its long texts cut and marked truncated; nil for
-// any other message.
+// EntryUpdate is a session/update's update for a history entry, its long texts cut and marked truncated, a person's
+// image whole; nil for any other message.
 func EntryUpdate(m acp.Message) json.RawMessage {
 	var p struct {
 		Update map[string]any `json:"update"`
@@ -153,7 +154,9 @@ func EntryUpdate(m acp.Message) json.RawMessage {
 	}
 	cut := false
 	for k, v := range p.Update {
-		p.Update[k] = truncateStrings(v, &cut)
+		if !agent.IsPersonImage(p.Update) {
+			p.Update[k] = truncateStrings(v, &cut)
+		}
 	}
 	if cut {
 		p.Update["truncated"] = true

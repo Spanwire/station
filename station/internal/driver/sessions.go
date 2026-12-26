@@ -182,6 +182,9 @@ func stoppedSession(e agent.Entry) wire.Session {
 	dr := &wire.Driven{Agent: e.Agent, Runner: e.Runner, Model: e.Model, Mode: e.Mode, Modes: modes(e.Modes), Requests: []wire.Request{},
 		Subagents: []wire.Subagent{}, LastSeq: e.Seq, StoppedReason: e.StoppedReason, ContinuedAs: e.ContinuedAs, ReachableAs: reachableAs(e),
 		Selection: selected(e.Selection), RemoteControl: e.RemoteControl}
+	if e.Images {
+		dr.PromptCapabilities = &wire.PromptCapabilities{Image: true}
+	}
 	since := e.Created
 	if e.StoppedAt != nil {
 		since = *e.StoppedAt

@@ -31,6 +31,8 @@ type Script struct {
 	Prompts map[string][]Step `json:"prompts,omitempty"`
 	Default []Step            `json:"default,omitempty"`
 	Modes   []string          `json:"modes,omitempty"` // offered in session/new; Claude Code's when empty
+	// Images says in initialize that the agent takes images in a prompt.
+	Images bool `json:"images,omitempty"`
 	// FailSetMode answers session/set_mode with an error.
 	FailSetMode bool `json:"failSetMode,omitempty"`
 	// QuietSetMode sends no current_mode_update after set_mode, as the adapter does for a client's set_mode.

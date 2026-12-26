@@ -28,6 +28,7 @@ type session struct {
 	// mapped between it and id, so Spanwire sees only id.
 	agentID string
 	modes   []string
+	images  bool // the agent takes images in a prompt (initialize)
 	next    int64
 	calls   map[string]chan acp.Message
 	quiet   atomic.Bool // while the station settles the session: what the agent says to the station's commands is not relayed
@@ -158,8 +159,16 @@ func (s *session) write(m acp.Message) error {
 }
 
 // initialize declares form elicitation (so questions arrive) and subagents; never fs or terminal.
+// It keeps whether the agent takes images in a prompt.
 func (s *session) initialize(ctx context.Context, version string) error {
-	return s.call(ctx, "initialize", map[string]any{
+	var res struct {
+		AgentCapabilities struct {
+			PromptCapabilities struct {
+				Image bool `json:"image"`
+			} `json:"promptCapabilities"`
+		} `json:"agentCapabilities"`
+	}
+	err := s.call(ctx, "initialize", map[string]any{
 		"protocolVersion": 1,
 		"clientCapabilities": map[string]any{
 			"fs":          map[string]bool{"readTextFile": false, "writeTextFile": false},
@@ -168,7 +177,18 @@ func (s *session) initialize(ctx context.Context, version string) error {
 			"subagents":   map[string]any{},
 		},
 		"clientInfo": map[string]string{"name": "spanwire-station", "version": version},
-	}, nil)
+	}, &res)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.images = res.AgentCapabilities.PromptCapabilities.Image
+	return err
+}
+
+// TakesImages is what the agent's initialize said (agent.ImageTaker).
+func (s *session) TakesImages() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.images
 }
 
 func (s *session) setID(id string, modes *modeState) {

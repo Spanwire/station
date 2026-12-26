@@ -144,6 +144,7 @@
       ],
       "stoppedReason": "",
       "remoteControl": true,
+      "promptCapabilities": { "image": true },
       "selection": {
         "connectors": [
           "plugin:teamscale:teamscale"

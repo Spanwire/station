@@ -44,11 +44,12 @@ var (
 	FlushEvery    = 250 * time.Millisecond
 	FlushBytes    = 64 << 10
 	FlushMessages = 500
-	KeepMessages  = 1000    // per session, for Replay
-	MaxQueued     = 20_000  // waiting for Spanwire; older ones are dropped and replayed on request
-	ReplayBytes   = 4 << 20 // the most one replay batch holds (Spanwire takes 8 MB)
-	// MaxMessageBytes is the largest message Spanwire takes (MAX_ACP_MESSAGE_BYTES, 1 MiB), with room to spare;
-	// a larger one has its long texts cut.
+	KeepMessages  = 1000     // per session, for Replay
+	KeepBytes     = 32 << 20 // of them, so that images don't fill the station's memory
+	MaxQueued     = 20_000   // waiting for Spanwire; older ones are dropped and replayed on request
+	ReplayBytes   = 4 << 20  // the most one replay batch holds (Spanwire takes 8 MB)
+	// MaxMessageBytes is the largest message an agent's text makes; a larger one has its long texts cut. Only an image
+	// of a person's prompt may be larger (wire.MaxPromptBytes; Spanwire takes 6 MiB, MAX_ACP_MESSAGE_BYTES).
 	MaxMessageBytes = 1000 * 1000
 )
 
@@ -130,12 +131,12 @@ type Driver struct {
 	kick  chan struct{}
 	next  int64 // the driver's own request ids
 
-	unanswered map[string]string // a prompt whose turn the process's end cut off, by session
-	ready      chan struct{}     // the runner was chosen (UseRunner): take over the sessions that waited for it
-	listed     map[string]bool   // sessions a snapshot that reached Spanwire listed (AwaitListing)
-	queued     int64             // the count of queued entries
-	resuming   sync.Map          // session id → *sync.Mutex: one resume at a time per session
-	claiming   map[string]bool   // agent names a start is taking (ADR 0024: one name, one running session)
+	unanswered map[string]agent.PromptParams // a prompt whose turn the process's end cut off, by session
+	ready      chan struct{}                 // the runner was chosen (UseRunner): take over the sessions that waited for it
+	listed     map[string]bool               // sessions a snapshot that reached Spanwire listed (AwaitListing)
+	queued     int64                         // the count of queued entries
+	resuming   sync.Map                      // session id → *sync.Mutex: one resume at a time per session
+	claiming   map[string]bool               // agent names a start is taking (ADR 0024: one name, one running session)
 
 	offerMu sync.Mutex
 	offer   offerCache // the snapshot's offer, read again after OfferEvery
@@ -178,10 +179,12 @@ type live struct {
 	replayTo  int64 // lines up to here came before the station took the process over: pinned, relayed already
 	gen       int64 // the process's generation: the prefix of the agent's request ids
 	ring      []wire.ACPItem
-	prompts   map[string]string        // open prompts by id: their text
-	requests  map[string]*openRequest  // open agent requests by id
-	setModes  map[string]string        // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
-	subs      map[string]wire.Subagent // running subagents
+	ringBytes int                           // of the ring's messages
+	images    bool                          // the agent takes images in a prompt
+	prompts   map[string]agent.PromptParams // open prompts by id
+	requests  map[string]*openRequest       // open agent requests by id
+	setModes  map[string]string             // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
+	subs      map[string]wire.Subagent      // running subagents
 	usage     *wire.Usage
 	retry     *wire.Retry // the model request retry the agent reports (#142); nil when it is not retrying
 	mode      string
@@ -249,7 +252,7 @@ func New(o Options) *Driver {
 	if o.AddFolder == "" {
 		o.AddFolder = "station folder add"
 	}
-	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]string{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
+	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
 	d.set = d.loadSettings()
 	return d
 }

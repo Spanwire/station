@@ -7,10 +7,9 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/wire"
 )
 
 // The filter is the security line of driven sessions (ADR 0012): Spanwire may prompt a session, cancel it, switch
@@ -104,6 +103,8 @@ type Filter struct {
 	// Model, when set, is the only model set_config_option may choose: the station's owner set it on the machine
 	// (Qwen Code's, ADR 0035).
 	Model string
+	// Images says that the session's agent takes images in a prompt (its promptCapabilities.image): refused otherwise.
+	Images bool
 }
 
 // PendingRequests are the agent's requests still waiting for an answer, by id.
@@ -192,11 +193,14 @@ func (f Filter) inboundParams(m acp.Message, p inboundParams, sessionID string) 
 		if !m.IsRequest() {
 			return nil, refuse("%s must be a request", m.Method)
 		}
-		text, err := f.promptText(p.Prompt)
+		if len(m.Params) > wire.MaxPromptBytes {
+			return nil, refuse("the prompt with its images has %.1f MiB; the most a station passes on is %d MiB", float64(len(m.Params))/(1<<20), wire.MaxPromptBytes>>20)
+		}
+		blocks, err := f.promptBlocks(p.Prompt)
 		if err != nil {
 			return nil, err
 		}
-		return PromptParams{SessionID: sessionID, Prompt: text}, nil
+		return PromptParams{SessionID: sessionID, Prompt: blocks}, nil
 	case MethodCancel:
 		if !m.IsNotification() {
 			return nil, refuse("%s must be a notification", m.Method)
@@ -246,32 +250,6 @@ func (f Filter) setConfigParams(m acp.Message, p inboundParams, sessionID string
 	}{sessionID, p.ConfigID, value}, nil
 }
 
-// contentBlock is a block of a prompt; only text blocks are relayed (attachments are not in this step).
-type contentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
-
-// PromptParams are a session/prompt's params as the station sends them: text blocks only.
-type PromptParams struct {
-	SessionID string         `json:"sessionId"`
-	Prompt    []contentBlock `json:"prompt"`
-}
-
-// TextPrompt is a prompt of one text block.
-func TextPrompt(sessionID, text string) PromptParams {
-	return PromptParams{SessionID: sessionID, Prompt: []contentBlock{{Type: "text", Text: text}}}
-}
-
-// Text is the prompt's text, its blocks joined.
-func (p PromptParams) Text() string {
-	parts := make([]string, len(p.Prompt))
-	for i, b := range p.Prompt {
-		parts[i] = b.Text
-	}
-	return strings.Join(parts, "\n")
-}
-
 // CheckPromptText refuses a prompt text that starts with "/", leading white space and invisible characters aside,
 // when the station's owner turned slash commands off: the agent would take it as one of its own commands, and some
 // of them install programs that run without a permission asked (the adapter's /plugin, /marketplace). By default
@@ -286,31 +264,6 @@ func (f Filter) CheckPromptText(text string) error {
 // blank is white space or an invisible format character (Unicode Cf: U+200B, U+FEFF, U+2060, …), which an agent
 // may skip before a command.
 func blank(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }
-
-func (f Filter) promptText(blocks []contentBlock) ([]contentBlock, error) {
-	if len(blocks) == 0 {
-		return nil, refuse("an empty prompt")
-	}
-	n := 0
-	out := make([]contentBlock, len(blocks))
-	for i, b := range blocks {
-		if b.Type != "text" {
-			return nil, refuse("a prompt may hold only text, not %q", b.Type)
-		}
-		if err := f.CheckPromptText(b.Text); err != nil {
-			return nil, err
-		}
-		n += utf8.RuneCountInString(b.Text)
-		out[i] = contentBlock{Type: "text", Text: b.Text}
-	}
-	if n > run.MaxText {
-		return nil, refuse("the prompt has %d characters; the most a station passes on is %d", n, run.MaxText)
-	}
-	if n == 0 {
-		return nil, refuse("an empty prompt")
-	}
-	return out, nil
-}
 
 // Outbound decides on one agent→client message: relay it to Spanwire, or not. A request that isn't relayed is
 // answered with reply (method not found), so the agent never waits on a client that will not answer; a

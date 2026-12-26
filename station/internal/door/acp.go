@@ -337,7 +337,7 @@ func (s *Server) initialize() any {
 		"protocolVersion": 1,
 		"agentCapabilities": map[string]any{
 			"loadSession":         true,
-			"promptCapabilities":  map[string]any{},
+			"promptCapabilities":  map[string]any{"image": true}, // which session takes one: its promptCapabilities in _spanwire.app/sessions
 			"sessionCapabilities": map[string]any{"list": map[string]any{}, "resume": map[string]any{}, "close": map[string]any{}},
 		},
 		"authMethods": []any{},

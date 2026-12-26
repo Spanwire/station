@@ -74,7 +74,7 @@ func (d *Driver) WakeKey(ctx context.Context, key string) (wire.WakeKeyResult, e
 	if busy {
 		return wire.WakeKeyResult{Woken: false}, nil
 	}
-	if err := d.prompt(ctx, e.SessionID, l, WakeText); err != nil {
+	if err := d.prompt(ctx, l, agent.TextPrompt(e.SessionID, WakeText)); err != nil {
 		return wire.WakeKeyResult{}, err
 	}
 	return wire.WakeKeyResult{Woken: true}, nil

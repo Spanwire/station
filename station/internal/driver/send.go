@@ -50,7 +50,7 @@ func (d *Driver) sendStopped(ctx context.Context, e agent.Entry, m acp.Message) 
 	if endsSession(m, e.SessionID) {
 		return nil, false, fmt.Errorf("%w: the session is stopped already", agent.ErrRefused)
 	}
-	checked, err := d.filterOf(e.Agent).Inbound(m, e.SessionID, pending(nil))
+	checked, err := d.filterOf(e.Agent, e.Images).Inbound(m, e.SessionID, pending(nil))
 	if err != nil {
 		return nil, false, err
 	}
@@ -109,7 +109,7 @@ func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.
 	if endsSession(m, sessionID) {
 		return d.exit(ctx, sessionID, l, m)
 	}
-	checked, err := d.filterOf(l.tool()).Inbound(m, sessionID, open)
+	checked, err := d.filterOf(l.tool(), l.images).Inbound(m, sessionID, open)
 	if err != nil {
 		if m.IsResponse() { // Spanwire takes the request as answered; it still waits
 			d.mu.Lock()
@@ -152,14 +152,14 @@ func (d *Driver) answer(ctx context.Context, l *live, checked acp.Message) error
 	return nil
 }
 
-// note keeps what a request from Spanwire changes once the agent has it: a prompt's text, a mode asked for (it
+// note keeps what a request from Spanwire changes once the agent has it: a prompt, a mode asked for (it
 // counts once the agent says yes), the model.
 func (d *Driver) note(sessionID string, l *live, checked acp.Message) {
 	switch checked.Method {
 	case agent.MethodPrompt:
 		var p agent.PromptParams
 		_ = json.Unmarshal(checked.Params, &p)
-		d.sent(sessionID, l, checked, p.Text())
+		d.sent(sessionID, l, checked, p)
 	case agent.MethodSetMode:
 		var p struct{ ModeID string }
 		_ = json.Unmarshal(checked.Params, &p)
@@ -235,14 +235,15 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey, e.LineSeq, e.Prompts = false, "", nil, sess.ProcKey(), 0, nil
 		e.ContinuesFrom = "" // Spanwire moved the agent over with this token
 		e.Gen = max(e.Gen, 1) + 1
+		e.Images = agent.TakesImages(sess)
 	})
 	if err != nil {
 		_ = sess.Close(ctx)
 		return nil, err
 	}
 	l := d.adopt(e, runner, sess)
-	if again != "" {
-		if err := d.prompt(ctx, e.SessionID, l, again); err != nil {
+	if len(again.Prompt) > 0 {
+		if err := d.prompt(ctx, l, again); err != nil {
 			return nil, err
 		}
 	}
@@ -281,7 +282,7 @@ func (d *Driver) freshToken(ctx context.Context, e agent.Entry) (*wire.SessionMC
 }
 
 // takeUnanswered is the prompt a session's process left unanswered when it ended, to send again on its resume.
-func (d *Driver) takeUnanswered(id string) string {
+func (d *Driver) takeUnanswered(id string) agent.PromptParams {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	again := d.unanswered[id]

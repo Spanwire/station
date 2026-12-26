@@ -142,6 +142,20 @@ func (d *Driver) askAgain(id string, l *live, r *openRequest) {
 	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen, prompts: l.openPrompts()})
 }
 
+// keep adds a message to the session's replay ring, whose oldest go beyond KeepMessages and KeepBytes. With d.mu held.
+func (l *live) keep(item wire.ACPItem) {
+	l.ring = append(l.ring, item)
+	l.ringBytes += len(item.Message)
+	drop := 0
+	for len(l.ring)-drop > 1 && (len(l.ring)-drop > KeepMessages || l.ringBytes > KeepBytes) {
+		l.ringBytes -= len(l.ring[drop].Message)
+		drop++
+	}
+	if drop > 0 {
+		l.ring = append([]wire.ACPItem(nil), l.ring[drop:]...)
+	}
+}
+
 // enqueue gives a message the session's next seq and queues it for Spanwire. With d.mu held.
 func (d *Driver) enqueue(id string, l *live, m acp.Message) {
 	data, err := m.Marshal()
@@ -154,10 +168,7 @@ func (d *Driver) enqueue(id string, l *live, m acp.Message) {
 	l.seq++
 	l.active = d.o.Now()
 	item := wire.ACPItem{SessionID: id, Seq: l.seq, Message: data}
-	l.ring = append(l.ring, item)
-	if len(l.ring) > KeepMessages {
-		l.ring = append([]wire.ACPItem(nil), l.ring[len(l.ring)-KeepMessages:]...)
-	}
+	l.keep(item)
 	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, item: &item, size: len(data)})
 	d.bytes += len(data)
 	if len(d.queue) > MaxQueued {

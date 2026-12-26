@@ -132,7 +132,7 @@ func (a *agent) handle(line []byte) {
 	_ = json.Unmarshal(m.Params, &p)
 	switch m.Method {
 	case "initialize":
-		a.respond(m.ID, capabilities)
+		a.respond(m.ID, a.capabilities())
 	case "session/new":
 		a.respond(m.ID, map[string]any{"sessionId": a.session, "modes": a.modeState("auto")})
 	case "session/resume":
@@ -159,9 +159,12 @@ func (a *agent) noMethod(m message) {
 }
 
 // capabilities answer initialize: sessions load and resume, MCP servers over HTTP.
-var capabilities = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{
-	"loadSession": true, "sessionCapabilities": map[string]any{"resume": map[string]any{}},
-	"mcpCapabilities": map[string]bool{"http": true}}}
+func (a *agent) capabilities() map[string]any {
+	return map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{
+		"loadSession": true, "sessionCapabilities": map[string]any{"resume": map[string]any{}},
+		"promptCapabilities": map[string]bool{"image": a.script.Images},
+		"mcpCapabilities":    map[string]bool{"http": true}}}
+}
 
 // cancelTurn cancels the running turn.
 func (a *agent) cancelTurn() {
@@ -177,6 +180,7 @@ type params struct {
 	SessionID string `json:"sessionId"`
 	ModeID    string `json:"modeId"`
 	Prompt    []struct {
+		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"prompt"`
 }
@@ -213,7 +217,9 @@ func (a *agent) setMode(id json.RawMessage, mode string) {
 func (a *agent) prompt(id json.RawMessage, p params) {
 	var parts []string
 	for _, b := range p.Prompt {
-		parts = append(parts, b.Text)
+		if b.Type == "text" {
+			parts = append(parts, b.Text)
+		}
 	}
 	text := strings.Join(parts, "\n")
 	ctx, cancel := context.WithCancel(context.Background())

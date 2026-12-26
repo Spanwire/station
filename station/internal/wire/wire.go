@@ -317,9 +317,16 @@ type Driven struct {
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
 	// RemoteControl: whether the session is on claude.ai and in the Claude apps (protocol 12, ADR 0034).
 	RemoteControl bool `json:"remoteControl"`
+	// PromptCapabilities: what the session's agent takes in a prompt beside text (Spanwire #299); nil: text only.
+	PromptCapabilities *PromptCapabilities `json:"promptCapabilities,omitempty"`
 	// Retry: the model request the agent is retrying (#142); nil when it is not retrying. For the snapshot's state and
 	// reason only, not on the wire.
 	Retry *Retry `json:"-"`
+}
+
+// PromptCapabilities are ACP's promptCapabilities as far as the station relays them: whether the agent takes images.
+type PromptCapabilities struct {
+	Image bool `json:"image"`
 }
 
 type Mode struct {
@@ -690,6 +697,10 @@ const (
 type RefusalData struct {
 	Code string `json:"code"`
 }
+
+// MaxPromptBytes is the most a prompt with its images may hold (Spanwire's MAX_PROMPT_BYTES, Spanwire ADR 0102): its
+// echo, one message per block, fits in the largest message Spanwire takes (6 MiB).
+const MaxPromptBytes = 5 << 20
 
 // MaxPostMessages and MaxPostBytes bound one POST to PathACP.
 const (
