@@ -11,6 +11,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -29,7 +31,9 @@ type Client struct {
 	// Boundary is what may reach Spanwire (ADR 0017); "" is wire.Connected. request lets nothing else out.
 	Boundary wire.Boundary
 	HTTP     *http.Client
-	Log      *slog.Logger
+	// OnLocal is told this machine's address of each connection used for a request (ADR 0043); nil: nobody asks.
+	OnLocal func(local netip.Addr)
+	Log     *slog.Logger
 
 	MinBackoff    time.Duration // first wait before reconnecting: 1 s
 	MaxBackoff    time.Duration // longest wait between reconnects: 30 s
@@ -172,7 +176,7 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 		}
 		r = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.URL+path, r)
+	req, err := http.NewRequestWithContext(c.traced(ctx), method, c.URL+path, r)
 	if err != nil {
 		return nil, err
 	}
@@ -191,6 +195,18 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 		return res, nil
 	}
 	return nil, c.failed(res, method, path)
+}
+
+// traced has OnLocal hear from which of this machine's addresses the request goes out.
+func (c *Client) traced(ctx context.Context) context.Context {
+	if c.OnLocal == nil {
+		return ctx
+	}
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) {
+		if a, err := netip.ParseAddrPort(i.Conn.LocalAddr().String()); err == nil {
+			c.OnLocal(a.Addr().Unmap())
+		}
+	}})
 }
 
 // failed turns a response that is no success into its error, and closes its body.

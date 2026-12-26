@@ -217,6 +217,8 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"command-reload-selection.json": true,
 		// protocol 12: switching Remote Control (Spanwire #293, ADR 0034)
 		"acp-remote-control.json": true, "acp-remote-control-result.json": true,
+		// protocol 16: waking a switched-off machine (Spanwire #322)
+		"command-wake-peer.json": true, "result-wake-peer.json": true, "result-wake-peer-refused.json": true,
 		// pairing (Spanwire #398), no new protocol
 		"pairing-request.json": true, "pairing-request-refused.json": true, "pairing-started.json": true, "pairing-limited.json": true,
 		"pairing-poll.json": true, "pairing-poll-pending.json": true, "pairing-poll-slow-down.json": true, "pairing-poll-approved.json": true,

@@ -79,7 +79,7 @@ func TestManagedUnusable(t *testing.T) {
 	start := folderHome(t)
 	fileSays(t, config.Managed{}, errors.New("must belong to root"))
 	cfg, err := withManaged(config.Config{Claude: "claude", Roots: []string{start}, OpenCode: openCodeAt("own"), QwenCode: &config.QwenCode{}}, "work")
-	if err == nil || cfg.Tasks == nil || *cfg.Tasks.AtOnce != 0 || cfg.OpenCode != nil || cfg.QwenCode != nil || len(cfg.Roots) != 0 || !cfg.ManagedFolders || cfg.Claude != "claude" {
+	if err == nil || cfg.Tasks == nil || *cfg.Tasks.AtOnce != 0 || cfg.WakesOnLAN() || cfg.OpenCode != nil || cfg.QwenCode != nil || len(cfg.Roots) != 0 || !cfg.ManagedFolders || cfg.Claude != "claude" {
 		t.Fatalf("%v %+v", err, cfg)
 	}
 	if out, err := runFolder("list", "--name", "work"); err == nil || out != "" {
@@ -302,5 +302,29 @@ func TestSnapshotWithManaged(t *testing.T) {
 		if err := snapshotCmd([]string{"--config", f.cfgPath}, &out); err != nil || !json.Valid([]byte(out.String())) || !strings.Contains(out.String(), `"startDir"`) {
 			t.Fatalf("file error %v: %v\n%s", fileErr, err, out.String())
 		}
+	}
+}
+
+// Installing again keeps the owner's no to waking (ADR 0043).
+func TestInstallAgainKeepsWakeOnLAN(t *testing.T) {
+	useFakeServices(t)
+	f := newInstallFixture(t)
+	var out strings.Builder
+	if err := install(f.args, &out); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
+	if err != nil || !cfg.WakesOnLAN() {
+		t.Fatalf("%v, off by default", err)
+	}
+	cfg.WakeOnLAN = new(bool)
+	if err := config.Save(f.cfgPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(f.args, &out); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = config.Load(f.cfgPath, os.Getenv("HOME")); err != nil || cfg.WakesOnLAN() {
+		t.Fatalf("%v, on again", err)
 	}
 }

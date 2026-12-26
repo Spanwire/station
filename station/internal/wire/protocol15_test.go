@@ -18,7 +18,7 @@ func TestProtocol15Room(t *testing.T) {
 		t.Fatalf("full room %+v", r)
 	}
 	out, _ := json.Marshal(DrivenAgent{ID: AgentClaudeCode})
-	if strings.Contains(string(out), `"room"`) || Protocol != 15 {
-		t.Fatalf("protocol %d, %s", Protocol, out)
+	if strings.Contains(string(out), `"room"`) {
+		t.Fatalf("%s", out)
 	}
 }

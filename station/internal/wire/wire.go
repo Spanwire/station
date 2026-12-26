@@ -31,8 +31,9 @@ import "encoding/json"
 // agent's entry that runs the station's own model. Spanwire still serves protocol 12 and up.
 // Protocol 15 adds Room to an agent's entry (Spanwire #490, ADR 0039): the station's own word on whether it takes
 // another task for that agent, optional too.
+// Protocol 16 adds waking a switched-off machine (Spanwire #322, ADR 0043): Station.Network, optional, and wake_peer.
 const (
-	Protocol       = 15
+	Protocol       = 16
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -119,8 +120,21 @@ type Station struct {
 	ClaudeUsage *ClaudeUsage `json:"claudeUsage,omitempty"`
 	// Load is how busy the machine is (protocol 14, ADR 0038); nil where it can't be read, and on a presence-only or
 	// local station.
-	Load           *Load `json:"load,omitempty"`
-	*DrivenStation       // protocol 4; absent from an older station's snapshot
+	Load *Load `json:"load,omitempty"`
+	// Network is the one the station reaches Spanwire through (protocol 16, ADR 0043); nil where there is none, where
+	// the machine's owner turned it off, and on a presence-only or local station.
+	Network        *Network `json:"network,omitempty"`
+	*DrivenStation          // protocol 4; absent from an older station's snapshot
+}
+
+// Network is the network of the interface a station reaches Spanwire through: its MAC address, its IPv4 address with the
+// prefix length, the network's broadcast address, and its default gateway's MAC address, null when the system doesn't
+// know it. With it another station there can wake the machine, and Spanwire can tell two networks apart.
+type Network struct {
+	MAC        string  `json:"mac"`
+	Address    string  `json:"address"`
+	Broadcast  string  `json:"broadcast"`
+	GatewayMAC *string `json:"gatewayMac"`
 }
 
 // Load is how busy the machine is: CPU is the 1-minute load average per core the station may use (0 and up),
@@ -406,6 +420,7 @@ const (
 	ActionSettings = "settings"  // protocol 4: what Spanwire configures of driven sessions, within the owner's limits
 	ActionTakeOver = "take_over" // protocol 5: a terminal session goes on as a driven one
 	ActionReload   = "reload"    // protocol 6: restart a driven session's process and resume it
+	ActionWakePeer = "wake_peer" // protocol 16: send a wake-up packet for another machine in the station's own network
 )
 
 // Command is one `command` event of GET PathCommands.
@@ -459,6 +474,13 @@ type StartResult struct {
 	SessionID string `json:"sessionId,omitempty"` // protocol 4, driven: the ACP session id; ShortID is its first 8 characters
 	// ReachableAs: a start through the door that named an agent (door protocol 3); never to the hub.
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
+}
+
+// WakePeerArgs name the machine to wake, by its MAC address, and the station's own broadcast address, which it checks:
+// it sends to no other, and there is no field for a port.
+type WakePeerArgs struct {
+	MAC       string `json:"mac"`
+	Broadcast string `json:"broadcast"`
 }
 
 // TakeOverArgs takes a terminal session (interactive or background) over as a driven session: its MCP, mode, model

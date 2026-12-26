@@ -380,6 +380,21 @@ func TestBuild_LeavesOutAnotherStationsDrivenSession(t *testing.T) {
 	}
 }
 
+// The snapshot carries the station's network, and another one is a change worth sending (ADR 0043).
+func TestNetworkCountsAsAChange(t *testing.T) {
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{"claude agents --json --all": {Out: "[]"}}}
+	n := &wire.Network{MAC: "00:00:5e:00:53:01", Address: "192.0.2.10/24", Broadcast: "192.0.2.255"}
+	b := &Builder{Claude: claude.CLI{Runner: fake, ConfigDir: t.TempDir()}, Runner: fake, Tmux: tmux.Tmux{Runner: fake}, Network: func() *wire.Network { return n }}
+	before := b.Build(context.Background(), true)
+	if before.Station.Network == nil || *before.Station.Network != *n {
+		t.Fatalf("%+v", before.Station.Network)
+	}
+	n = nil
+	if after := b.Build(context.Background(), false); after.Station.Network != nil || Same(before, after) {
+		t.Fatalf("a network that is gone counts as no change: %+v", after.Station.Network)
+	}
+}
+
 // A change of the load or of a model server's wait alone sends no snapshot (ADR 0038).
 func TestSameIgnoresLoadAndWait(t *testing.T) {
 	ms := int64(900)

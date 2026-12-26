@@ -18,6 +18,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/lan"
 	"github.com/Spanwire/station/station/internal/proc"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/snapshot"
@@ -49,6 +50,10 @@ type Actions struct {
 	Signal func(pid int, sig syscall.Signal) error
 	Alive  func(pid int) bool
 
+	// WakePeer sends a wake-up packet for another machine in this one's network (protocol 16, ADR 0043); nil where the
+	// machine's owner turned that off, and on a station that isn't connected.
+	WakePeer func(ctx context.Context, a wire.WakePeerArgs) error
+
 	mu sync.Mutex
 }
 
@@ -74,14 +79,16 @@ type keyWaker interface {
 // errNotDriving answers a driven session's command on a station without a driver.
 var errNotDriving = errors.New("this station runs no driven sessions")
 
-// Do carries out one command and returns its result. A driven session's messages, history pages and replays do
-// not wait for another command to finish: they change nothing another command could be changing.
+// Do carries out one command and returns its result. A driven session's messages, history pages and replays, and
+// waking another machine, do not wait for another command to finish: they change nothing another command could be changing.
 func (a *Actions) Do(ctx context.Context, c wire.Command) wire.Result {
 	switch c.Action {
 	case wire.ActionACP, wire.ActionHistory, wire.ActionReplay:
 		ctx, cancel := context.WithTimeout(ctx, Timeout)
 		defer cancel()
 		return a.driven(ctx, c)
+	case wire.ActionWakePeer:
+		return a.wakePeer(ctx, c)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -172,6 +179,28 @@ func (a *Actions) wakeCommand(ctx context.Context, c wire.Command) (any, error) 
 		return nil, err
 	}
 	return wire.WakeResult{ShortID: r.ShortID, Resumed: r.Resumed}, nil
+}
+
+// WakePeerTimeout bounds sending one wake-up packet.
+const WakePeerTimeout = 10 * time.Second
+
+// wakePeer carries out wake_peer. Arguments it doesn't know (a port, say) are refused, not ignored.
+func (a *Actions) wakePeer(ctx context.Context, c wire.Command) wire.Result {
+	if a.WakePeer == nil {
+		return wire.Fail(lan.ErrOff.Error())
+	}
+	var args wire.WakePeerArgs
+	dec := json.NewDecoder(bytes.NewReader(c.Args))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&args); err != nil {
+		return wire.Fail(fmt.Sprintf("refused: %s: arguments: %v", c.Action, err))
+	}
+	ctx, cancel := context.WithTimeout(ctx, WakePeerTimeout)
+	defer cancel()
+	if err := a.WakePeer(ctx, args); err != nil {
+		return wire.Fail(err.Error())
+	}
+	return wire.OkNull()
 }
 
 // settingsCommand carries out settings, which only a station that drives sessions has.
