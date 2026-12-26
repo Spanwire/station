@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/record"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -88,7 +90,8 @@ func startOpenCodeDriver(t *testing.T, base string, mcp *fakeMCP) *liveQwen {
 	agents, _, _ := Agents(RunnerConfig{Roots: []string{root}, Version: "live", OpenCode: o}, agent.Direct())
 	post := &poster{}
 	d := New(Options{Registry: &agent.Registry{Path: filepath.Join(base, "sessions.json")}, Agents: agents, Models: map[string]string{agent.OpenCode: OpenCodeModel(model)},
-		Runner: RunnerStreamJSON, Roots: []string{root}, AllowHTTP: true, Spawner: agent.Direct(), Post: post, Tokens: &tokens{url: mcp.url()}})
+		Runner: RunnerStreamJSON, Roots: []string{root}, AllowHTTP: true, Spawner: agent.Direct(), Post: post, Tokens: &tokens{url: mcp.url()},
+		Records: &record.Store{Dir: filepath.Join(base, "history"), Log: slog.Default()}})
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &liveQwen{t: t, d: d, post: post, mcp: mcp, root: root, base: base, cancel: cancel, done: make(chan struct{})}
 	go func() {

@@ -127,7 +127,7 @@ func startSupervisor(t *testing.T) string {
 
 // stations starts a station's driver posting to post, its sessions held by the supervisor on socket, run through
 // the fake ACP agent that asks for permission on "ask"; the func it returns stops it. All share one registry.
-func stations(t *testing.T, socket string) func(post *poster) (*Driver, func()) {
+func stations(t *testing.T, socket string, opts ...func(*Options)) func(post *poster) (*Driver, func()) {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	root, logFile := filepath.Join(base, "projects"), filepath.Join(base, "received.jsonl")
 	_ = os.MkdirAll(root, 0o755)
@@ -139,8 +139,12 @@ func stations(t *testing.T, socket string) func(post *poster) (*Driver, func()) 
 		sp := supervisor.Dial(socket)
 		runner := acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{root},
 			Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + logFile, fakeagent.EnvScript + "=" + string(sc)}}, sp)
-		d := New(Options{Registry: reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{root},
-			History: streamjson.TranscriptHistory(base), Spawner: sp, Post: post, Tokens: &tokens{}})
+		o := Options{Registry: reg, Agents: map[string]agent.Agent{RunnerACP: runner}, Runner: RunnerACP, Roots: []string{root},
+			History: streamjson.TranscriptHistory(base), Spawner: sp, Post: post, Tokens: &tokens{}}
+		for _, opt := range opts {
+			opt(&o)
+		}
+		d := New(o)
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() {

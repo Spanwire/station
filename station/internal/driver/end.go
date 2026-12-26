@@ -39,6 +39,7 @@ func (d *Driver) ended(id string, l *live) {
 		d.mu.Unlock()
 		return
 	}
+	l.rec.Close(false)
 	delete(d.live, id)
 	reason := endReason(l)
 	d.failPrompts(id, l, reason)

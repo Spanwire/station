@@ -267,6 +267,9 @@ func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 	for _, id := range e.Prompts { // open when the station stopped; what the agent answered meanwhile comes with its lines
 		l.prompts[id], l.status = agent.PromptParams{}, "working"
 	}
+	if d.recorded(e.Agent) {
+		l.rec = d.o.Records.Open(e.SessionID, l.gen)
+	}
 	d.mu.Lock()
 	if old := d.live[e.SessionID]; old != nil {
 		old.closing = true
@@ -402,6 +405,7 @@ func (d *Driver) detach() {
 	defer d.mu.Unlock()
 	for id, l := range d.live {
 		l.closing = true
+		l.rec.Close(true)
 		l.sess.Detach()
 		delete(d.live, id)
 	}

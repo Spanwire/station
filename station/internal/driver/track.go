@@ -162,6 +162,7 @@ func (d *Driver) status(l *live) {
 		l.active = l.since
 		go d.o.Changed()
 		if turnEnded {
+			l.rec.EndTurn()
 			l.retry = nil              // the model request is answered or the turn is over: no retry is said (#142)
 			go d.continueCleared(l.id) // /clear gives the process a new session (ADR 0015)
 		}
@@ -188,6 +189,7 @@ func (d *Driver) sent(id string, l *live, m acp.Message, p agent.PromptParams) {
 			"_meta": map[string]json.RawMessage{wire.MetaPrompt: m.ID}})
 		if err == nil {
 			d.enqueue(id, l, chunk)
+			l.rec.Add(stamp(d.o.Now()), l.seq, 0, chunk)
 		}
 	}
 	// the words count in the seq kept: a restart must not give the next message their seq
