@@ -41,13 +41,25 @@ const fakeCode = "WXZB-HJKT"
 // fakeStation is the station program on the far machine; installing writes its configuration's marker.
 func (m farMachine) fakeStation() string {
 	return `case $1 in
-version) echo 0.23.1 ;;
-list) [ -f "$HOME/installed" ] && cat "$HOME/installed" ;;
-status) echo "service   spanwire-station: running"; echo "service   spanwire-station-sessions: running" ;;
-install) echo "Open https://hub.example/pair and enter ` + fakeCode + `"
-  [ -f "` + m.dir + `/break" ] && exit 255
+version)
+  echo 0.23.1
+  ;;
+list)
+  cat "$HOME/installed" 2>/dev/null
+  ;;
+status)
+  echo "service   spanwire-station: running"
+  echo "service   spanwire-station-sessions: running"
+  ;;
+install)
+  echo "Open https://hub.example/pair and enter ` + fakeCode + `"
+  if [ -f "` + m.dir + `/break" ]
+  then
+    exit 255
+  fi
   printf '(default)\tconnected\thttps://hub.example\n' > "$HOME/installed"
-  echo "Spanwire has this station's 0 sessions" ;;
+  echo "Spanwire has this station's 0 sessions"
+  ;;
 esac
 exit 0`
 }
@@ -293,10 +305,18 @@ func TestAddAsRootAndOnAMacShowsThePackageManager(t *testing.T) {
 func TestAddArguments(t *testing.T) {
 	m := newFarMachine(t)
 	for _, args := range [][]string{
-		{}, {"-oProxyCommand=x"}, {"--", "-oProxyCommand=x"}, {"a b"}, {"box", "other"},
-		{"box", "--name", "Bad Name"}, {"box", "--boundary", "open"}, {"box", "--start-dir", "a\nb"}, {"box", "--url", `a\b`},
+		{},
+		{"-oProxyCommand=x"},
+		{"--", "-oProxyCommand=x"},
+		{"a b"},
+		{"box", "other"},
+		{"box", "--name", "Bad Name"},
+		{"box", "--boundary", "open"},
+		{"box", "--start-dir", "a\nb"},
+		{"box", "--url", `a\b`},
 	} {
-		if _, err := m.add("y\n", args...); err == nil {
+		_, err := m.add("y\n", args...)
+		if err == nil {
 			t.Error("accepted", args)
 		}
 	}
@@ -304,7 +324,8 @@ func TestAddArguments(t *testing.T) {
 		t.Error("ssh ran:", m.read("ssh"))
 	}
 	stdinTerminal = func() bool { return false }
-	if _, err := m.add("y\n", fresh...); err == nil || !strings.Contains(err.Error(), "terminal") {
+	_, err := m.add("y\n", fresh...)
+	if err == nil || !strings.Contains(err.Error(), "terminal") {
 		t.Error(err)
 	}
 }
