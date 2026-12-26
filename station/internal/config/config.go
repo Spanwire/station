@@ -79,6 +79,21 @@ type Config struct {
 	// Updates lets the station update itself through its package manager when Spanwire asks (Spanwire #473, ADR 0047);
 	// nil means yes. The administrator's file (Managed) replaces it, when it names it.
 	Updates *bool `json:"updates,omitempty"`
+	// WorkingCopies is the most Spanwire's setting may remove of the Git working copies finished sessions left (Spanwire
+	// #472, ADR 0048): "off" nothing, "keep" only the build output of long unused ones, "clean" whole copies too; ""
+	// means "clean", so that Spanwire chooses. The administrator's file (Managed) replaces it, when it names it.
+	WorkingCopies string `json:"workingCopies,omitempty"`
+}
+
+// CopiesLimit is what WorkingCopies says, "" on a station that isn't connected: it takes no setting and removes nothing.
+func (c Config) CopiesLimit() string {
+	switch {
+	case c.Bound() != wire.Connected:
+		return ""
+	case c.WorkingCopies == "":
+		return wire.CopiesClean
+	}
+	return c.WorkingCopies
 }
 
 // UpdatesItself says whether the station takes an update from Spanwire: a connected one whose owner didn't turn it off
@@ -323,6 +338,11 @@ func (c Config) validateDriven() error {
 	}
 	if m := c.StopIdleAfter(); m < 0 || m > MaxStopIdleAfterMinutes {
 		return fmt.Errorf("stopIdleAfterMinutes %d: use 0 (never) to %d", m, MaxStopIdleAfterMinutes)
+	}
+	switch c.WorkingCopies {
+	case "", wire.CopiesOff, wire.CopiesKeep, wire.CopiesClean:
+	default:
+		return fmt.Errorf("workingCopies %q: use off, keep or clean, or leave it out", c.WorkingCopies)
 	}
 	for _, r := range c.Roots {
 		if !filepath.IsAbs(r) {

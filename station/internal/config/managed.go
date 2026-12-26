@@ -29,6 +29,8 @@ type Managed struct {
 	WakeOnLAN *bool `json:"wakeOnLan"`
 	// Updates replaces the configuration's (ADR 0047).
 	Updates *bool `json:"updates"`
+	// WorkingCopies replaces the configuration's (ADR 0048).
+	WorkingCopies *string `json:"workingCopies"`
 }
 
 // managedFiles is where the administrator's files are: every folder from base down to a file, and the file, must be
@@ -91,6 +93,14 @@ func ReadManaged(path string) (Managed, error) {
 			return Managed{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	if w := a.WorkingCopies; w != nil {
+		if *w == "" {
+			return Managed{}, fmt.Errorf("%s: workingCopies is empty; use off, keep or clean, or leave it out", path)
+		}
+		if err := (Config{WorkingCopies: *w}).validateDriven(); err != nil {
+			return Managed{}, fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	if err := (Config{QwenCode: a.QwenCode, OpenCode: a.OpenCode, Tasks: a.Tasks}).validateDriven(); err != nil {
 		return Managed{}, fmt.Errorf("%s: %w", path, err)
 	}
@@ -146,6 +156,9 @@ func (c Config) WithManaged(a Managed) Config {
 	}
 	if a.Updates != nil {
 		c.Updates = a.Updates
+	}
+	if a.WorkingCopies != nil {
+		c.WorkingCopies = *a.WorkingCopies
 	}
 	return c
 }

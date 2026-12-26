@@ -309,7 +309,7 @@ func install(args []string, out io.Writer) error {
 }
 
 // keepBefore gives cfg what the configuration it replaces says and install has no flag for, or was given none: the
-// agents, the approved folders, the plugins to keep, the idle time, the limits on tasks and waking. Installing again then drops none of them.
+// agents, the approved folders, the plugins to keep, the idle time, the limits on tasks, waking and clearing up. Installing again then drops none of them.
 func keepBefore(cfg *config.Config, cfgPath string, newStart bool, out io.Writer) error {
 	old, err := config.Load(cfgPath, home())
 	if errors.Is(err, os.ErrNotExist) {
@@ -319,7 +319,7 @@ func keepBefore(cfg *config.Config, cfgPath string, newStart bool, out io.Writer
 		return nil
 	}
 	cfg.QwenCode, cfg.OpenCode, cfg.KeepPlugins, cfg.StopIdleAfterMinutes, cfg.Tasks = old.QwenCode, old.OpenCode, old.KeepPlugins, old.StopIdleAfterMinutes, old.Tasks
-	cfg.WakeOnLAN = old.WakeOnLAN
+	cfg.WakeOnLAN, cfg.WorkingCopies = old.WakeOnLAN, old.WorkingCopies
 	if len(cfg.Roots) > 0 {
 		return nil
 	}

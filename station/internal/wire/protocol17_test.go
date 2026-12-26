@@ -31,7 +31,7 @@ func TestProtocol17Update(t *testing.T) {
 	if refused.OK || !strings.HasPrefix(refused.Error, "refused: ") {
 		t.Fatalf("%+v", refused)
 	}
-	if Protocol != 17 {
+	if Protocol < 17 {
 		t.Fatalf("protocol %d", Protocol)
 	}
 }

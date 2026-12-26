@@ -249,16 +249,19 @@ func TestPresenceTakesOnlyKeyWakes(t *testing.T) {
 	}
 }
 
-// The hub may ask a connected station to update itself (protocol 17), never a presence-only one (ADR 0017, 0047).
-func TestUpdateReachesOnlyAConnectedStation(t *testing.T) {
-	for b, want := range map[wire.Boundary]int{wire.Connected: 1, wire.PresenceOnly: 0} {
+// The hub may ask a connected station to update itself (protocol 17) and tell it which sessions are finished (18), never a
+// presence-only one (ADR 0017, 0047, 0048).
+func TestUpdateAndFinishedReachOnlyAConnectedStation(t *testing.T) {
+	for b, want := range map[wire.Boundary]int{wire.Connected: 2, wire.PresenceOnly: 0} {
 		var logs syncBuffer
 		c := client("http://127.0.0.1:1", &logs)
 		c.Boundary = b
 		got := 0
-		c.command(context.Background(), `{"id":"u","action":"update","args":{}}`, func(wire.Command) { got++ })
+		for _, data := range []string{`{"id":"u","action":"update","args":{}}`, `{"id":"f","action":"finished","args":{"sessions":["a"]}}`} {
+			c.command(context.Background(), data, func(wire.Command) { got++ })
+		}
 		if got != want {
-			t.Errorf("%s: the command passed %d times, want %d", b, got, want)
+			t.Errorf("%s: %d commands passed, want %d", b, got, want)
 		}
 	}
 }

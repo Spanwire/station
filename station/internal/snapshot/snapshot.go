@@ -46,6 +46,8 @@ type Builder struct {
 	// Room says for each agent whether the station takes another task (Spanwire #490, ADR 0039); nil: none, as on a
 	// station that isn't connected.
 	Room *room.Judge
+	// Copies follows the working copies the sessions made (Spanwire #472, ADR 0048); nil on a station that isn't connected.
+	Copies Copies
 
 	mu          sync.Mutex
 	agents      []claude.Agent
@@ -53,6 +55,13 @@ type Builder struct {
 	agentsAt    time.Time
 	transcripts map[string]cachedTranscript
 	tasks       claude.TaskScanner
+}
+
+// Copies is told what the sessions ran and how they stand, and says what became of their working copies.
+type Copies interface {
+	Note(sessionID string, calls []claude.GitCall)
+	Saw(sessions []wire.Session, ok bool)
+	Report() *wire.CleanUp
 }
 
 // DrivenSource says how the driven sessions stand (the driver).
@@ -106,6 +115,7 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 
 	sessions := []wire.Session{}
 	seen := map[string]cachedTranscript{}
+	paths := map[string]string{} // the transcripts, by session
 	doneAfter := time.Duration(b.Station.DoneAfterMinutes) * time.Minute
 	station := b.Station
 	if b.Usage != nil {
@@ -157,6 +167,7 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		}
 
 		path := claude.FindTranscript(b.Claude.ConfigDir, a.Cwd, a.SessionID)
+		paths[a.SessionID] = path
 		read := b.readOf(a, path, seen, now, miss)
 		trp, jobs := read.transcript, read.jobs
 		if trp != nil && !a.Running() && !trp.LastAt.IsZero() {
@@ -194,6 +205,7 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		})
 	}
 	for _, d := range driven {
+		paths[d.SessionID] = claude.FindTranscript(b.Claude.ConfigDir, d.Cwd, d.SessionID)
 		sessions = append(sessions, b.drivenSession(ctx, d, procs, procsErr, seen, now, doneAfter, fail))
 	}
 	for path := range b.transcripts {
@@ -202,6 +214,14 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		}
 	}
 	b.transcripts = seen
+
+	if b.Copies != nil {
+		for id, path := range paths {
+			b.Copies.Note(id, b.tasks.GitCalls(path))
+		}
+		b.Copies.Saw(sessions, b.agentsErr == nil && procsErr == nil)
+		station.CleanUp = b.Copies.Report()
+	}
 
 	leftovers := []wire.Leftover{}
 	if procsErr == nil {

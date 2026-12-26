@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/Spanwire/station/station/internal/folders"
 )
 
 // ErrNotFolder and ErrOutside say why CheckFolder refused a folder that exists: it is a file, or it lies outside
@@ -51,7 +53,7 @@ func CheckFolder(folder string, roots []string) (string, error) {
 		if err != nil {
 			continue
 		}
-		if dir == r || strings.HasPrefix(dir, strings.TrimSuffix(r, string(filepath.Separator))+string(filepath.Separator)) {
+		if folders.Within(dir, r) {
 			return dir, nil
 		}
 	}
