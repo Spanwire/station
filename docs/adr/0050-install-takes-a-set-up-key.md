@@ -4,11 +4,11 @@ date: 2026-12-26
 decision-makers: Marcel Bruckner
 ---
 
-# No page, no Ansible: station install takes a set-up key
+# Station install takes a set-up key
 
 ## Context and Problem Statement
 
-`station install` takes its token from a pairing, where a person approves a code in Spanwire (ADR 0029), from `STATION_TOKEN`, where a person copies a token from Spanwire's Add station into a shell, or from the configuration it replaces. The Ansible role (ADR 0049) automates the second for many machines. But a machine with one set-up key — the one Spanwire's Add station gives for exactly this — should get its own station and token with nobody at a page and no Ansible role. How does install take that key without leaking it, and prove on the next install that the station is still its own?
+`station install` takes its token from a pairing, where a person approves a code in Spanwire (ADR 0029), from `STATION_TOKEN`, where a person copies a token from Spanwire's Add station into a shell, or from the configuration it replaces. The Ansible role (ADR 0049) automates the second for many machines. But a machine with a set-up key from Spanwire should get its own station and token with nobody at a page. How does install take that key without leaking it, and prove on the next install that the station is still its own?
 
 ## Decision Drivers
 
@@ -27,7 +27,7 @@ decision-makers: Marcel Bruckner
 
 Chosen: "a set-up key, exchanged for a token, proved by an install secret", because one machine with one key should need neither a person at a page, nor a clipboard, nor a role.
 
-- **The key comes from the environment or stdin, never from an argument.** `STATION_SET_UP_KEY`, or `--setup-key -` reading one line from stdin (as `readToken` reads a token); any other value of the flag is refused, for the key would stay in the shell's history and show in the process list. Install checks the key and the token before anything is sent: a key next to `--token` or `STATION_TOKEN` is refused with an error saying which one to leave out. The key is in the Authorization header of the set-up call alone — in no output, log, error or file.
+- **The key comes from the environment or stdin, never from an argument.** `STATION_SET_UP_KEY`, or `--set-up-key -` reading one line from stdin (as `readToken` reads a token); any other value of the flag is refused, for the key would stay in the shell's history and show in the process list. Install checks the key and the token before anything is sent: a key next to `--token` or `STATION_TOKEN` is refused with an error saying which one to leave out. The key is in the Authorization header of the set-up call alone — in no output, log, error or file.
 - **A kept token is kept.** Installing again does not call set-up while the configuration's token works; the key is used only when Spanwire answers that token with 401. Then the station is set up again with the same secret, the renewed token is saved in its place, and the station's first contact is retried.
 - **The install secret proves the station is its own.** `swinst_` plus 32 random bytes (crypto/rand, base64url without padding), made once per installation and written to disk before the first set-up call goes out — mode 0600, in a file beside the configuration (`station.json` beside `station.secret`), saved the way the configuration is saved — and read again by the next one. Never derived from a machine id: two installations on one machine each make their own secret. `uninstall` removes it wherever it removes the token, and `--keep-config` keeps both.
 - **The name the station gets in Spanwire.** The first label of this machine's name, or `--station-name`. Checked by pairing's name rule — no control, format or bidi character, no line separator — before anything is sent and before a secret is made.

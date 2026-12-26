@@ -542,7 +542,7 @@ func TestSetUp_TwoInstallationsOnOneMachine(t *testing.T) {
 	}
 }
 
-// readSetUpKey reads the key from the environment or from stdin with --setup-key -; any other value of the flag
+// readSetUpKey reads the key from the environment or from stdin with --set-up-key -; any other value of the flag
 // is refused, for the key never goes on the command line.
 func TestReadSetUpKey(t *testing.T) {
 	if key, err := readSetUpKey("", "swset_env_key", strings.NewReader("")); err != nil || key != "swset_env_key" {

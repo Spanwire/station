@@ -62,7 +62,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         [--boundary connected|presence|local] [--approve] [--no-updates]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
-        with STATION_SET_UP_KEY=… (or --setup-key - on stdin) and no token it sets itself up with a set-up key:
+        with STATION_SET_UP_KEY=… (or --set-up-key - on stdin) and no token it sets itself up with a set-up key:
         Spanwire gives it its own station and token, with nobody at a page (--station-name for the name it gets there)
         installing again keeps the agents, the approved folders (without --root), the running driven sessions,
         every flag you don't give again, and at the same address the token (--token "" pairs anew)
@@ -216,7 +216,7 @@ func install(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	url := fs.String("url", "", "Spanwire's address, e.g. https://spanwire.example.org")
 	token := fs.String("token", "", "the station token from Spanwire; better: set STATION_TOKEN, or pass - to read it from stdin")
-	setupKey := fs.String("setup-key", "", "read a set-up key from stdin (the key never goes on the command line; better: "+setUpKeyEnv+"=…): Spanwire then gives this station its own token, with nobody at a page")
+	setupKey := fs.String("set-up-key", "", "read a set-up key from stdin (the key never goes on the command line; better: "+setUpKeyEnv+"=…): Spanwire then gives this station its own token, with nobody at a page")
 	stationName := fs.String("station-name", "", "the name this station gets in Spanwire when it sets itself up with a set-up key (default: this machine's name)")
 	startDir := fs.String("start-dir", "", "the folder new sessions start in; Claude Code must trust it")
 	doneAfter := fs.Duration("done-after", 2*time.Hour, "how long a session is idle, with nothing open, before it is done")
@@ -248,7 +248,7 @@ func install(args []string, out io.Writer) error {
 	}
 	if setUpKey != "" && (*token != "" || os.Getenv("STATION_TOKEN") != "") {
 		return errors.New("install takes a set-up key or a token, not both: leave out the token (unset STATION_TOKEN, drop --token), " +
-			"or leave out the set-up key (unset " + setUpKeyEnv + ", drop --setup-key -)")
+			"or leave out the set-up key (unset " + setUpKeyEnv + ", drop --set-up-key -)")
 	}
 	newStart := *startDir != ""
 	oldToken, err := keepFlags(fs, *cfgPath, want.set(), out)

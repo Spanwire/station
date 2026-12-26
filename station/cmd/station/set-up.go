@@ -1,7 +1,7 @@
 package main
 
 // The set-up key (Spanwire/spanwire#483): station install with a set-up key from STATION_SET_UP_KEY (or
-// --setup-key - on stdin) gets its own station and token from Spanwire, with nobody at a page. The installation
+// --set-up-key - on stdin) gets its own station and token from Spanwire, with nobody at a page. The installation
 // keeps an install secret beside its configuration: swinst_ plus random bytes, made once, written before the
 // set-up call goes out, read again by the next one. The same secret comes again, so a lost answer is retried
 // safely and installing twice renews one station. The key itself is in no output, log, error or file: it is in
@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -37,7 +38,7 @@ const (
 	setUpRetries = 3
 )
 
-// readSetUpKey reads the set-up key from the environment, or from stdin with --setup-key -, mirroring readToken.
+// readSetUpKey reads the set-up key from the environment, or from stdin with --set-up-key -, mirroring readToken.
 // Any other value of the flag is refused: the key never goes on the command line, where it would stay in the
 // shell's history and show in the process list while install runs.
 func readSetUpKey(flagValue, env string, stdin io.Reader) (string, error) {
@@ -49,12 +50,12 @@ func readSetUpKey(flagValue, env string, stdin io.Reader) (string, error) {
 		}
 		flagValue = strings.TrimSpace(line)
 		if flagValue == "" {
-			return "", errors.New("--setup-key -: no set-up key on stdin")
+			return "", errors.New("--set-up-key -: no set-up key on stdin")
 		}
 		return flagValue, nil
 	case flagValue != "":
-		return "", errors.New("--setup-key takes only -: the set-up key never goes on the command line; use " +
-			setUpKeyEnv + "=… or --setup-key - and paste it")
+		return "", errors.New("--set-up-key takes only -: the set-up key never goes on the command line; use " +
+			setUpKeyEnv + "=… or --set-up-key - and paste it")
 	}
 	return strings.TrimSpace(env), nil
 }
@@ -83,34 +84,10 @@ func loadInstallSecret(cfgPath string) (string, error) {
 		return "", err
 	}
 	secret := "swinst_" + base64.RawURLEncoding.EncodeToString(raw)
-	if err := writeInstallSecret(path, secret); err != nil {
+	if err := agent.WriteFile(path, []byte(secret+"\n"), 0o600); err != nil {
 		return "", err
 	}
 	return secret, nil
-}
-
-// writeInstallSecret saves the secret in one step with mode 0600, the way config.Save saves the configuration.
-func writeInstallSecret(path, secret string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".secret-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.WriteString(secret + "\n"); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }
 
 // resolveStationName is the name the station gets in Spanwire: --station-name, or the first label of this
