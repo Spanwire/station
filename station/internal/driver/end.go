@@ -81,14 +81,14 @@ func endReason(l *live) string {
 // failPrompts answers Spanwire's prompts the agent left open with an error; one that ended without a stop goes
 // again when the session is resumed. With d.mu held.
 func (d *Driver) failPrompts(id string, l *live, reason string) {
-	unanswered := ""
-	for key, text := range l.prompts {
-		unanswered = text
+	var unanswered agent.PromptParams
+	for key, p := range l.prompts {
+		unanswered = p
 		if rid := json.RawMessage(key); !(acp.Message{ID: rid}).StationID() {
 			d.enqueue(id, l, acp.ErrorResponse(rid, acp.InternalError, "the agent stopped: "+reason))
 		}
 	}
-	if !l.closing && unanswered != "" {
+	if !l.closing && len(unanswered.Prompt) > 0 {
 		d.unanswered[id] = unanswered // in memory only: the prompt goes again when the session is resumed
 	}
 }

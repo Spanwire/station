@@ -156,7 +156,7 @@ func TestACP_InitializeAndList(t *testing.T) {
 	meta, _ := res["_meta"].(map[string]any)
 	caps, _ := res["agentCapabilities"].(map[string]any)
 	if m["id"] != float64(1) || res["protocolVersion"] != float64(1) || meta["spanwire.app/protocol"] != float64(wire.LocalProtocol) ||
-		meta["spanwire.app/name"] != "devbox" || meta["spanwire.app/boundary"] != "presence" || caps["loadSession"] != true {
+		meta["spanwire.app/name"] != "devbox" || meta["spanwire.app/boundary"] != "presence" || caps["loadSession"] != true || caps["promptCapabilities"].(map[string]any)["image"] != true {
 		t.Fatalf("initialize: %v", m)
 	}
 	got, _ := ac.call(t, `{"jsonrpc":"2.0","id":2,"method":"session/list","params":{}}`)

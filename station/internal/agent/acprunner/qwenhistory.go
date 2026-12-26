@@ -41,8 +41,12 @@ type qwenRecord struct {
 	Timestamp  string `json:"timestamp"`
 	Message    struct {
 		Parts []struct {
-			Text         string `json:"text"`
-			Thought      bool   `json:"thought"`
+			Text       string `json:"text"`
+			Thought    bool   `json:"thought"`
+			InlineData *struct {
+				MimeType string `json:"mimeType"`
+				Data     string `json:"data"`
+			} `json:"inlineData"`
 			FunctionCall *struct {
 				ID   string          `json:"id"`
 				Name string          `json:"name"`
@@ -100,6 +104,8 @@ func qwenEntries(sessionID string, data []byte) []wire.HistoryEntry {
 		switch {
 		case r.Type == "user" && p.Text != "":
 			add(map[string]any{"sessionUpdate": "user_message_chunk", "content": text(p.Text)})
+		case r.Type == "user" && p.InlineData != nil && strings.HasPrefix(p.InlineData.MimeType, "image/"):
+			add(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]string{"type": "image", "mimeType": p.InlineData.MimeType, "data": p.InlineData.Data}})
 		case p.FunctionCall != nil:
 			add(map[string]any{"sessionUpdate": "tool_call", "toolCallId": p.FunctionCall.ID, "title": p.FunctionCall.Name, "kind": qwenKind(p.FunctionCall.Name),
 				"status": "pending", "rawInput": rawOr(p.FunctionCall.Args)})

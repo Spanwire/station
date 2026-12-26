@@ -19,19 +19,15 @@ func (t *Translator) FromACP(m acp.Message) ([][]byte, []acp.Message, error) {
 		return t.answer(m)
 	}
 	var p struct {
-		Prompt   []struct{ Text string } `json:"prompt"`
-		ModeID   string                  `json:"modeId"`
-		ConfigID string                  `json:"configId"`
-		Value    string                  `json:"value"`
+		Prompt   []promptBlock `json:"prompt"`
+		ModeID   string        `json:"modeId"`
+		ConfigID string        `json:"configId"`
+		Value    string        `json:"value"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
 	switch m.Method {
 	case agent.MethodPrompt:
-		var parts []string
-		for _, b := range p.Prompt {
-			parts = append(parts, b.Text)
-		}
-		return [][]byte{t.prompt(m.ID, strings.Join(parts, "\n"))}, nil, nil
+		return [][]byte{t.prompt(m.ID, userContent(p.Prompt))}, nil, nil
 	case agent.MethodCancel:
 		return [][]byte{t.control(nil, "", map[string]any{"subtype": "interrupt"})}, nil, nil
 	case agent.MethodSetMode:
@@ -156,9 +152,35 @@ func (t *Translator) Pending() int {
 	return len(t.pending)
 }
 
+// promptBlock is a text or image block of a prompt, filtered already.
+type promptBlock struct {
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+}
+
+// userContent is a user line's content for a prompt: its text, or with images the blocks Claude's API takes.
+func userContent(prompt []promptBlock) any {
+	var texts []string
+	blocks := make([]any, 0, len(prompt))
+	for _, b := range prompt {
+		if b.Type == "image" {
+			blocks = append(blocks, map[string]any{"type": "image", "source": imageSource{Type: "base64", MediaType: b.MimeType, Data: b.Data}})
+			continue
+		}
+		texts = append(texts, b.Text)
+		blocks = append(blocks, map[string]string{"type": "text", "text": b.Text})
+	}
+	if len(texts) == len(prompt) {
+		return strings.Join(texts, "\n")
+	}
+	return blocks
+}
+
 // prompt is the user line for a prompt; its answer waits for the turn's result.
-func (t *Translator) prompt(id json.RawMessage, text string) []byte {
-	l, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}, "parent_tool_use_id": nil, "session_id": ""})
+func (t *Translator) prompt(id json.RawMessage, content any) []byte {
+	l, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}, "parent_tool_use_id": nil, "session_id": ""})
 	t.prompts = append(t.prompts, queuedPrompt{id: id})
 	return l
 }

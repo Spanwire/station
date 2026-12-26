@@ -67,3 +67,12 @@ func TestQwenHistory(t *testing.T) {
 		}
 	}
 }
+
+// A prompt's image in a Qwen Code chat (inlineData) reads back as the person's image.
+func TestQwenHistoryImage(t *testing.T) {
+	line := `{"type":"user","provenance":"real_user","timestamp":"2026-12-05T09:00:00.000Z","message":{"parts":[{"text":"what is this?"},{"inlineData":{"mimeType":"image/png","data":"QUJD"}},{"inlineData":{"mimeType":"audio/wav","data":"QUJD"}}]}}`
+	entries := qwenEntries("s", []byte(line))
+	if len(entries) != 2 || string(entries[1].Update) != `{"content":{"data":"QUJD","mimeType":"image/png","type":"image"},"sessionUpdate":"user_message_chunk"}` {
+		t.Fatalf("%+v", entries)
+	}
+}

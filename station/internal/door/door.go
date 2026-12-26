@@ -47,8 +47,9 @@ type Doer interface {
 	Do(ctx context.Context, c wire.Command) wire.Result
 }
 
-// MaxFrame is the longest line the door reads: an acp message is at most 1 MB.
-const MaxFrame = 2 << 20
+// MaxFrame is the longest line the door reads: a prompt with its images (wire.MaxPromptBytes) and room to spare, so
+// that one a little larger is refused with why instead of ending the connection.
+const MaxFrame = 8 << 20
 
 // writeTimeout is how long writing one frame to an app may take before it is dropped.
 const writeTimeout = 5 * time.Second

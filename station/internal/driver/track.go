@@ -177,15 +177,19 @@ func (d *Driver) saveMode(id, mode string) {
 
 // sent notes a prompt going to the agent: the session works, and the page sees the person's words, which the
 // agent does not echo. The echo names the prompt's id in MetaPrompt: on the hub's wire it says the prompt arrived
-// (protocol 12).
-func (d *Driver) sent(id string, l *live, m acp.Message, text string) {
-	chunk, _ := acp.NewNotification(agent.MethodUpdate, map[string]any{"sessionId": id, "update": map[string]any{
-		"sessionUpdate": "user_message_chunk", "content": map[string]string{"type": "text", "text": text}},
-		"_meta": map[string]json.RawMessage{wire.MetaPrompt: m.ID}})
+// (protocol 12). Each block of the prompt, a text or an image, is a chunk of its own, as it came.
+func (d *Driver) sent(id string, l *live, m acp.Message, p agent.PromptParams) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	l.prompts[acp.IDKey(m.ID)] = text
-	d.enqueue(id, l, chunk)
+	l.prompts[acp.IDKey(m.ID)] = p
+	for _, b := range p.Prompt {
+		chunk, err := acp.NewNotification(agent.MethodUpdate, map[string]any{"sessionId": id, "update": map[string]any{
+			"sessionUpdate": "user_message_chunk", "content": b},
+			"_meta": map[string]json.RawMessage{wire.MetaPrompt: m.ID}})
+		if err == nil {
+			d.enqueue(id, l, chunk)
+		}
+	}
 	// the words count in the seq kept: a restart must not give the next message their seq
 	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen, prompts: l.openPrompts()})
 	d.status(l)
