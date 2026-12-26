@@ -81,7 +81,8 @@ func (w *Waiter) Poll(ctx context.Context) {
 			return
 		}
 		every := WaitIdleEvery
-		if w.Running != nil && w.Running(tg.Agent) > 0 {
+		busy := w.Running != nil && w.Running(tg.Agent) > 0
+		if busy {
 			every = WaitBusyEvery
 		}
 		w.mu.Lock()
@@ -90,7 +91,7 @@ func (w *Waiter) Poll(ctx context.Context) {
 		if seen && w.now().Sub(took) < every {
 			continue
 		}
-		res, why := w.measure(ctx, tg)
+		res, why := w.measure(ctx, tg, busy)
 		if ctx.Err() != nil {
 			return
 		}
@@ -103,7 +104,7 @@ func (w *Waiter) Poll(ctx context.Context) {
 		w.why[tg.Agent] = why
 		w.mu.Unlock()
 		if changed && why != "" && w.Log != nil {
-			w.Log.Info("the model server of an agent did not answer one token", "agent", tg.Agent, "reason", why)
+			w.Log.Info("the model server of an agent did not answer", "agent", tg.Agent, "reason", why)
 		}
 	}
 }
@@ -120,20 +121,31 @@ func (w *Waiter) Current(agent string) *wire.Wait {
 	return nil
 }
 
-// measure asks the target for one token and returns how long that took, with the reason when it didn't answer (a
-// short word: never the address, the key or the server's own text).
-func (w *Waiter) measure(ctx context.Context, tg Target) (*wire.Wait, string) {
-	body, _ := json.Marshal(map[string]any{
-		"model": tg.Model, "max_tokens": 1, "stream": false,
-		"messages": []map[string]string{{"role": "user", "content": Word}},
-	})
+// measure asks the target and returns how long that took, with the reason when it didn't answer (a short word:
+// never the address, the key or the server's own text). While a session of the agent runs, it asks for one token;
+// while none runs, it asks only whether the server answers, since a request that makes the model work keeps an
+// idle server from unloading it.
+func (w *Waiter) measure(ctx context.Context, tg Target, busy bool) (*wire.Wait, string) {
 	ctx, cancel := context.WithTimeout(ctx, WaitTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(tg.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return w.result(nil), "bad request"
+	var req *http.Request
+	var err error
+	if busy {
+		body, _ := json.Marshal(map[string]any{
+			"model": tg.Model, "max_tokens": 1, "stream": false,
+			"messages": []map[string]string{{"role": "user", "content": Word}},
+		})
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(tg.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
+		if err != nil {
+			return w.result(nil), "bad request"
+		}
+		req.Header.Set("Content-Type", "application/json")
+	} else {
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(tg.BaseURL, "/")+"/models", nil)
+		if err != nil {
+			return w.result(nil), "bad request"
+		}
 	}
-	req.Header.Set("Content-Type", "application/json")
 	if tg.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+tg.APIKey)
 	}
@@ -151,7 +163,7 @@ func (w *Waiter) measure(ctx context.Context, tg Target) (*wire.Wait, string) {
 		return w.result(nil), "no answer"
 	}
 	defer resp.Body.Close()
-	_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)) // the token is in the body: wait for it
+	_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)) // the answer is in the body: wait for it
 	if resp.StatusCode/100 != 2 {
 		return w.result(nil), "refused"
 	}

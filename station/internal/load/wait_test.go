@@ -41,7 +41,8 @@ func TestWaitAsksOneTokenWithTheKeyAndNothingElse(t *testing.T) {
 	}))
 	defer s.Close()
 	var logs bytes.Buffer
-	w := &Waiter{Targets: []Target{{Agent: "qwen-code", BaseURL: s.URL + "/v1/", Model: "m", APIKey: key}}, Now: func() time.Time { return at }, Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	w := &Waiter{Targets: []Target{{Agent: "qwen-code", BaseURL: s.URL + "/v1/", Model: "m", APIKey: key}}, Now: func() time.Time { return at },
+		Running: func(string) int { return 1 }, Log: slog.New(slog.NewTextHandler(&logs, nil))}
 	w.Poll(context.Background())
 	c := w.Current("qwen-code")
 	if c == nil || c.Ms == nil || c.At != "2026-12-05T09:20:00.000Z" {
@@ -54,6 +55,43 @@ func TestWaitAsksOneTokenWithTheKeyAndNothingElse(t *testing.T) {
 	}
 	if w.Current("opencode") != nil {
 		t.Fatal("a wait of an agent that wasn't measured")
+	}
+}
+
+// While no session of the agent runs, the server is only asked whether it answers (GET /models), never for a token:
+// a request that makes the model work keeps an idle server from unloading it.
+func TestWaitIdleAsksModelsAndNeverForAToken(t *testing.T) {
+	var posts atomic.Int32
+	var asked atomic.Value
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.Method + " " + r.URL.Path)
+		if r.Method == http.MethodPost {
+			posts.Add(1)
+		}
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer s.Close()
+	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL + "/v1/", Model: "m", APIKey: key}}, Now: func() time.Time { return at }}
+	w.Poll(context.Background())
+	if got, _ := asked.Load().(string); got != "GET /v1/models" {
+		t.Fatalf("asked %q", got)
+	}
+	if posts.Load() != 0 {
+		t.Fatal("a POST was sent while no session runs")
+	}
+	if c := w.Current("a"); c == nil || c.Ms == nil {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// An idle server that answers 500: the wait's ms is null, as for a failure of the one-token request.
+func TestWaitIdleServerErrorIsNull(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 500) }))
+	defer s.Close()
+	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL, Model: "m"}}}
+	w.Poll(context.Background())
+	if c := w.Current("a"); c == nil || c.Ms != nil {
+		t.Fatalf("%+v", c)
 	}
 }
 
