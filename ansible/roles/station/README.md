@@ -33,7 +33,7 @@ Tasks that need root become root by themselves, so an ordinary user needs `sudo`
 
 A station is registered once, with one of two secrets. For many machines use a [set-up key](https://docs.spanwire.app/stations/install/#set-up-many-servers-with-one-key): a person makes one in Spanwire under **Stations**, **Set up a station**, and the same key, as `station_set_up_key` of each machine, from your vault, registers each one under its own name (`station_spanwire_name`, the host's short name by default). The role hands the key to `station install` in its environment and never shows it. A key is read only while the machine has no station yet: a key that ended, was revoked or was used up needs a new one. One address registers at most 300 machines in 10 minutes.
 
-For one machine you can instead use a token: in Spanwire, choose **Stations**, **Add station**, and put the token it shows into your vault as `station_token` of that machine. The role hands it to `station install` on stdin and never shows it. A new station takes one of the two, not both. If a name is taken in Spanwire, the register refuses and only a person can decide what to name the station.
+For one machine you can instead use a token: in Spanwire, choose **Stations**, **Add station**, and put the token it shows into your vault as `station_token` of that machine. The role hands it to `station install` on stdin and never shows it. A new station takes one of the two, not both. If the name is already taken in Spanwire, the role stops with that error: choose another `station_spanwire_name`.
 
 A machine that has its station already needs no secret, whoever installed it: set `station_name` to its name, or to `""` if it was installed without one.
 
