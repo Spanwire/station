@@ -137,13 +137,13 @@ func (s stamp) sameAs(o stamp) bool {
 // records where it points and what it looks like. A path that cannot be resolved or read is not a look,
 // and ok is false.
 func look(path string) (stamp, bool) {
-	real, err := filepath.EvalSymlinks(path)
+	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return stamp{}, false
 	}
-	info, err := os.Stat(real)
+	info, err := os.Stat(target)
 	if err != nil {
 		return stamp{}, false
 	}
-	return stamp{path: real, size: info.Size(), mod: info.ModTime()}, true
+	return stamp{path: target, size: info.Size(), mod: info.ModTime()}, true
 }

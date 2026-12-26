@@ -52,19 +52,27 @@ func runCmd(args []string) error {
 
 // watchProgram starts the watch of the program file when the station runs as a service at a released version:
 // when a package upgrade replaces the program on disk, the watch ends the station and the service starts the
-// new one, so an upgrade needs no restart by hand. A station run by hand, or built from a checkout (the version
-// "dev"), is left alone: nothing replaces its program, and ending it would cut off whatever it is doing. The
-// watch lives and dies with the station's context, so a plain stop ends it too.
+// new one, so an upgrade needs no restart by hand.
 func watchProgram(ctx context.Context, log *slog.Logger) {
-	if interactive() || version == "dev" {
-		return
-	}
 	path, err := service.Executable()
 	if err != nil {
 		log.Warn("the program file could not be found, and the station will not watch it for replacement", "error", err)
 		return
 	}
-	w := renew.New(renew.Options{Path: path, Log: log, OldVersion: version})
+	watchForReplacement(ctx, renew.Options{Path: path, Log: log, OldVersion: version})
+}
+
+// watchForReplacement decides whether this station should watch its program for replacement, and when it should,
+// runs the watch until the program is replaced or the context ends. A station run by hand, or built from a
+// checkout (the version "dev"), is left alone: nothing replaces its program, and ending it would cut off
+// whatever it is doing. The watch lives and dies with the station's context, so a plain stop ends it too. It is
+// split off from watchProgram and takes its renew.Options, so a test can pass a recording Stop and a short
+// interval and see the watch end the station when the program file is replaced.
+func watchForReplacement(ctx context.Context, o renew.Options) {
+	if interactive() || version == "dev" {
+		return
+	}
+	w := renew.New(o)
 	go func() {
 		// Run ends the station itself once the replacement is confirmed; a failure to end it is logged there.
 		_ = w.Run(ctx)

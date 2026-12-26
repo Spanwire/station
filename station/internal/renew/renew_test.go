@@ -5,8 +5,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -209,5 +211,21 @@ func TestUnchangedDoesNotRestart(t *testing.T) {
 
 	if rec.count() != 0 {
 		t.Fatalf("stopped %d times for a program that never changed", rec.count())
+	}
+}
+
+// TestTermSelf checks that termSelf ends this process the way a service manager stops it: it sends SIGTERM to
+// its own process. signal.Notify catches the signal so the test process lives on, and the test waits for it.
+func TestTermSelf(t *testing.T) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGTERM)
+	defer signal.Stop(ch)
+	if err := termSelf(); err != nil {
+		t.Fatalf("termSelf failed: %v", err)
+	}
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("termSelf did not send SIGTERM to this process")
 	}
 }
