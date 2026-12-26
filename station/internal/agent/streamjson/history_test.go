@@ -110,10 +110,18 @@ func ptr(s string) *string { return &s }
 func TestPageTimeOnLongTranscript(t *testing.T) {
 	dir := transcript(t, 5000, 10000) // about 50 MB
 	h := TranscriptHistory(dir)
-	start := time.Now()
-	p, err := h(context.Background(), histID, "/home/you/projects/webapp", nil, 50)
-	if took := time.Since(start); err != nil || len(p.Entries) != 50 || took > time.Duration(slowdown)*200*time.Millisecond {
-		t.Fatalf("%d entries in %v, %v", len(p.Entries), took, err)
+	// The fastest of five: a machine that is busy, or that scans the new file, is slow once, reading it whole is slow each time.
+	fastest := time.Hour
+	for range 5 {
+		start := time.Now()
+		p, err := h(context.Background(), histID, "/home/you/projects/webapp", nil, 50)
+		fastest = min(fastest, time.Since(start))
+		if err != nil || len(p.Entries) != 50 {
+			t.Fatalf("%d entries, %v", len(p.Entries), err)
+		}
+	}
+	if fastest > time.Duration(slowdown)*200*time.Millisecond {
+		t.Fatalf("a page took %v at best", fastest)
 	}
 }
 
