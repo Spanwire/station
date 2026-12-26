@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -22,6 +24,11 @@ type Cmd struct {
 	Dir      string
 	Env      []string
 	Combined bool
+	// Log, when set, gets stdout and stderr as they are written, and nothing is returned. The program then runs in a
+	// process group of its own and writes to the file itself: it goes on when the station ends, and a ctx that ends
+	// takes the whole group with it, SIGTERM first and SIGKILL after Grace.
+	Log   *os.File
+	Grace time.Duration
 }
 
 // MaxText is the most characters a first request or wake message may have.
@@ -64,10 +71,24 @@ func (Exec) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	if c.Combined {
 		cmd.Stderr = &stdout
 	}
+	if c.Log != nil {
+		inGroup(cmd, c)
+	}
 	if err := cmd.Run(); err != nil {
+		if c.Log != nil && cmd.Process != nil && ctx.Err() != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // what outlived the grace
+		}
 		return stdout.Bytes(), &Error{Cmd: c, Err: err, Stderr: stderr.String(), Stdout: stdout.String()}
 	}
 	return stdout.Bytes(), nil
+}
+
+// inGroup has cmd write to c.Log and run in a process group of its own, which ends as one.
+func inGroup(cmd *exec.Cmd, c Cmd) {
+	cmd.Stdout, cmd.Stderr = c.Log, c.Log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = c.Grace
 }
 
 // Error is a command that could not start or exited with an error.

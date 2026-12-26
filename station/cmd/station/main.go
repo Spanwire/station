@@ -59,7 +59,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
   station install --url <spanwire url> --start-dir <dir> [--name <name>] [--expect-org <id or name>] [--expect-handle <handle>]
         [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
         [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
-        [--boundary connected|presence|local] [--approve]
+        [--boundary connected|presence|local] [--approve] [--no-updates]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
         installing again keeps the agents, the approved folders (without --root), the running driven sessions,
@@ -115,6 +115,7 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         field of the station's configuration does (and in its place).
         "wakeOnLan": false keeps the machine's network from Spanwire, so that it can't be woken over it, and
         sends no wake-up packet for another machine; it too stands in place of the configuration's.
+        "updates": false keeps Spanwire from asking the station to update itself, as install's --no-updates does.
         Every field may be left out. "folders" are all the folders driven sessions may work in, instead of those
         added here; "openCode" and "qwenCode" (with "apiKey" if wanted, and "allowCommands" for OpenCode) replace
         the agent set here. Only root may be able to write the file and the folders above it, none of them a link,
@@ -224,6 +225,7 @@ func install(args []string, out io.Writer) error {
 	nodeCmd := fs.String("node", "", "Node.js for the ACP adapter, a name on PATH or a path (default: node on PATH)")
 	boundary := fs.String("boundary", "connected", "what reaches Spanwire: connected (everything), presence (only online and how many sessions need you; no commands) or local (nothing: no token, no --url); changed only by installing again")
 	approve := fs.Bool("approve", false, "macOS: keep the tokens of named sessions' agents in the station and ask you (Touch ID, or Spanwire's app) before a message or a search leaves; nothing leaves when nobody can answer")
+	noUpdates := fs.Bool("no-updates", false, "refuse to update the station when Spanwire asks; by default whoever may change its settings there may have it run its package manager (Homebrew or apt), which brings the latest release")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	want := expectFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -270,6 +272,9 @@ func install(args []string, out io.Writer) error {
 	}
 	cfg.Approve, cfg.ManagedFolders = *approve, managed.Folders != nil
 	cfg.AllowBypass, cfg.Runner, cfg.DataDir = *allowBypass, *runnerFlag, config.DataDirFor(root(), home(), *name)
+	if *noUpdates {
+		cfg.Updates = new(bool)
+	}
 	if b != wire.Connected {
 		cfg.Boundary = b // a connected station's file stays as it was
 	}
@@ -346,6 +351,7 @@ func keepFlags(fs *flag.FlagSet, cfgPath string, pairs bool, out io.Writer) (tok
 		"claude": old.Claude, "claude-config-dir": old.ClaudeConfigDir, "runner": old.Runner,
 		"approve": strconv.FormatBool(old.Approve), "allow-bypass": strconv.FormatBool(old.AllowBypass), "allow-http": strconv.FormatBool(old.AllowHTTP),
 		"no-slash-commands": strconv.FormatBool(old.AllowSlashCommands != nil && !*old.AllowSlashCommands),
+		"no-updates":        strconv.FormatBool(old.Updates != nil && !*old.Updates),
 	}
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })

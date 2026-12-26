@@ -76,6 +76,15 @@ type Config struct {
 	// yes. false keeps its network from Spanwire and sends no wake-up packet. The administrator's file (Managed) replaces
 	// it, when it names it.
 	WakeOnLAN *bool `json:"wakeOnLan,omitempty"`
+	// Updates lets the station update itself through its package manager when Spanwire asks (Spanwire #473, ADR 0047);
+	// nil means yes. The administrator's file (Managed) replaces it, when it names it.
+	Updates *bool `json:"updates,omitempty"`
+}
+
+// UpdatesItself says whether the station takes an update from Spanwire: a connected one whose owner didn't turn it off
+// (ADR 0047). Whether it can is the package manager's matter.
+func (c Config) UpdatesItself() bool {
+	return c.Bound() == wire.Connected && (c.Updates == nil || *c.Updates)
 }
 
 // WakesOnLAN says whether the station tells Spanwire its network and wakes other machines there: a connected one whose

@@ -40,6 +40,9 @@ type Builder struct {
 	// Network is the one the station reaches Spanwire through (Spanwire #322, ADR 0043); nil: none, as on a station that
 	// isn't connected.
 	Network func() *wire.Network
+	// Update is the package manager the station updates itself with, wire.UpdatesNone when it can't, and how the last
+	// update went (Spanwire #473, ADR 0047); nil: nothing, as on a station that isn't connected.
+	Update func() (wire.Updates, *wire.LastUpdate)
 	// Room says for each agent whether the station takes another task (Spanwire #490, ADR 0039); nil: none, as on a
 	// station that isn't connected.
 	Room *room.Judge
@@ -113,6 +116,10 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 	}
 	if b.Network != nil {
 		station.Network = b.Network()
+	}
+	if b.Update != nil {
+		by, last := b.Update()
+		station.Updates, station.LastUpdate = &by, last
 	}
 	var driven []wire.Session
 	isDriven := map[string]bool{}

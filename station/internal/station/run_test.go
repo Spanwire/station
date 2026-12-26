@@ -59,7 +59,7 @@ func TestRun(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	cfg.Tasks = &config.Tasks{AtOnce: new(int)}
-	go func() { done <- Run(ctx, cfg, "", "", "v-test", slog.New(slog.NewTextHandler(&log, nil))) }()
+	go func() { done <- Run(ctx, cfg, "", "", "v-test", Host{}, slog.New(slog.NewTextHandler(&log, nil))) }()
 
 	select {
 	case s := <-snapshots:

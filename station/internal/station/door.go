@@ -13,6 +13,7 @@ import (
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/door"
 	"github.com/Spanwire/station/station/internal/driver"
+	"github.com/Spanwire/station/station/internal/renew"
 	"github.com/Spanwire/station/station/internal/snapshot"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -50,11 +51,26 @@ func newDoor(path string, cfg config.Config, name, version string, p *Parts, dri
 			return h
 		},
 		Sessions:  func(ctx context.Context) wire.Snapshot { return p.Builder.Build(ctx, false) },
-		Actions:   p.Actions,
+		Actions:   gated{Doer: p.Actions, gate: p.Gate},
 		Verify:    door.BuiltIn(),
 		Reachable: cfg.Bound() == wire.PresenceOnly,
 		Log:       log,
 	}
+}
+
+// gated lets the door's requests hold the station's restart, as Spanwire's commands do.
+type gated struct {
+	door.Doer
+	gate *renew.Gate
+}
+
+func (g gated) Do(ctx context.Context, c wire.Command) wire.Result {
+	leave, ok := g.gate.Enter()
+	if !ok {
+		return wire.Fail(errStopping.Error())
+	}
+	defer leave()
+	return g.Doer.Do(ctx, c)
 }
 
 // frontDoor makes the local door where this OS has one, and shows it each new snapshot the loop builds; nil
