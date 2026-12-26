@@ -7,10 +7,10 @@ import (
 )
 
 func TestTruncateRunes(t *testing.T) {
-	if got := truncateRunes("häuser", 3); got != "häu" {
+	if got := TruncateRunes("häuser", 3); got != "häu" {
 		t.Fatalf("%q", got)
 	}
-	if got := truncateRunes("kurz", 10); got != "kurz" {
+	if got := TruncateRunes("kurz", 10); got != "kurz" {
 		t.Fatalf("%q", got)
 	}
 }

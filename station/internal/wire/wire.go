@@ -292,8 +292,9 @@ type Driven struct {
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
 	// RemoteControl: whether the session is on claude.ai and in the Claude apps (protocol 12, ADR 0034).
 	RemoteControl bool `json:"remoteControl"`
-	// Retry: the model request the agent is retrying (#142); nil when it is not retrying.
-	Retry *Retry `json:"retry,omitempty"`
+	// Retry: the model request the agent is retrying (#142); nil when it is not retrying. For the snapshot's state and
+	// reason only, not on the wire.
+	Retry *Retry `json:"-"`
 }
 
 type Mode struct {
@@ -316,11 +317,10 @@ type Usage struct {
 }
 
 // Retry is a model request the agent retries while it works (#142): Attempt which try it is of the same request,
-// Message what the last try answered. OpenCode reports it on a session_info_update's _meta ("opencode/retry"); from
-// the third attempt the session needs its person, as a failed turn does.
+// Message what the last try answered.
 type Retry struct {
-	Attempt int    `json:"attempt"`
-	Message string `json:"message"`
+	Attempt int
+	Message string
 }
 
 type Subagent struct {

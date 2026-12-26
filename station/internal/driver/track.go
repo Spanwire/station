@@ -83,7 +83,7 @@ func (d *Driver) updated(id string, l *live, m acp.Message) {
 	case "current_mode_update":
 		d.modeUpdated(id, l, u.CurrentModeID)
 	case "session_info_update":
-		retryUpdated(l, u.Meta)
+		d.retryUpdated(l, u.Meta)
 	case "usage_update":
 		if u.Size > 0 {
 			l.usage = &wire.Usage{Used: u.Used, Size: u.Size}
@@ -107,19 +107,18 @@ func (d *Driver) updated(id string, l *live, m acp.Message) {
 // metaRetry is OpenCode's _meta key on a session_info_update while it retries a model request (#142).
 const metaRetry = "opencode/retry"
 
+// maxRetryMessage is how many characters of the model's error a retry keeps.
+const maxRetryMessage = 200
+
 // retryUpdated keeps the model request retry an agent reports (#142): the attempt and the error's message while
 // "opencode/retry" is there; null says a try worked and the retry is over. An update without the key says nothing of
 // retries. With d.mu held.
-func retryUpdated(l *live, meta map[string]json.RawMessage) {
+func (d *Driver) retryUpdated(l *live, meta map[string]json.RawMessage) {
 	raw, ok := meta[metaRetry]
 	if !ok {
 		return
 	}
-	if string(raw) == "null" {
-		l.retry = nil
-		return
-	}
-	var r struct {
+	var r *struct {
 		Attempt int `json:"attempt"`
 		Error   struct {
 			Message string `json:"message"`
@@ -128,7 +127,11 @@ func retryUpdated(l *live, meta map[string]json.RawMessage) {
 	if json.Unmarshal(raw, &r) != nil {
 		return
 	}
-	l.retry = &wire.Retry{Attempt: r.Attempt, Message: r.Error.Message}
+	l.retry = nil
+	if r != nil {
+		l.retry = &wire.Retry{Attempt: r.Attempt, Message: agent.TruncateRunes(r.Error.Message, maxRetryMessage)}
+	}
+	go d.o.Changed()
 }
 
 // modeUpdated keeps the mode the agent says it is in; bypassPermissions on a station that doesn't allow it stops
