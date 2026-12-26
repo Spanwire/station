@@ -5,6 +5,7 @@ package main
 // snapshots and presence reports as the install fixture does, and records what the set-up calls carried.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -380,6 +381,25 @@ func TestSetUp_GivesUpOnLimits(t *testing.T) {
 	}
 	if len(*waits) != 1 || (*waits)[0] != 8*time.Minute {
 		t.Fatalf("waits %v, want the first Retry-After", *waits)
+	}
+	if _, err := os.Stat(f.cfgPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the configuration was saved anyway: %v", err)
+	}
+}
+
+// Ctrl-C while install waits says so in plain words, and nothing is saved.
+func TestSetUp_StoppedWhileWaiting(t *testing.T) {
+	useFakeServices(t)
+	f := newSetUpFixture(t)
+	t.Setenv(setUpKeyEnv, setUpTestKey)
+	old := pairWait
+	pairWait = func(context.Context, time.Duration) error { return context.Canceled }
+	t.Cleanup(func() { pairWait = old })
+	f.answerLimited("7")
+	var out strings.Builder
+	err := install(f.with("--station-name", "build-01"), &out)
+	if err == nil || !strings.Contains(err.Error(), "set-up stopped; nothing was installed") {
+		t.Fatalf("err %v, want the set-up stopped", err)
 	}
 	if _, err := os.Stat(f.cfgPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the configuration was saved anyway: %v", err)
