@@ -19,7 +19,7 @@ Protocol 14 adds two optional fields to the snapshot (the minimum stays 12).
   - macOS, without cgo: `sysctl -n vm.loadavg hw.logicalcpu kern.memorystatus_level`; memory is the last value, the percentage macOS itself counts as free, divided by 100. It includes file caches a new program can have.
   - Left out where it can't be read, and once the last reading is 5 minutes old.
 - `station.agents[].wait`: `{ ms, at }`, for an agent with a model of the station's own (Qwen Code, OpenCode, and one set in the administrator's file, ADR 0037, like any other): how long a one-token request to its model server took. `ms` is null when the server didn't answer within 60 s or refused (any status but 2xx, a redirect included).
-  - The request is `POST <baseUrl>/chat/completions` with `max_tokens` 1 and one message, the word `ping`, and the server's key as the sessions have it. It works with any OpenAI-compatible server and needs no setting there.
+  - While a session of that agent runs, the request is `POST <baseUrl>/chat/completions` with `max_tokens` 1 and one message, the word `ping`; while none runs, it is `GET <baseUrl>/models` without a body, because a request that makes the model work keeps an idle server from unloading it. Both carry the server's key as the sessions have it, work with any OpenAI-compatible server and need no setting there.
   - Once a minute while a session of that agent runs, else every 5 minutes; one request at a time across all agents.
 
 Only a connected station measures and sends them: a presence-only or local station sends neither.
@@ -32,7 +32,7 @@ Only a connected station measures and sends them: a presence-only or local stati
 ### Consequences
 
 - Good, because two stations that share a model server both see its wait, and a server that is full shows without anything installed on it.
-- Good, because it costs one token of the model server a minute while a session runs, and one every 5 minutes otherwise.
+- Good, because it costs one token of the model server a minute while a session runs, and one request every 5 minutes otherwise.
 - Bad, because in a container the load average is the machine's, not the container's: with a CPU quota below the machine's cores it is divided by the quota, so a busy neighbour makes the station look busier than it is (the safe side).
 - Bad, because only the container's own memory limit counts, not one on a systemd service's cgroup above it.
 - Bad, because a request that waits behind a long generation shows the wait only as far as the server queues requests; a server that answers a new request at once while it works shows none.
