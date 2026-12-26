@@ -285,12 +285,13 @@ func tokenOrPair(cfg *config.Config, name string, want expectation, out io.Write
 	return paired, cfg.Validate()
 }
 
-// dropped is err from a check after the pairing, saying that its token was thrown away.
-func dropped(paired bool, err error) error {
+// dropped is err from a check after the token came in (paired says it came from a pairing or a set-up), saying
+// that its token was thrown away.
+func dropped(paired bool, via string, err error) error {
 	if !paired {
 		return err
 	}
-	return fmt.Errorf("%w; the token from the pairing was dropped: the station made in Spanwire stays offline, revoke it there", err)
+	return fmt.Errorf("%w; the token from the %s was dropped: the station made in Spanwire stays offline, revoke it there", err, via)
 }
 
 // pairForInstall pairs the station install is about to save, through the client its configuration calls for, until
