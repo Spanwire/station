@@ -405,7 +405,7 @@ func TestAnEchoLostInARestartIsSentAgain(t *testing.T) {
 		stop()
 	})
 	waitFor(t, "its turn", after.ended("sw-2", "end_turn"))
-	if n := after.count("user_message_chunk", `"sw-2"`); n != 1 {
+	if n := after.count("user_message_chunk", `"messageId":"sw-2"`); n != 1 {
 		t.Fatalf("%d echoes", n)
 	}
 }

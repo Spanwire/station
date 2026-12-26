@@ -30,6 +30,8 @@ type Translator struct {
 	controls map[string]controlWait // the station's control request_id → the ACP request it answers
 	prompts  []queuedPrompt         // ACP prompts sent, oldest first
 	next     int64
+	// kept are the messages the last compaction kept: Claude Code may write or say them a second time after it.
+	kept map[string]bool
 }
 
 type tool struct {
@@ -71,12 +73,14 @@ func NewTranslator(sessionID string) *Translator {
 // line is a stream-json line, with the fields the translator reads.
 type line struct {
 	Type            string          `json:"type"`
+	UUID            string          `json:"uuid"`
 	Subtype         string          `json:"subtype"`
 	SessionID       string          `json:"session_id"`
 	ParentToolUseID *string         `json:"parent_tool_use_id"`
 	IsReplay        bool            `json:"isReplay"`
 	IsMeta          bool            `json:"isMeta"`
 	IsSidechain     bool            `json:"isSidechain"`
+	IsSummary       bool            `json:"isCompactSummary"`
 	Timestamp       string          `json:"timestamp"`
 	Title           string          `json:"title"`
 	PermissionMode  string          `json:"permissionMode"`
@@ -90,9 +94,14 @@ type line struct {
 	ModelUsage      map[string]struct {
 		ContextWindow int64 `json:"contextWindow"`
 	} `json:"modelUsage"`
+	Attachment *attachment `json:"attachment"`
+	Compaction *compaction `json:"compactMetadata"`
+	// CompactionLive is Compaction as Claude Code's stream has it.
+	CompactionLive *compactionLive `json:"compact_metadata"`
 }
 
 type messageBody struct {
+	ID      string          `json:"id"`
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
 	Usage   *usage          `json:"usage"`
@@ -141,6 +150,15 @@ func (t *Translator) update(sessionID string, u map[string]any) acp.Message {
 	}
 	m, _ := acp.NewNotification(agent.MethodUpdate, map[string]any{"sessionId": sessionID, "update": u})
 	return m
+}
+
+// chunk is an update that is a piece of the message id ("" when the line names none): ACP's messageId, by which a client
+// tells two messages in a row apart.
+func (t *Translator) chunk(sessionID string, u map[string]any, id string) acp.Message {
+	if id != "" {
+		u["messageId"] = id
+	}
+	return t.update(sessionID, u)
 }
 
 func text(s string) map[string]string { return map[string]string{"type": "text", "text": s} }

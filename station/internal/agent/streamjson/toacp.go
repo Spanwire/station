@@ -24,9 +24,14 @@ func (t *Translator) ToACP(data []byte) ([]acp.Message, [][]byte, error) {
 	if l.ParentToolUseID != nil {
 		child = *l.ParentToolUseID // a subagent's message: its child session is the Task call
 	}
+	if l.UUID != "" && t.kept[l.UUID] {
+		return nil, nil, nil
+	}
 	switch l.Type {
 	case "system":
-		return t.system(l), nil, nil
+		return t.system(l, child), nil, nil
+	case "attachment":
+		return t.absorbed(l), nil, nil
 	case "assistant":
 		return t.assistant(l, child), nil, nil
 	case "user":
@@ -41,9 +46,11 @@ func (t *Translator) ToACP(data []byte) ([]acp.Message, [][]byte, error) {
 	return nil, nil, nil
 }
 
-// system translates the mode Claude Code starts in and the session's title.
-func (t *Translator) system(l line) []acp.Message {
+// system translates the mode Claude Code starts in, the session's title and a compaction.
+func (t *Translator) system(l line, child string) []acp.Message {
 	switch {
+	case l.Subtype == "compact_boundary" && child == "" && !l.IsSidechain:
+		return t.compacted(l)
 	case l.Subtype == "init" && l.PermissionMode != "":
 		return []acp.Message{t.update("", map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": l.PermissionMode})}
 	case l.Subtype == "session_title_changed" && l.Title != "":
@@ -61,9 +68,9 @@ func (t *Translator) assistant(l line, child string) []acp.Message {
 	for _, b := range blocks(l.Message.Content) {
 		switch {
 		case b.Type == "text" && b.Text != "":
-			msgs = append(msgs, t.update(child, map[string]any{"sessionUpdate": "agent_message_chunk", "content": text(b.Text)}))
+			msgs = append(msgs, t.chunk(child, map[string]any{"sessionUpdate": "agent_message_chunk", "content": text(b.Text)}, l.Message.ID))
 		case b.Type == "thinking" && b.Thinking != "":
-			msgs = append(msgs, t.update(child, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": text(b.Thinking)}))
+			msgs = append(msgs, t.chunk(child, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": text(b.Thinking)}, l.Message.ID))
 		case b.Type == "tool_use":
 			msgs = append(msgs, t.toolUse(b, child)...)
 		}
@@ -98,20 +105,28 @@ func (t *Translator) user(l line, child string) []acp.Message {
 	if l.IsReplay && child == "" {
 		t.consumeOne()
 	}
-	person := t.History && !l.IsMeta && child == ""
+	person := t.History && !l.IsMeta && !l.IsSummary && child == ""
 	var msgs []acp.Message
 	for _, b := range blocks(l.Message.Content) {
-		switch {
-		case b.Type == "tool_result":
+		if b.Type == "tool_result" {
 			msgs = append(msgs, t.toolResult(b, child)...)
-		case b.Type == "text" && person && b.Text != "":
-			msgs = append(msgs, t.said(b.Text)...)
-		case b.Type == "image" && person && b.Source != nil && b.Source.Type == "base64":
-			msgs = append(msgs, t.update("", map[string]any{"sessionUpdate": "user_message_chunk",
-				"content": map[string]string{"type": "image", "mimeType": b.Source.MediaType, "data": b.Source.Data}}))
+		} else if person {
+			msgs = append(msgs, t.words(b, l.UUID)...)
 		}
 	}
 	return msgs
+}
+
+// words is one block of what the person said in the message id: a text or an image.
+func (t *Translator) words(b block, id string) []acp.Message {
+	switch {
+	case b.Type == "text" && b.Text != "":
+		return t.said(b.Text, id)
+	case b.Type == "image" && b.Source != nil && b.Source.Type == "base64":
+		return []acp.Message{t.chunk("", map[string]any{"sessionUpdate": "user_message_chunk",
+			"content": map[string]string{"type": "image", "mimeType": b.Source.MediaType, "data": b.Source.Data}}, id)}
+	}
+	return nil
 }
 
 // consumeOne notes that Claude Code took the oldest prompt it had not taken yet.
@@ -141,14 +156,14 @@ func (t *Translator) toolResult(b block, child string) []acp.Message {
 
 // said is a user line of a history page: a slash command and its output, or the person's words; nothing for a
 // notification.
-func (t *Translator) said(s string) []acp.Message {
+func (t *Translator) said(s, id string) []acp.Message {
 	if kind, said := slashCommand(s); kind != "" {
-		return []acp.Message{t.update("", map[string]any{"sessionUpdate": kind, "content": text(said)})}
+		return []acp.Message{t.chunk("", map[string]any{"sessionUpdate": kind, "content": text(said)}, id)}
 	}
 	if commandText(s) {
 		return nil
 	}
-	return []acp.Message{t.update("", map[string]any{"sessionUpdate": "user_message_chunk", "content": text(s)})}
+	return []acp.Message{t.chunk("", map[string]any{"sessionUpdate": "user_message_chunk", "content": text(s)}, id)}
 }
 
 // result ends a turn: the context's use, then the answer to every prompt Claude Code took (a prompt sent mid-turn

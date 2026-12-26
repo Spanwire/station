@@ -144,7 +144,9 @@ type Driver struct {
 	listed     map[string]bool               // sessions a snapshot that reached Spanwire listed (AwaitListing)
 	queued     int64                         // the count of queued entries
 	resuming   sync.Map                      // session id → *sync.Mutex: one resume at a time per session
-	claiming   map[string]bool               // agent names a start is taking (ADR 0024: one name, one running session)
+	// compactions are the ids the finished compactions had live, by session (compaction.go)
+	compactions map[string]map[compactFacts]string
+	claiming    map[string]bool // agent names a start is taking (ADR 0024: one name, one running session)
 
 	offerMu sync.Mutex
 	offer   offerCache // the snapshot's offer, read again after OfferEvery
@@ -195,16 +197,18 @@ type live struct {
 	requests  map[string]*openRequest       // open agent requests by id
 	setModes  map[string]string             // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
 	subs      map[string]wire.Subagent      // running subagents
-	usage     *wire.Usage
-	retry     *wire.Retry // the model request retry the agent reports (#142); nil when it is not retrying
-	mode      string
-	model     *string
-	status    string
-	since     time.Time
-	active    time.Time // the last message either way, or change of status: the idle stop counts from here
-	closing   bool
-	why       string        // why the station stopped it, when it did on its own
-	gone      chan struct{} // closed once its end is handled
+	// compacting is the id of the compaction step the agent has open, "" for none (compaction.go).
+	compacting string
+	usage      *wire.Usage
+	retry      *wire.Retry // the model request retry the agent reports (#142); nil when it is not retrying
+	mode       string
+	model      *string
+	status     string
+	since      time.Time
+	active     time.Time // the last message either way, or change of status: the idle stop counts from here
+	closing    bool
+	why        string        // why the station stopped it, when it did on its own
+	gone       chan struct{} // closed once its end is handled
 }
 
 type openRequest struct {
@@ -219,11 +223,16 @@ type openRequest struct {
 // processes and across the station's sessions: on the hub's wire the station is one ACP agent (protocol 12), and an
 // answer finds its session by the id alone (SessionOfID).
 func genID(sessionID string, gen int64, id json.RawMessage) json.RawMessage {
+	return json.RawMessage(strconv.Quote(sessionID + ":" + strconv.FormatInt(gen, 10) + ":" + idText(id)))
+}
+
+// idText is a JSON-RPC id as text: a string's text, a number's digits.
+func idText(id json.RawMessage) string {
 	var s string
 	if json.Unmarshal(id, &s) != nil {
-		s = acp.IDKey(id)
+		return acp.IDKey(id)
 	}
-	return json.RawMessage(strconv.Quote(sessionID + ":" + strconv.FormatInt(gen, 10) + ":" + s))
+	return s
 }
 
 // SessionOfID is the session an answer's id names, as genID made it; "" for an id genID didn't make.
@@ -262,7 +271,7 @@ func New(o Options) *Driver {
 	if o.AddFolder == "" {
 		o.AddFolder = "station folder add"
 	}
-	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, left: map[string][]*waiting.Prompt{},
+	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, left: map[string][]*waiting.Prompt{}, compactions: map[string]map[compactFacts]string{},
 		next: o.Now().UnixMilli(), // its prompts' ids differ from those before a restart, which may still wait (ADR 0044)
 		kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
 	d.set = d.loadSettings()

@@ -32,7 +32,7 @@ type History func(ctx context.Context, sessionID, folder string, before *string,
 // more than the page.
 func TranscriptHistory(configDir string) History {
 	return LineHistory(func(sessionID, folder string) string { return claude.FindTranscript(configDir, folder, sessionID) },
-		func(data []byte) int { return len(entriesOf(data)) },
+		countEntries,
 		func(sessionID string) func([]byte) []wire.HistoryEntry {
 			tr := NewTranslator(sessionID)
 			tr.History = true
@@ -67,6 +67,13 @@ func LineHistory(path func(sessionID, folder string) string, count func([]byte) 
 			return page, err
 		}
 		tr := translator(sessionID)
+		boundary, err := boundaryBefore(ctx, f, oldest)
+		if err != nil {
+			return page, err
+		}
+		if boundary != nil {
+			tr(boundary)
+		}
 		for i := len(lines) - 1; i >= 0; i-- {
 			page.Entries = append(page.Entries, tr(lines[i])...)
 		}
@@ -119,24 +126,71 @@ func readPage(ctx context.Context, f *os.File, before *string, limit int, count 
 	return lines, oldest, ctx.Err()
 }
 
-// entriesOf is a cheap guess whether a line yields entries, to count a page while reading backwards.
-func entriesOf(data []byte) []struct{} {
-	var l struct {
-		Type        string `json:"type"`
-		IsSidechain bool   `json:"isSidechain"`
+// A message a compaction kept comes again shortly after the compaction's boundary: a page that starts between the two
+// must know the boundary. It is looked for in at most contextLines and about contextBytes before the page.
+const (
+	contextLines = 100
+	contextBytes = 1 << 20
+)
+
+// boundaryBefore is the last compaction's boundary shortly before the offset end, nil for none. Only a line that holds
+// its name is parsed, so a page costs no more than its own lines.
+func boundaryBefore(ctx context.Context, f *os.File, end int64) ([]byte, error) {
+	var boundary []byte
+	n, size := 0, 0
+	err := linesBackward(f, end, func(_ int64, data []byte) bool {
+		if isBoundary(data) {
+			boundary = bytes.Clone(data)
+			return false
+		}
+		n++
+		size += len(data)
+		return ctx.Err() == nil && n < contextLines && size < contextBytes
+	})
+	return boundary, errors.Join(err, ctx.Err())
+}
+
+// isBoundary reports whether the line is a compaction's boundary, and not one that only speaks of it.
+func isBoundary(data []byte) bool {
+	var l historyLine
+	return bytes.Contains(data, []byte(`"compact_boundary"`)) && json.Unmarshal(data, &l) == nil && l.Type == "system" && l.Subtype == "compact_boundary"
+}
+
+// historyLine is what tells whether a transcript line may yield entries.
+type historyLine struct {
+	Type        string      `json:"type"`
+	Subtype     string      `json:"subtype"`
+	Timestamp   string      `json:"timestamp"`
+	IsSidechain bool        `json:"isSidechain"`
+	IsSummary   bool        `json:"isCompactSummary"`
+	Attachment  *attachment `json:"attachment"`
+}
+
+// shown reports whether the line is one the history shows: a message, a prompt taken mid-turn or a compaction.
+func (l historyLine) shown() bool {
+	switch l.Type {
+	case "user", "assistant":
+		return !l.IsSummary
+	case "attachment":
+		return l.Attachment.byPerson()
+	case "system":
+		return l.Subtype == "compact_boundary"
 	}
-	if json.Unmarshal(data, &l) != nil || l.IsSidechain || (l.Type != "user" && l.Type != "assistant") {
-		return nil
+	return false
+}
+
+// countEntries is a cheap guess how many entries a line yields, to count a page while reading backwards.
+func countEntries(data []byte) int {
+	var l historyLine
+	if json.Unmarshal(data, &l) != nil || l.IsSidechain || !l.shown() {
+		return 0
 	}
-	return []struct{}{{}}
+	return 1
 }
 
 func translate(tr *Translator, data []byte) []wire.HistoryEntry {
-	var l struct {
-		Type      string `json:"type"`
-		Timestamp string `json:"timestamp"`
-	}
-	if json.Unmarshal(data, &l) != nil || (l.Type != "user" && l.Type != "assistant") {
+	var l historyLine
+	if json.Unmarshal(data, &l) != nil || !l.shown() {
 		return nil
 	}
 	msgs, _, err := tr.ToACP(data)
