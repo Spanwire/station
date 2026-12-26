@@ -55,12 +55,17 @@ func TestOpenCodeSessionID(t *testing.T) {
 	if err := s.Send(ctx, sm); err != nil {
 		t.Fatal(err)
 	}
-	for it := range s.Messages() {
+	// Both answers, not only the prompt's: the agent may not have read the second request yet when it answers the first.
+	for open := 2; open > 0; {
+		it, ok := <-s.Messages()
+		if !ok {
+			t.Fatal("the session ended with an answer missing")
+		}
 		if strings.Contains(string(it.Message.Params), openCodeID) {
 			t.Fatalf("the agent's id reached the station's side: %s", it.Message.Params)
 		}
-		if it.Message.IsResponse() && acp.IDKey(it.Message.ID) == acp.IDKey(json.RawMessage(`"p1"`)) {
-			break
+		if it.Message.IsResponse() {
+			open--
 		}
 	}
 	closeSession(t, s)
