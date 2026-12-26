@@ -138,19 +138,19 @@ func compact(raw json.RawMessage) string {
 }
 
 // SetOpenCode sets and removes OpenCode with its commands, next to Qwen Code, and refuses a command that is chained
-// or a wildcard; the key never shows in Redacted.
+// or a wildcard, and a web search provider that isn't an id; the key never shows in Redacted.
 func TestSetOpenCode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := Save(path, Config{URL: "https://spanwire.example", Token: "sta_abcdefgh12345678", StartDir: "/home/you", QwenCode: &qwen}); err != nil {
 		t.Fatal(err)
 	}
 	o := OpenCode{QwenCode: QwenCode{Command: "/opt/opencode/opencode", BaseURL: "http://127.0.0.1:8090/v1", Model: "qwen4-35b-a3b", APIKey: "sk-1"},
-		AllowCommands: []string{"make check", "just test"}, Images: true}
+		AllowCommands: []string{"make check", "just test"}, Images: true, WebSearch: "exa"}
 	if err := SetOpenCode(path, "/home/you", &o); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load(path, "/home/you")
-	if err != nil || c.OpenCode == nil || c.OpenCode.Model != o.Model || len(c.OpenCode.AllowCommands) != 2 || !c.OpenCode.Images || c.QwenCode == nil {
+	if err != nil || c.OpenCode == nil || c.OpenCode.Model != o.Model || len(c.OpenCode.AllowCommands) != 2 || !c.OpenCode.Images || c.OpenCode.WebSearch != "exa" || c.QwenCode == nil {
 		t.Fatalf("%v %+v", err, c.OpenCode)
 	}
 	if r := c.Redacted(); r.OpenCode.APIKey != "…" || c.OpenCode.APIKey != "sk-1" {
@@ -161,6 +161,13 @@ func TestSetOpenCode(t *testing.T) {
 		w.AllowCommands = []string{bad}
 		if err := SetOpenCode(path, "/home/you", &w); err == nil {
 			t.Errorf("%q accepted", bad)
+		}
+	}
+	for _, bad := range []string{"Exa", "exa search", "exa_search", "exa!", strings.Repeat("a", 41)} {
+		w := o
+		w.WebSearch = bad
+		if err := SetOpenCode(path, "/home/you", &w); err == nil || !strings.Contains(err.Error(), "openCode.webSearch") {
+			t.Errorf("webSearch %q: %v", bad, err)
 		}
 	}
 	w := o

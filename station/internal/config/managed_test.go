@@ -77,6 +77,24 @@ func TestManagedOpenCodeImages(t *testing.T) {
 	}
 }
 
+// The file's OpenCode, webSearch and all, replaces the configuration's; webSearch names a provider only, and a bad
+// one is refused with the file (#160).
+func TestManagedOpenCodeWebSearch(t *testing.T) {
+	a, err := ReadManaged(managedFixture(t, strings.Replace(managedOpenCode, `"model":"m1"`, `"model":"m1","webSearch":"exa"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := Config{OpenCode: &OpenCode{QwenCode: qwen, WebSearch: "brave"}}
+	if c := own.WithManaged(a); c.OpenCode == nil || c.OpenCode.WebSearch != "exa" || c.OpenCode.Images {
+		t.Fatalf("%+v", c.OpenCode)
+	}
+	for _, bad := range []string{`"Exa"`, `"exa search"`, `"exa_search"`, `"exa!"`, `"` + strings.Repeat("a", 41) + `"`} {
+		if _, err := ReadManaged(managedFixture(t, strings.Replace(managedOpenCode, `"model":"m1"`, `"model":"m1","webSearch":`+bad, 1))); err == nil {
+			t.Errorf("webSearch %s accepted", bad)
+		}
+	}
+}
+
 // What anyone but root could have written, itself or by a folder above it, is refused; so is a setting that doesn't
 // hold. No refusal shows the key.
 func TestManagedRefused(t *testing.T) {

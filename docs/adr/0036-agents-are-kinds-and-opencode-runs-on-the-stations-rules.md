@@ -41,6 +41,7 @@ The wire stays as it is (protocol 13). A mode that never asks is named `bypassPe
 
 - Its command and model server are set on the machine only, as Qwen Code's are (ADR 0035, V13). Spanwire names the agent, never a command or an address.
 - The station starts `opencode acp` with its config in `OPENCODE_CONFIG_CONTENT`, the project's config off, and its config, data and state folders in the station's data folder. OpenCode's free cloud models, auto update and the models.dev fetch are off. One process per session.
+- Web search is off unless the machine's owner turns it on: the station tells OpenCode `websearch: false`, so its agents search the web nowhere. `openCode.webSearch` (`station agent opencode --web-search <id>`, or the administrator's file) names the provider they search through, an id such as `exa`. It is off by default because a search sends the agent's words to an outside service, and only the owner decides that (#160).
 - The model is the station's (`StationModel`). A switch to another model, the Ollama ones it found by itself included, is refused.
 - Its modes are OpenCode agents the station defines. Its own agents (build, plan, general, explore) are hidden, so no subagent runs on rules of its own. The station's rules for all: everything asks but reading, `execute` is denied, and `spanwire_*` runs without asking.
   - `ask`: everything asks but reading.

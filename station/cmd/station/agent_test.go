@@ -153,7 +153,8 @@ func TestAgentCommands(t *testing.T) {
 }
 
 // station agent opencode asks the person once, naming the commands it lets run, and writes the setting with the key
-// from STATION_OPENCODE_API_KEY only; list shows it without the key; --off removes it; qwen-code takes no commands.
+// from STATION_OPENCODE_API_KEY only; list shows it without the key; --off removes it; qwen-code takes no commands,
+// nor --web-search, which names a web search provider only when the owner wants search (off by default).
 func TestAgentOpenCode(t *testing.T) {
 	folderHome(t)
 	oc := filepath.Join(t.TempDir(), "opencode")
@@ -196,6 +197,18 @@ func TestAgentOpenCode(t *testing.T) {
 	}
 	if _, err := runAgent("qwen-code", "--name", "work", "--url", "http://h/v1", "--model", "m", "--images"); err == nil || !strings.Contains(err.Error(), "--images") {
 		t.Fatalf("qwen-code took --images: %v", err)
+	}
+	if _, err := runAgent("opencode", "--name", "work", "--url", "http://127.0.0.1:8090/v1", "--model", "m", "--command", oc, "--images", "--web-search", "exa"); err != nil || cfgOf().WebSearch != "exa" || !cfgOf().Images {
+		t.Fatalf("--web-search: %v %+v", err, cfgOf())
+	}
+	if out, _ := runAgent("list", "--name", "work"); !strings.Contains(out, "\tm\t\timages\tweb search exa\n") {
+		t.Fatalf("list with web search: %s", out)
+	}
+	if _, err := runAgent("opencode", "--name", "work", "--url", "http://127.0.0.1:8090/v1", "--model", "m", "--command", oc, "--web-search", "Exa"); err == nil || !strings.Contains(err.Error(), "openCode.webSearch") {
+		t.Fatalf("--web-search Exa accepted: %v", err)
+	}
+	if _, err := runAgent("qwen-code", "--name", "work", "--url", "http://h/v1", "--model", "m", "--web-search", "exa"); err == nil || !strings.Contains(err.Error(), "--web-search") {
+		t.Fatalf("qwen-code took --web-search: %v", err)
 	}
 	if out, err := runAgent("opencode", "--name", "work", "--off"); err != nil || !strings.Contains(out, "removed OpenCode") || cfgOf() != nil {
 		t.Fatalf("off: %v %s", err, out)
