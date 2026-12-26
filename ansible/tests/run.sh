@@ -72,11 +72,11 @@ else
 fi
 
 printf '%s\n' '{"station_url": "https://spanwire.invalid", "station_name": "builder"}' > "$work/none.json"
-newer= # what only a station newer than the released one knows
-[ -z "${STATION:-}" ] || newer=', "station_working_copies": "keep"'
+newer= images= # what only a station newer than the released one knows
+[ -z "${STATION:-}" ] || newer=', "station_working_copies": "keep"' images=', "images": true'
 cat > "$work/set.json" << JSON
 {"station_url": "https://spanwire.invalid", "station_name": "builder", "station_token": "$token", "station_folders": ["$folder"],
- "station_opencode": {"command": "/usr/local/bin/opencode", "baseUrl": "http://127.0.0.1:8090/v1", "model": "m", "apiKey": "$key"},
+ "station_opencode": {"command": "/usr/local/bin/opencode", "baseUrl": "http://127.0.0.1:8090/v1", "model": "m", "apiKey": "$key"$images},
  "station_tasks": {"at_once": 1, "hours": "19:00-07:00"}, "station_updates": false$newer}
 JSON
 sed 's/"at_once": 1/"at_once": 2/' "$work/set.json" > "$work/changed.json"

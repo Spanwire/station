@@ -56,7 +56,7 @@ func logManaged(name string, log *slog.Logger) {
 		log.Info("Qwen Code is set by the administrator's file", "file", path, "command", q.Command, "server", q.BaseURL, "model", q.Model)
 	}
 	if o := a.OpenCode; o != nil {
-		log.Info("OpenCode is set by the administrator's file", "file", path, "command", o.Command, "server", o.BaseURL, "model", o.Model, "allow_commands", o.AllowCommands)
+		log.Info("OpenCode is set by the administrator's file", "file", path, "command", o.Command, "server", o.BaseURL, "model", o.Model, "allow_commands", o.AllowCommands, "images", o.Images)
 	}
 }
 

@@ -39,21 +39,21 @@ If the station is registered at another address than `station_url`, the role sto
 
 ## Variables
 
-| Variable                 | Default                                | What it is                                                                                                               |
-| ------------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `station_url`            | required                               | Spanwire's address.                                                                                                      |
-| `station_name`           | the host's short name in the inventory | The station's name on the machine: up to 32 lowercase letters, digits and dashes.                                        |
-| `station_token`          | –                                      | The token of a new station. Belongs in a vault.                                                                          |
-| `station_folders`        | –                                      | All the folders sessions may work in; the first is where they start. A new station needs one.                            |
-| `station_opencode`       | –                                      | OpenCode: `command`, `baseUrl`, `model`, and if needed `apiKey` and `allowCommands`.                                     |
-| `station_qwen_code`      | –                                      | Qwen Code: `command`, `baseUrl`, `model`, and if needed `apiKey`.                                                        |
-| `station_tasks`          | –                                      | Limits on the tasks Spanwire hands out: `at_once`, `hours`.                                                              |
-| `station_wake_on_lan`    | –                                      | `false` keeps the machine's network from Spanwire.                                                                       |
-| `station_updates`        | –                                      | `false` keeps Spanwire from asking the station to update itself.                                                         |
-| `station_working_copies` | –                                      | `"off"`, `keep` or `clean`: what may be removed of finished sessions' working copies. Needs a station newer than 0.22.0. |
-| `station_package_state`  | `present`                              | `latest` also updates an installed station.                                                                              |
-| `station_claude`         | `claude`                               | The Claude Code command of a new station.                                                                                |
-| `station_path`           | `[]`                                   | Folders ahead of the new station's `PATH`, such as that of a Node.js from a version manager.                             |
+| Variable                 | Default                                | What it is                                                                                                                                                       |
+| ------------------------ | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `station_url`            | required                               | Spanwire's address.                                                                                                                                              |
+| `station_name`           | the host's short name in the inventory | The station's name on the machine: up to 32 lowercase letters, digits and dashes.                                                                                |
+| `station_token`          | –                                      | The token of a new station. Belongs in a vault.                                                                                                                  |
+| `station_folders`        | –                                      | All the folders sessions may work in; the first is where they start. A new station needs one.                                                                    |
+| `station_opencode`       | –                                      | OpenCode: `command`, `baseUrl`, `model`, and if needed `apiKey`, `allowCommands` and `images: true` (the model takes images; needs a station newer than 0.22.0). |
+| `station_qwen_code`      | –                                      | Qwen Code: `command`, `baseUrl`, `model`, and if needed `apiKey`.                                                                                                |
+| `station_tasks`          | –                                      | Limits on the tasks Spanwire hands out: `at_once`, `hours`.                                                                                                      |
+| `station_wake_on_lan`    | –                                      | `false` keeps the machine's network from Spanwire.                                                                                                               |
+| `station_updates`        | –                                      | `false` keeps Spanwire from asking the station to update itself.                                                                                                 |
+| `station_working_copies` | –                                      | `"off"`, `keep` or `clean`: what may be removed of finished sessions' working copies. Needs a station newer than 0.22.0.                                         |
+| `station_package_state`  | `present`                              | `latest` also updates an installed station.                                                                                                                      |
+| `station_claude`         | `claude`                               | The Claude Code command of a new station.                                                                                                                        |
+| `station_path`           | `[]`                                   | Folders ahead of the new station's `PATH`, such as that of a Node.js from a version manager.                                                                     |
 
 The types and every field are in [`meta/argument_specs.yml`](meta/argument_specs.yml); `ansible-doc -t role spanwire.station.station` shows them.
 

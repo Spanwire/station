@@ -43,6 +43,8 @@ type Config struct {
 	// (OpenCode's "mode", ADR 0036); Modes are then the modes the station gives it.
 	ModeOption string
 	Modes      []string
+	// TextOnly: the agent's model takes no images, whatever the agent says in initialize (ADR 0040).
+	TextOnly bool
 	// Relay, on a station that approves what its sessions send (ADR 0024), keeps a session's token and gives the
 	// session a stdio server in place of Spanwire's; the session's id is bound to it once known, and it is released
 	// when the session ends. Nil: the session reaches Spanwire itself.

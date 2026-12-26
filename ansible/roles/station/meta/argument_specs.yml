@@ -53,6 +53,9 @@ argument_specs:
             type: list
             elements: str
             description: Commands that run without asking besides the station's own list, e.g. V(make check).
+          images:
+            type: bool
+            description: Whether the model takes images. Left out, OpenCode is told that it takes text only. Needs a station newer than 0.22.0.
       station_qwen_code:
         type: dict
         description: Qwen Code with a model server. The role does not install Qwen Code.

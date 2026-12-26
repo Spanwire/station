@@ -216,7 +216,7 @@ func TestInstallAgainKeepsAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := openCodeAt("own")
-	o.AllowCommands = []string{"make check"}
+	o.AllowCommands, o.Images = []string{"make check"}, true
 	if err := config.SetOpenCode(f.cfgPath, os.Getenv("HOME"), o); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestInstallAgainKeepsAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(f.cfgPath, os.Getenv("HOME"))
-	if err != nil || cfg.OpenCode == nil || cfg.OpenCode.QwenCode != o.QwenCode || len(cfg.OpenCode.AllowCommands) != 1 || strings.Contains(out.String(), "not kept") {
+	if err != nil || cfg.OpenCode == nil || cfg.OpenCode.QwenCode != o.QwenCode || len(cfg.OpenCode.AllowCommands) != 1 || !cfg.OpenCode.Images || strings.Contains(out.String(), "not kept") {
 		t.Fatalf("%v %+v\n%s", err, cfg.OpenCode, out.String())
 	}
 	if err := os.WriteFile(f.cfgPath, []byte("{"), 0o600); err != nil {

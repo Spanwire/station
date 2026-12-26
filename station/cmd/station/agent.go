@@ -43,7 +43,7 @@ var errAgentInSession = errors.New("agent can't run inside a session the station
 //	station agent list
 //	station agent qwen-code --url <model server> --model <model> [--command <qwen>]   (the key in QWEN_CODE_API_KEY)
 //	station agent qwen-code --off
-//	station agent opencode --url <model server> --model <model> [--command <opencode>] [--allow-command "<command>"]…   (the key in STATION_OPENCODE_API_KEY)
+//	station agent opencode --url <model server> --model <model> [--command <opencode>] [--allow-command "<command>"]… [--images]   (the key in STATION_OPENCODE_API_KEY)
 //	station agent opencode --off
 func agentCmd(args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -59,6 +59,7 @@ func agentCmd(args []string, out io.Writer) error {
 	off := fs.Bool("off", false, "remove the agent: new sessions can no longer run it")
 	var allow commandList
 	fs.Var(&allow, "allow-command", "opencode: a command that runs without asking in the work mode, with any arguments (repeat it)")
+	images := fs.Bool("images", false, "opencode: the model takes images; without it OpenCode is told that it takes text only")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return fmt.Errorf("agent %s: %w", sub, err)
@@ -86,9 +87,11 @@ func agentCmd(args []string, out io.Writer) error {
 	case sub == "opencode" && *off:
 		return removeOpenCode(*name, *cfgPath, out)
 	case sub == "opencode":
-		return setOpenCode(*name, *cfgPath, *command, *url, *model, allow, out)
+		return setOpenCode(*name, *cfgPath, *command, *url, *model, allow, *images, out)
 	case len(allow) > 0:
 		return errors.New("agent qwen-code takes no --allow-command")
+	case *images:
+		return errors.New("agent qwen-code takes no --images")
 	case *off:
 		return removeQwen(*name, *cfgPath, out)
 	}
@@ -117,13 +120,13 @@ func removeOpenCode(name, cfgPath string, out io.Writer) error {
 }
 
 // setOpenCode sets OpenCode up in the configuration at cfgPath, with the commands its work mode may run without
-// asking, once the person at the machine confirmed it.
-func setOpenCode(name, cfgPath, command, url, model string, allow []string, out io.Writer) error {
+// asking and whether its model takes images, once the person at the machine confirmed it.
+func setOpenCode(name, cfgPath, command, url, model string, allow []string, images bool, out io.Writer) error {
 	s, err := modelAgentSetting("opencode", command, url, model, os.Getenv(OpenCodeKeyEnv), exec.LookPath)
 	if err != nil {
 		return err
 	}
-	o := &config.OpenCode{QwenCode: *s, AllowCommands: allow}
+	o := &config.OpenCode{QwenCode: *s, AllowCommands: allow, Images: images}
 	if err := o.Check(); err != nil {
 		return err
 	}
@@ -224,7 +227,11 @@ func listAgents(name, cfgPath string, out io.Writer) error {
 		}
 	}
 	if o := cfg.OpenCode; o != nil {
-		fmt.Fprintf(out, "opencode\t%s\t%s\t%s\t%s\n", o.Command, o.BaseURL, o.Model, strings.Join(o.AllowCommands, ", "))
+		images := ""
+		if o.Images {
+			images = "\timages"
+		}
+		fmt.Fprintf(out, "opencode\t%s\t%s\t%s\t%s%s\n", o.Command, o.BaseURL, o.Model, strings.Join(o.AllowCommands, ", "), images)
 	}
 	return managedErr
 }
