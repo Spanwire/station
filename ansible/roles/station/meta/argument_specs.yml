@@ -58,7 +58,9 @@ argument_specs:
             description: Whether the model takes images. Left out, OpenCode is told that it takes text only. Needs a station newer than 0.22.0.
           webSearch:
             type: str
-            description: The provider OpenCode searches the web through, an id such as V(exa). Off by default, since it sends the agent's words to an outside service. Needs a station newer than 0.22.0.
+            description:
+              - The provider OpenCode searches the web through, an id such as V(exa). Needs a station newer than 0.22.0.
+              - Off by default, since it sends the agent's words to an outside service.
       station_qwen_code:
         type: dict
         description: Qwen Code with a model server. The role does not install Qwen Code.
