@@ -213,8 +213,7 @@ func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, re
 		rel.release()
 		return nil, err
 	}
-	s := newSessionEnding(proc, key, id, rel.release)
-	s.claude, s.modeOption = r.claude(), r.cfg.ModeOption
+	s := r.newSession(proc, key, id, rel.release)
 	err = s.initialize(ctx, r.cfg.Version)
 	if err == nil {
 		err = handshake(s)
@@ -263,8 +262,7 @@ func (r *runner) Attach(ctx context.Context, procKey, sessionID string, afterSeq
 	if err != nil {
 		return nil, err
 	}
-	s := newSession(proc, procKey, sessionID)
-	s.claude, s.modeOption = r.claude(), r.cfg.ModeOption
+	s := r.newSession(proc, procKey, sessionID, nil)
 	if r.cfg.ModeOption != "" {
 		s.setID(sessionID, r.optionModes(nil))
 	}

@@ -92,6 +92,20 @@ func TestOpenCodeSessionID(t *testing.T) {
 	}
 }
 
+// What an agent says under an id that isn't a UUID tells the station the agent's id of the session, but not with
+// Claude Code, where it is a subagent's: a session taken over while one runs keeps its own (#144).
+func TestLearnsOnlyAnotherAgentsID(t *testing.T) {
+	id := agent.NewSessionID()
+	m, _ := acp.NewNotification(agent.MethodUpdate, map[string]string{"sessionId": "a94f399bd0a028285"})
+	for claude, want := range map[bool]string{true: id, false: "a94f399bd0a028285"} {
+		s := &session{claude: claude, id: id}
+		s.learnID(m)
+		if got := s.agentSID(); got != want {
+			t.Errorf("claude %v: prompts go to %s, want %s", claude, got, want)
+		}
+	}
+}
+
 func TestAgentSessionIDs(t *testing.T) {
 	for id, ok := range map[string]bool{openCodeID: true, "abc_DEF-12345678": true, "-rf-12345678": false, "../../etc": false, "short": false, "a b c d e f g h": false} {
 		if agent.ValidAgentSessionID(id) != ok {
