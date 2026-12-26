@@ -11,6 +11,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
 	"github.com/Spanwire/station/station/internal/agent/record"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/agent/waiting"
 	"github.com/Spanwire/station/station/internal/approval"
 	"github.com/Spanwire/station/station/internal/appstop"
 	"github.com/Spanwire/station/station/internal/claude"
@@ -74,6 +75,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason, Models: agentModels(cfg),
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Histories: map[string]streamjson.History{agent.QwenCode: acprunner.QwenHistory(cfg.Home)}, Spawner: sp,
 		Records:    &record.Store{Dir: filepath.Join(cfg.DataDir, "history"), Log: log},
+		Waiting:    &waiting.Store{Dir: filepath.Join(cfg.DataDir, "waiting"), Log: log},
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
 		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,

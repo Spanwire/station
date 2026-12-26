@@ -82,7 +82,10 @@ func (d *Driver) Stop(ctx context.Context, sessionID string) error {
 	}
 	d.mu.Unlock()
 	if l == nil {
-		return nil
+		if l = d.dropLeft(sessionID, cancelled); l == nil {
+			return nil
+		}
+		return d.Stop(ctx, sessionID) // resumed meanwhile for the prompts that waited
 	}
 	err := l.sess.Close(ctx)
 	select {
@@ -145,6 +148,7 @@ func (d *Driver) Remove(ctx context.Context, sessionID string) error {
 	if err := d.o.Records.Remove(sessionID); err != nil {
 		d.o.Log.Error("driven session removed: its history is left", "session", sessionID, "error", err)
 	}
+	d.o.Waiting.Clear(sessionID)
 	d.o.Changed()
 	return nil
 }

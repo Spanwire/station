@@ -80,6 +80,9 @@ type Server struct {
 	last      *wire.Snapshot // the last one
 	waits     map[string]*waiter
 	nextWait  int64
+	// run tells this door's request ids from those of the station's earlier runs, whose answers may still come: a prompt
+	// can wait over a restart (ADR 0044).
+	run string
 }
 
 type conn struct {

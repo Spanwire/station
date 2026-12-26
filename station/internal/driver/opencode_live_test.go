@@ -18,6 +18,7 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/record"
+	"github.com/Spanwire/station/station/internal/agent/waiting"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -73,6 +74,12 @@ func openCodeLive(t *testing.T) (command, url, model string) {
 // station that restarted. The home holds an OpenCode configuration and Claude Code files that allow everything.
 func startOpenCodeDriver(t *testing.T, base string, mcp *fakeMCP) *liveQwen {
 	t.Helper()
+	return startOpenCodeDriverOn(t, base, mcp, agent.Direct())
+}
+
+// startOpenCodeDriverOn is startOpenCodeDriver with its processes held by spawner, which a second driver can take over.
+func startOpenCodeDriverOn(t *testing.T, base string, mcp *fakeMCP, spawner agent.Spawner) *liveQwen {
+	t.Helper()
 	command, url, model := openCodeLive(t)
 	root := filepath.Join(base, "work")
 	home := filepath.Join(base, "home")
@@ -87,11 +94,12 @@ func startOpenCodeDriver(t *testing.T, base string, mcp *fakeMCP) *liveQwen {
 	if err := CheckOpenCode(context.Background(), run.Exec{}, *o); err != nil {
 		t.Fatal(err)
 	}
-	agents, _, _ := Agents(RunnerConfig{Roots: []string{root}, Version: "live", OpenCode: o}, agent.Direct())
+	agents, _, _ := Agents(RunnerConfig{Roots: []string{root}, Version: "live", OpenCode: o}, spawner)
 	post := &poster{}
 	d := New(Options{Registry: &agent.Registry{Path: filepath.Join(base, "sessions.json")}, Agents: agents, Models: map[string]string{agent.OpenCode: OpenCodeModel(model)},
-		Runner: RunnerStreamJSON, Roots: []string{root}, AllowHTTP: true, Spawner: agent.Direct(), Post: post, Tokens: &tokens{url: mcp.url()},
-		Records: &record.Store{Dir: filepath.Join(base, "history"), Log: slog.Default()}})
+		Runner: RunnerStreamJSON, Roots: []string{root}, AllowHTTP: true, Spawner: spawner, Post: post, Tokens: &tokens{url: mcp.url()},
+		Records: &record.Store{Dir: filepath.Join(base, "history"), Log: slog.Default()},
+		Waiting: &waiting.Store{Dir: filepath.Join(base, "waiting"), Log: slog.Default()}})
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &liveQwen{t: t, d: d, post: post, mcp: mcp, root: root, base: base, cancel: cancel, done: make(chan struct{})}
 	go func() {

@@ -45,7 +45,7 @@ func (d *Driver) Deliver(ctx context.Context, sessionID string, raw json.RawMess
 // returns takes the prompt; a mode or model is kept for the resume (kept); a cancel has nothing to cancel.
 func (d *Driver) sendStopped(ctx context.Context, e agent.Entry, m acp.Message) (*live, bool, error) {
 	if m.Method == agent.MethodCancel {
-		return nil, false, nil
+		return d.dropLeft(e.SessionID, cancelled), false, nil // a session being resumed for its waiting prompts takes it
 	}
 	if endsSession(m, e.SessionID) {
 		return nil, false, fmt.Errorf("%w: the session is stopped already", agent.ErrRefused)
@@ -123,6 +123,16 @@ func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.
 	if checked.IsResponse() {
 		afterFilter()
 		return d.answer(ctx, l, checked)
+	}
+	if l.oneAtATime() {
+		switch checked.Method {
+		case agent.MethodPrompt:
+			var p agent.PromptParams
+			_ = json.Unmarshal(checked.Params, &p)
+			return d.submit(sessionID, l, checked, p)
+		case agent.MethodCancel:
+			return d.cancel(ctx, l, checked)
+		}
 	}
 	d.note(sessionID, l, checked)
 	return l.sess.Send(ctx, checked)
@@ -231,6 +241,7 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 		return nil, err
 	}
 	again := d.takeUnanswered(e.SessionID)
+	posted := e.Seq
 	e, err = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
 		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey, e.LineSeq, e.Prompts = false, "", nil, sess.ProcKey(), 0, nil
 		e.ContinuesFrom = "" // Spanwire moved the agent over with this token
@@ -241,11 +252,16 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 		_ = sess.Close(ctx)
 		return nil, err
 	}
-	l := d.adopt(e, runner, sess)
+	l := d.newLive(e, runner, sess)
+	d.takeLeft(l, false, posted)
+	l.held = true
+	d.follow(l)
 	if len(again.Prompt) > 0 {
-		if err := d.prompt(ctx, l, again); err != nil {
-			return nil, err
-		}
+		err = d.prompt(ctx, l, again)
+	}
+	d.release(l)
+	if err != nil {
+		return nil, err
 	}
 	d.o.Changed()
 	return l, nil

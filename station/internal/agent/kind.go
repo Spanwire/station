@@ -18,6 +18,10 @@ type Kind struct {
 	Refused []string
 	// StationModel: the session runs the model the station's owner set on the machine, and no other.
 	StationModel bool
+	// QueuesPrompts: the agent takes a prompt while it works on another, and answers each. For one that doesn't, the
+	// station gives it one at a time and keeps the others (ADR 0044): OpenCode refuses a second prompt, and Qwen Code
+	// breaks off the turn that runs.
+	QueuesPrompts bool
 	// RemoteControl, Connectors: whether a session can have Remote Control, and a selection other than "all".
 	RemoteControl, Connectors bool
 }
@@ -42,7 +46,7 @@ const OpenCodeBypassMode = "yolo"
 // kinds are the agents the station knows how to run, Claude Code first. Whether a station offers one is its
 // configuration's matter (the driver's runners).
 var kinds = []Kind{
-	{ID: ClaudeCode, Name: "Claude Code", Modes: KnownModes, Bypass: []string{BypassMode}, RemoteControl: true, Connectors: true,
+	{ID: ClaudeCode, Name: "Claude Code", Modes: KnownModes, Bypass: []string{BypassMode}, QueuesPrompts: true, RemoteControl: true, Connectors: true,
 		ModeNames: map[string]string{"default": "Default", "acceptEdits": "Accept edits", "plan": "Plan", "auto": "Auto", "dontAsk": "Don't ask", BypassMode: "Bypass permissions"}},
 	// Qwen Code (ADR 0035): a start without a mode asks before every edit and command, whatever the station's
 	// defaultMode, since its auto ran rm -rf and curl unasked. Its "always allow in this project" and "always allow

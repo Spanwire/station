@@ -13,6 +13,9 @@ import (
 // halt cancels the session's turn and stops it, when it got where the station doesn't let it go.
 func (d *Driver) halt(id string, l *live) {
 	d.o.Log.Error("driven session stopped: it switched to a mode this station does not allow", "session", id, "mode", agent.BypassMode)
+	d.mu.Lock()
+	d.drop(l, cancelled)
+	d.mu.Unlock()
 	if cancel, err := acp.NewNotification(agent.MethodCancel, map[string]string{"sessionId": id}); err == nil {
 		_ = l.sess.Send(context.Background(), cancel)
 	}
@@ -42,7 +45,11 @@ func (d *Driver) ended(id string, l *live) {
 	l.rec.Close(false)
 	delete(d.live, id)
 	reason := endReason(l)
+	left := d.leave(l)
 	d.failPrompts(id, l, reason)
+	if left {
+		delete(d.unanswered, id) // the resume below goes on with the prompts that wait
+	}
 	seq, mode, model := l.seq, l.mode, l.model
 	d.mu.Unlock()
 	var origin, branch string
@@ -63,6 +70,9 @@ func (d *Driver) ended(id string, l *live) {
 	}
 	d.o.Log.Info("driven session stopped", "session", id, "reason", reason)
 	d.o.Changed()
+	if left {
+		go d.resumeLeft(id)
+	}
 }
 
 // endReason says why a session's process ended.
@@ -85,9 +95,7 @@ func (d *Driver) failPrompts(id string, l *live, reason string) {
 	var unanswered agent.PromptParams
 	for key, p := range l.prompts {
 		unanswered = p
-		if rid := json.RawMessage(key); !(acp.Message{ID: rid}).StationID() {
-			d.enqueue(id, l, acp.ErrorResponse(rid, acp.InternalError, "the agent stopped: "+reason))
-		}
+		d.answerSender(id, l, json.RawMessage(key), stoppedFor(reason))
 	}
 	if !l.closing && len(unanswered.Prompt) > 0 {
 		d.unanswered[id] = unanswered // in memory only: the prompt goes again when the session is resumed

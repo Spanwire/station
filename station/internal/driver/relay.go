@@ -59,7 +59,7 @@ func (d *Driver) handle(id string, l *live, it agent.Item) int64 {
 		return 0
 	}
 	if m.IsResponse() && m.StationID() { // the answer to the station's own prompt
-		delete(l.prompts, acp.IDKey(m.ID))
+		d.turnOver(l, m.ID)
 		d.status(l)
 		return 0
 	}
@@ -140,7 +140,7 @@ func (d *Driver) AskAgain() {
 func (d *Driver) askAgain(id string, l *live, r *openRequest) {
 	d.enqueue(id, l, r.msg)
 	// it counts in the seq kept, like a prompt's words
-	d.queue = append(d.queue, queued{n: d.count(), sessionID: id, mark: true, lineSeq: l.lineSeq, seqAt: l.seq, gen: l.gen, prompts: l.openPrompts()})
+	d.stands(l)
 }
 
 // keep adds a message to the session's replay ring, whose oldest go beyond KeepMessages and KeepBytes. With d.mu held.

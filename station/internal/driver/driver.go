@@ -19,6 +19,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/record"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/station/station/internal/agent/waiting"
 	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -92,6 +93,9 @@ type Options struct {
 	Histories map[string]streamjson.History
 	// Records keep the history of the sessions of every other agent (ADR 0041); nil: they show none.
 	Records *record.Store
+	// Waiting keeps the prompts an agent that takes one at a time hasn't answered yet, for a restart (ADR 0044); nil:
+	// in memory only.
+	Waiting *waiting.Store
 	Spawner agent.Spawner // for the processes' pids
 	// RunningAs says which Claude Code session the process pid (or one under it) runs as now, its name and whether
 	// Claude Code works on a turn; a zero Running when it can't tell. /clear changes the session (split, ADR 0015,
@@ -135,6 +139,7 @@ type Driver struct {
 	next  int64 // the driver's own request ids
 
 	unanswered map[string]agent.PromptParams // a prompt whose turn the process's end cut off, by session
+	left       map[string][]*waiting.Prompt  // the prompts a process that ended by itself left waiting, by session (ADR 0044)
 	ready      chan struct{}                 // the runner was chosen (UseRunner): take over the sessions that waited for it
 	listed     map[string]bool               // sessions a snapshot that reached Spanwire listed (AwaitListing)
 	queued     int64                         // the count of queued entries
@@ -170,6 +175,7 @@ type Running struct {
 
 // live is a session with a process.
 type live struct {
+	line
 	lostAgent bool   // taken over after a restart on a station that relays: its Spanwire server ended with the station
 	id        string // the session's id
 	other     bool   // runs another agent than Claude Code: Claude Code's session files say nothing of it (ADR 0035)
@@ -256,7 +262,9 @@ func New(o Options) *Driver {
 	if o.AddFolder == "" {
 		o.AddFolder = "station folder add"
 	}
-	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
+	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, left: map[string][]*waiting.Prompt{},
+		next: o.Now().UnixMilli(), // its prompts' ids differ from those before a restart, which may still wait (ADR 0044)
+		kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
 	d.set = d.loadSettings()
 	return d
 }

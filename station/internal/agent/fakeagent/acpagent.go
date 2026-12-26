@@ -30,6 +30,7 @@ type agent struct {
 	nextID  int
 	waiting map[string]chan json.RawMessage // our requests, by id
 	cancel  context.CancelFunc              // of the running turn
+	running bool                            // a turn runs
 	turns   sync.WaitGroup
 }
 
@@ -224,32 +225,57 @@ func (a *agent) prompt(id json.RawMessage, p params) {
 	text := strings.Join(parts, "\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
-	a.cancel = cancel
+	busy := a.running && a.script.OneAtATime
+	if !busy {
+		a.cancel, a.running = cancel, true
+	}
 	a.mu.Unlock()
+	if busy {
+		cancel()
+		a.fail(id, "Internal error: Session already has an active ACP prompt: "+a.session)
+		return
+	}
 	a.turns.Add(1)
 	go func() {
 		defer a.turns.Done()
 		defer cancel()
-		reason := a.turn(ctx, text)
+		reason, failed := a.turn(ctx, text)
+		a.mu.Lock()
+		a.running = false
+		a.mu.Unlock()
+		if failed != "" {
+			a.fail(id, failed)
+			return
+		}
 		a.respond(id, map[string]string{"stopReason": reason})
 	}()
 }
 
-func (a *agent) turn(ctx context.Context, text string) string {
+// fail answers a request with an internal error.
+func (a *agent) fail(id json.RawMessage, text string) {
+	e, _ := json.Marshal(map[string]any{"code": -32603, "message": text})
+	a.send(message{JSONRPC: "2.0", ID: id, Error: e})
+}
+
+// turn does the steps of a prompt; it returns the turn's stop reason, or the error it failed with.
+func (a *agent) turn(ctx context.Context, text string) (reason, failed string) {
 	steps, ok := a.script.Prompts[text]
 	if !ok {
 		steps = a.script.Default
 	}
 	if steps == nil {
 		a.say("echo: " + text)
-		return "end_turn"
+		return "end_turn", ""
 	}
 	for _, s := range steps {
+		if s.Fail != "" {
+			return "", s.Fail
+		}
 		if ctx.Err() != nil || !a.step(ctx, s) {
-			return "cancelled"
+			return "cancelled", ""
 		}
 	}
-	return "end_turn"
+	return "end_turn", ""
 }
 
 // step does one step of a turn; false when the turn was cancelled.

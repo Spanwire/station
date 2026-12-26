@@ -71,7 +71,7 @@ func (d *Driver) split(ctx context.Context, id string) (done bool, err error) {
 	defer d.splitMu.Unlock()
 	d.mu.Lock()
 	l := d.live[id]
-	idle := l != nil && !l.closing && len(l.prompts) == 0 && len(l.requests) == 0
+	idle := l != nil && !l.closing && !l.busy()
 	key := ""
 	if l != nil {
 		key = l.sess.ProcKey()

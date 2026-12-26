@@ -256,12 +256,22 @@ func (d *Driver) prompt(ctx context.Context, l *live, p agent.PromptParams) erro
 	if err != nil {
 		return err
 	}
+	if l.oneAtATime() {
+		return d.submit(p.SessionID, l, m, p)
+	}
 	d.sent(p.SessionID, l, m, p)
 	return l.sess.Send(ctx, m)
 }
 
 // adopt follows a session with a process.
 func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
+	l := d.newLive(e, a, sess)
+	d.follow(l)
+	return l
+}
+
+// newLive is a session with a process, not followed yet.
+func (d *Driver) newLive(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, kind: agent.ToolOf(e.Agent), sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), images: e.Images, prompts: map[string]agent.PromptParams{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now(), active: d.o.Now()}
 	for _, id := range e.Prompts { // open when the station stopped; what the agent answered meanwhile comes with its lines
@@ -270,14 +280,18 @@ func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 	if d.recorded(e.Agent) {
 		l.rec = d.o.Records.Open(e.SessionID, l.gen)
 	}
+	return l
+}
+
+// follow makes l the session's live one and relays what its agent says.
+func (d *Driver) follow(l *live) {
 	d.mu.Lock()
-	if old := d.live[e.SessionID]; old != nil {
+	if old := d.live[l.id]; old != nil {
 		old.closing = true
 	}
-	d.live[e.SessionID] = l
+	d.live[l.id] = l
 	d.mu.Unlock()
-	go d.pump(e.SessionID, l)
-	return l
+	go d.pump(l.id, l)
 }
 
 // Run takes over the sessions that were running when the station stopped, then posts batches and stops idle
@@ -348,9 +362,22 @@ func (d *Driver) recover(ctx context.Context) {
 	for _, e := range entries {
 		if d.recoverable(e) {
 			d.reattach(ctx, e)
+		} else if d.leftBehind(e) {
+			go d.resumeLeft(e.SessionID)
 		}
 	}
 	d.o.Changed()
+}
+
+// leftBehind is a session whose process ended by itself while prompts waited, and that the station didn't resume before
+// it stopped.
+func (d *Driver) leftBehind(e agent.Entry) bool {
+	if !e.Stopped {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.live[e.SessionID] == nil && len(d.leftOf(e.SessionID)) > 0
 }
 
 // recoverable is a session that ran when the station stopped and runs no more, whose runner is there.
@@ -375,7 +402,10 @@ func (d *Driver) reattach(ctx context.Context, e agent.Entry) {
 			if m, ok := sess.(agent.Mapped); ok && e.AgentSessionID != "" {
 				m.MapAgentSessionID(e.AgentSessionID)
 			}
-			l := d.adopt(e, runner, sess)
+			l := d.newLive(e, runner, sess)
+			d.takeLeft(l, true, e.Seq)
+			d.follow(l)
+			d.giveNext(l)
 			if d.o.RelayedAgents && e.Key != "" {
 				d.mu.Lock()
 				l.lostAgent = true
@@ -397,6 +427,7 @@ func (d *Driver) reattach(ctx context.Context, e agent.Entry) {
 		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey = true, reason, &at, ""
 	})
 	d.o.Log.Warn("driven session not resumed", "session", e.SessionID, "error", agent.Redact(err.Error()))
+	d.dropLeft(e.SessionID, stoppedFor(reason))
 }
 
 // detach lets the processes run on (a supervisor holds them) while the station stops.
