@@ -23,6 +23,8 @@ type Managed struct {
 	// An agent the file names replaces the configuration's.
 	QwenCode *QwenCode `json:"qwenCode"`
 	OpenCode *OpenCode `json:"openCode"`
+	// The limits on tasks the file names replace the configuration's, both of them.
+	Tasks *Tasks `json:"tasks"`
 }
 
 // managedFiles is where the administrator's files are: every folder from base down to a file, and the file, must be
@@ -85,7 +87,7 @@ func ReadManaged(path string) (Managed, error) {
 			return Managed{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	if err := (Config{QwenCode: a.QwenCode, OpenCode: a.OpenCode}).validateDriven(); err != nil {
+	if err := (Config{QwenCode: a.QwenCode, OpenCode: a.OpenCode, Tasks: a.Tasks}).validateDriven(); err != nil {
 		return Managed{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return a, nil
@@ -131,6 +133,9 @@ func (c Config) WithManaged(a Managed) Config {
 	}
 	if a.OpenCode != nil {
 		c.OpenCode = a.OpenCode
+	}
+	if a.Tasks != nil {
+		c.Tasks = a.Tasks
 	}
 	return c
 }

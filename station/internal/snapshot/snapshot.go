@@ -15,6 +15,7 @@ import (
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/clones"
 	"github.com/Spanwire/station/station/internal/proc"
+	"github.com/Spanwire/station/station/internal/room"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/state"
 	"github.com/Spanwire/station/station/internal/tmux"
@@ -36,6 +37,9 @@ type Builder struct {
 	// ADR 0038); nil: none, as on a station that isn't connected.
 	Load func() *wire.Load
 	Wait func(agent string) *wire.Wait
+	// Room says for each agent whether the station takes another task (Spanwire #490, ADR 0039); nil: none, as on a
+	// station that isn't connected.
+	Room *room.Judge
 
 	mu          sync.Mutex
 	agents      []claude.Agent
@@ -199,6 +203,9 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 	for _, name := range []string{wire.SourceAgents, wire.SourceSessions, wire.SourceTranscripts, wire.SourceTasks, wire.SourceGh, wire.SourceTmux} {
 		msg, bad := failed[name]
 		sources = append(sources, wire.Source{Name: name, OK: !bad, Error: msg})
+	}
+	if b.Room != nil && station.DrivenStation != nil {
+		b.Room.Fill(&station, sessions, now)
 	}
 	return wire.Snapshot{Station: station, Sessions: sessions, Leftovers: leftovers, Sources: sources, At: Timestamp(now)}
 }
@@ -385,7 +392,8 @@ func (b *Builder) transcript(path string, seen map[string]cachedTranscript) (cla
 }
 
 // Same reports whether two snapshots say the same, apart from when they were taken and how busy the machine and its
-// model servers are: those move all the time, and the 30 s snapshot carries them (ADR 0038). The station sends a
+// model servers are: those move all the time, and the 30 s snapshot carries them (ADR 0038). Whether there is room
+// for another task counts (ADR 0039), only not when it was worked out. The station sends a
 // snapshot on change only when this is false.
 func Same(a, b wire.Snapshot) bool {
 	a.At, b.At = "", ""
@@ -395,7 +403,7 @@ func Same(a, b wire.Snapshot) bool {
 	return errA == nil && errB == nil && bytes.Equal(x, y)
 }
 
-// withoutLoad is s without its load and its agents' waits. s's own agents are not changed.
+// withoutLoad is s without its load, its agents' waits and the times of their rooms. s's own agents are not changed.
 func withoutLoad(s wire.Snapshot) wire.Snapshot {
 	s.Station.Load = nil
 	if s.Station.DrivenStation == nil {
@@ -405,6 +413,11 @@ func withoutLoad(s wire.Snapshot) wire.Snapshot {
 	d.Agents = append([]wire.DrivenAgent(nil), d.Agents...)
 	for i := range d.Agents {
 		d.Agents[i].Wait = nil
+		if r := d.Agents[i].Room; r != nil {
+			timeless := *r
+			timeless.At = ""
+			d.Agents[i].Room = &timeless
+		}
 	}
 	s.Station.DrivenStation = &d
 	return s

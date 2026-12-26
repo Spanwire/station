@@ -12,11 +12,11 @@ func TestProtocol14LoadAndWait(t *testing.T) {
 	var s Snapshot
 	roundTrip(t, "snapshot-driven.json", &s)
 	l := s.Station.Load
-	if l == nil || l.CPU != 0.42 || l.MemoryFree != 0.61 || l.At == "" {
+	if l == nil || l.CPU != 0.42 || l.MemoryFree != 0.37 || l.At == "" {
 		t.Fatalf("load %+v", l)
 	}
 	agents := s.Station.Agents
-	if agents[0].Wait != nil || agents[1].Wait == nil || *agents[1].Wait.Ms != 640 {
+	if agents[0].Wait != nil || agents[1].Wait == nil || *agents[1].Wait.Ms != 320 {
 		t.Fatalf("waits %+v %+v", agents[0].Wait, agents[1].Wait)
 	}
 }

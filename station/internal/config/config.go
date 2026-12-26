@@ -69,6 +69,9 @@ type Config struct {
 	// OpenCode, when set, offers OpenCode for driven sessions (ADR 0036), on this machine only, as QwenCode.
 	// The administrator's file (Managed) replaces either, when it names it.
 	OpenCode *OpenCode `json:"openCode,omitempty"`
+	// Tasks are the owner's limits on the tasks Spanwire hands this station; nil sets none. The administrator's
+	// file (Managed) replaces them, when it names them.
+	Tasks *Tasks `json:"tasks,omitempty"`
 }
 
 // OpenCode is how the station runs OpenCode: its command and the OpenAI-compatible model server it asks, as Qwen
@@ -310,6 +313,11 @@ func (c Config) validateDriven() error {
 	for _, p := range c.KeepPlugins {
 		if name, marketplace, ok := strings.Cut(p, "@"); !ok || name == "" || marketplace == "" {
 			return fmt.Errorf("keepPlugins %q: name a plugin as <plugin>@<marketplace>", p)
+		}
+	}
+	if c.Tasks != nil {
+		if err := c.Tasks.Check(); err != nil {
+			return err
 		}
 	}
 	if c.QwenCode != nil {

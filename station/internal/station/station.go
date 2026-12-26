@@ -22,6 +22,7 @@ import (
 	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/load"
+	"github.com/Spanwire/station/station/internal/room"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/snapshot"
 	"github.com/Spanwire/station/station/internal/tmux"
@@ -156,7 +157,7 @@ func usagePoller(cfg config.Config, version string, changed func(), log *slog.Lo
 }
 
 // startLoad measures how busy the machine is and how long the model servers of the agents it offers take (ADR 0038),
-// for the snapshot. Only a connected station does: a presence-only or local one sends neither. Neither measurement
+// and judges from that whether there is room for another task (ADR 0039), for the snapshot. Only a connected station does: a presence-only or local one sends neither. Neither measurement
 // nudges the loop, so a change of the load alone sends no snapshot sooner than the 30 s one.
 func startLoad(ctx context.Context, cfg config.Config, d *driver.Driver, b *snapshot.Builder, log *slog.Logger) {
 	if cfg.Bound() != wire.Connected {
@@ -164,6 +165,10 @@ func startLoad(ctx context.Context, cfg config.Config, d *driver.Driver, b *snap
 	}
 	lp := &load.Poller{Read: load.Reader{Runner: run.Exec{}}.Read, Log: log}
 	b.Load = lp.Current
+	b.Room = &room.Judge{Servers: map[string]string{}}
+	if cfg.Tasks != nil {
+		b.Room.Tasks = *cfg.Tasks
+	}
 	go lp.Run(ctx)
 	offered := map[string]bool{}
 	for _, a := range d.Station().Agents {
@@ -173,6 +178,7 @@ func startLoad(ctx context.Context, cfg config.Config, d *driver.Driver, b *snap
 	for _, t := range waitTargets(cfg) {
 		if offered[t.Agent] {
 			targets = append(targets, t)
+			b.Room.Servers[t.Agent] = t.BaseURL
 		}
 	}
 	if len(targets) == 0 {
