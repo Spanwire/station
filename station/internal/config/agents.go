@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/Spanwire/station/station/internal/agent"
 )
 
 // SetQwenCode sets Qwen Code in the configuration file at path, or removes it with nil (ADR 0035), changing no other
@@ -57,5 +59,5 @@ func setAgent(path, home, key string, off bool, value any, apply func(*Config)) 
 	if err != nil {
 		return err
 	}
-	return replace(path, append(out, '\n'), info.Mode().Perm())
+	return agent.WriteFile(path, append(out, '\n'), info.Mode().Perm())
 }

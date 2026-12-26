@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/Spanwire/station/station/internal/agent"
 )
 
 // The approved folders (ADR 0025) are the roots the person approved: at install, with station folder add (Touch ID
@@ -37,14 +39,11 @@ func WriteApproved(dataDir string, roots []string) error {
 	if dataDir == "" {
 		return errors.New("no data folder for the approved folders")
 	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(roots, "", "  ")
 	if err != nil {
 		return err
 	}
-	return replace(ApprovedPath(dataDir), append(data, '\n'), 0o600)
+	return agent.WriteFile(ApprovedPath(dataDir), append(data, '\n'), 0o600)
 }
 
 // Approve adds dir to the approved folders, unless one of them covers it already.
