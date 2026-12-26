@@ -111,6 +111,7 @@ func (d *Driver) relay(id string, l *live, it agent.Item) int64 {
 	}
 	d.track(id, l, m)
 	d.enqueue(id, l, m)
+	l.rec.Add(stamp(d.o.Now()), l.seq, it.Seq, m)
 	r := l.requests[acp.IDKey(m.ID)]
 	if !m.IsRequest() || r == nil {
 		return 0

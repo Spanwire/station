@@ -17,6 +17,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/record"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/run"
@@ -87,9 +88,11 @@ type Options struct {
 	// what it hears of a session it doesn't know yet (the station sets it; tests that don't post snapshots don't).
 	AwaitListing bool
 	History      streamjson.History
-	// Histories read another agent's sessions' history, by kind id (ADR 0035, 0036); none: they show none.
+	// Histories read another agent's sessions' history from its own transcript, by kind id (ADR 0035, 0036).
 	Histories map[string]streamjson.History
-	Spawner   agent.Spawner // for the processes' pids
+	// Records keep the history of the sessions of every other agent (ADR 0041); nil: they show none.
+	Records *record.Store
+	Spawner agent.Spawner // for the processes' pids
 	// RunningAs says which Claude Code session the process pid (or one under it) runs as now, its name and whether
 	// Claude Code works on a turn; a zero Running when it can't tell. /clear changes the session (split, ADR 0015,
 	// 0016). Nil: the station never looks.
@@ -172,6 +175,7 @@ type live struct {
 	other     bool   // runs another agent than Claude Code: Claude Code's session files say nothing of it (ADR 0035)
 	kind      string // the agent it runs (its registry entry's), agent.ToolOfd
 	sess      agent.Session
+	rec       *record.Session // its history, where the station keeps it (ADR 0041); nil elsewhere
 	agent     agent.Agent
 	seq       int64 // the last seq given
 	posted    int64 // the last seq Spanwire took

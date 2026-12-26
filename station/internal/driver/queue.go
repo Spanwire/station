@@ -160,12 +160,14 @@ func (d *Driver) flush(ctx context.Context) error {
 	for {
 		batch, taken := d.take()
 		if len(taken) == 0 {
+			d.writeRecords()
 			return nil
 		}
 		if err := d.post(ctx, batch); err != nil {
 			return err
 		}
 		d.done(batch, taken)
+		d.writeRecords() // before persist: a restart goes on after the lines persisted
 		d.persist(taken)
 	}
 }

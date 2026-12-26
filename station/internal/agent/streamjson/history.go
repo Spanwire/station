@@ -185,6 +185,27 @@ func truncateStrings(v any, cut *bool) any {
 	return v
 }
 
+// LastLine is a file's last line that isn't empty and the byte offset it starts at; none for a missing or empty file.
+func LastLine(path string) (at int64, line []byte, err error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil, nil
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, nil, err
+	}
+	err = linesBackward(f, info.Size(), func(offset int64, data []byte) bool {
+		at, line = offset, bytes.Clone(data)
+		return false
+	})
+	return at, line, err
+}
+
 const readBlock = 64 << 10
 
 // linesBackward calls fn with each line before end, newest first, and the byte offset it starts at.
