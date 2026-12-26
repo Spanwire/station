@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/claude"
 )
 
@@ -56,5 +58,20 @@ func TestImagesInHistory(t *testing.T) {
 	}
 	if got := string(p.Entries[1].Update); got != `{"content":{"data":"`+data+`","mimeType":"image/jpeg","type":"image"},"sessionUpdate":"user_message_chunk"}` {
 		t.Fatalf("%.200s", got)
+	}
+}
+
+// Claude Code takes images over stream-json, and the driver hears so from the session.
+func TestSessionTakesImages(t *testing.T) {
+	r, root, _ := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s, err := r.Start(ctx, agent.StartSpec{Folder: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	if !agent.TakesImages(s) {
+		t.Fatal("takes no images")
 	}
 }
