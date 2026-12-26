@@ -27,8 +27,8 @@ argument_specs:
         no_log: true
         description:
           - One set-up key for many machines, which a person makes under Stations, Set up a station. Keep it in a vault.
-          - Read only while the station is not registered on this machine yet, and instead of station_token: a new station takes
-            one of the two, not both.
+          - Read only while the station is not registered on this machine yet, and instead of station_token, since a new station
+            takes one of the two, not both.
       station_spanwire_name:
         type: str
         default: "{{ inventory_hostname_short }}"
