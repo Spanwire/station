@@ -21,6 +21,7 @@ import (
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/hub"
+	"github.com/Spanwire/station/station/internal/lan"
 	"github.com/Spanwire/station/station/internal/load"
 	"github.com/Spanwire/station/station/internal/room"
 	"github.com/Spanwire/station/station/internal/run"
@@ -107,6 +108,11 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 	f.follow(ctx, d, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
 	startLoad(ctx, cfg, d, p.Builder, log)
+	if n := network(cfg, l.Nudge, log); n != nil {
+		p.Builder.Network, client.OnLocal = n.Current, n.Moved
+		p.Actions.WakePeer = lan.Waker{Network: n.Poll}.Wake
+		go n.Run(ctx)
+	}
 	// a /clear from Remote Control or the terminal only rewrites the process's session file (ADR 0016)
 	l.Watch = func(ctx context.Context, notify func(fresh bool)) error {
 		return w.Run(ctx, func(fresh bool) {
@@ -154,6 +160,15 @@ func usagePoller(cfg config.Config, version string, changed func(), log *slog.Lo
 	}
 	r := usage.Reader{ConfigDir: cfg.ClaudeConfigDir, Default: cfg.DefaultClaudeConfigDir(), OS: runtime.GOOS, Runner: run.Exec{}, UserAgent: "spanwire-station/" + version}
 	return &usage.Poller{Read: r.Read, Log: log, Changed: changed}
+}
+
+// network follows the network the station reaches Spanwire through, nudging the loop when it changes, so that another
+// station can wake this machine (ADR 0043); nil where the station neither tells it nor wakes others.
+func network(cfg config.Config, changed func(), log *slog.Logger) *lan.Poller {
+	if !cfg.WakesOnLAN() {
+		return nil
+	}
+	return &lan.Poller{Read: lan.Reader{Runner: run.Exec{}}.Read, Changed: changed, Log: log}
 }
 
 // startLoad measures how busy the machine is and how long the model servers of the agents it offers take (ADR 0038),

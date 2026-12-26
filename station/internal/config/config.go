@@ -72,6 +72,16 @@ type Config struct {
 	// Tasks are the owner's limits on the tasks Spanwire hands this station; nil sets none. The administrator's
 	// file (Managed) replaces them, when it names them.
 	Tasks *Tasks `json:"tasks,omitempty"`
+	// WakeOnLAN lets this machine be woken over its network, and wake others there (Spanwire #322, ADR 0043); nil means
+	// yes. false keeps its network from Spanwire and sends no wake-up packet. The administrator's file (Managed) replaces
+	// it, when it names it.
+	WakeOnLAN *bool `json:"wakeOnLan,omitempty"`
+}
+
+// WakesOnLAN says whether the station tells Spanwire its network and wakes other machines there: a connected one whose
+// owner didn't turn it off (ADR 0043).
+func (c Config) WakesOnLAN() bool {
+	return c.Bound() == wire.Connected && (c.WakeOnLAN == nil || *c.WakeOnLAN)
 }
 
 // OpenCode is how the station runs OpenCode: its command and the OpenAI-compatible model server it asks, as Qwen

@@ -25,6 +25,8 @@ type Managed struct {
 	OpenCode *OpenCode `json:"openCode"`
 	// The limits on tasks the file names replace the configuration's, both of them.
 	Tasks *Tasks `json:"tasks"`
+	// WakeOnLAN replaces the configuration's (ADR 0043).
+	WakeOnLAN *bool `json:"wakeOnLan"`
 }
 
 // managedFiles is where the administrator's files are: every folder from base down to a file, and the file, must be
@@ -136,6 +138,9 @@ func (c Config) WithManaged(a Managed) Config {
 	}
 	if a.Tasks != nil {
 		c.Tasks = a.Tasks
+	}
+	if a.WakeOnLAN != nil {
+		c.WakeOnLAN = a.WakeOnLAN
 	}
 	return c
 }

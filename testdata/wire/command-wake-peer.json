@@ -1,0 +1,1 @@
+{ "id": "6f1d2c83-5b7e-4a90-8c21-0e9f4d3b7a65", "action": "wake_peer", "args": { "mac": "00:00:5e:00:53:02", "broadcast": "192.0.2.255" } }

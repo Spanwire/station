@@ -37,6 +37,9 @@ type Builder struct {
 	// ADR 0038); nil: none, as on a station that isn't connected.
 	Load func() *wire.Load
 	Wait func(agent string) *wire.Wait
+	// Network is the one the station reaches Spanwire through (Spanwire #322, ADR 0043); nil: none, as on a station that
+	// isn't connected.
+	Network func() *wire.Network
 	// Room says for each agent whether the station takes another task (Spanwire #490, ADR 0039); nil: none, as on a
 	// station that isn't connected.
 	Room *room.Judge
@@ -107,6 +110,9 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 	}
 	if b.Load != nil {
 		station.Load = b.Load()
+	}
+	if b.Network != nil {
+		station.Network = b.Network()
 	}
 	var driven []wire.Session
 	isDriven := map[string]bool{}
