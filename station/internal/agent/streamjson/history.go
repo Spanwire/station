@@ -78,6 +78,15 @@ func LineHistory(path func(sessionID, folder string) string, count func([]byte) 
 	}
 }
 
+// ParseCursor is the byte offset a page's cursor names, from 0 to end.
+func ParseCursor(cursor string, end int64) (int64, error) {
+	b, err := strconv.ParseInt(cursor, 10, 64)
+	if err != nil || b < 0 || b > end {
+		return 0, fmt.Errorf("%q is not a cursor of this history", cursor)
+	}
+	return b, nil
+}
+
 // readPage reads the transcript's lines backwards from before (its end when nil) until they hold limit entries:
 // the lines, newest first, and the offset of the oldest.
 func readPage(ctx context.Context, f *os.File, before *string, limit int, count func([]byte) int) ([][]byte, int64, error) {
@@ -87,9 +96,9 @@ func readPage(ctx context.Context, f *os.File, before *string, limit int, count 
 	}
 	end := info.Size()
 	if before != nil {
-		b, err := strconv.ParseInt(*before, 10, 64)
-		if err != nil || b < 0 || b > end {
-			return nil, 0, fmt.Errorf("%q is not a cursor of this history", *before)
+		b, err := ParseCursor(*before, end)
+		if err != nil {
+			return nil, 0, err
 		}
 		end = b
 	}

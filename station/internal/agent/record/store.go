@@ -6,9 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -194,9 +194,9 @@ func (st *Store) History(ctx context.Context, sessionID, folder string, before *
 		return none, err
 	}
 	if before != nil {
-		at, err := strconv.ParseInt(*before, 10, 64)
-		if err != nil || at < 0 {
-			return none, fmt.Errorf("%q is not a cursor of this history", *before)
+		at, err := streamjson.ParseCursor(*before, math.MaxInt64)
+		if err != nil {
+			return none, err
 		}
 		if at -= add; at <= begin {
 			return none, nil // what came before it was dropped
@@ -208,7 +208,7 @@ func (st *Store) History(ctx context.Context, sessionID, folder string, before *
 	if err != nil || page.Before == nil {
 		return page, err
 	}
-	at, err := strconv.ParseInt(*page.Before, 10, 64)
+	at, err := streamjson.ParseCursor(*page.Before, math.MaxInt64)
 	if err != nil {
 		return none, err
 	}

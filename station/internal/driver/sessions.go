@@ -11,7 +11,7 @@ import (
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// History is a page of the session's past, from its transcript.
+// History is a page of the session's past, from its agent's transcript or the station's record (ADR 0041).
 func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryPage, error) {
 	e, ok := d.entry(a.SessionID)
 	if !ok {

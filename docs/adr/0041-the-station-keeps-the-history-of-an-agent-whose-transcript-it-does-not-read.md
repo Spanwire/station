@@ -29,7 +29,7 @@ What OpenCode 2.6.7 does on `session/load`, from its source and tried on 2026-12
 
 ## Decision Outcome
 
-Chosen: "a record the station keeps", because it is the only one that works for every ACP agent, also one without `loadSession` (optional in ACP), costs no process, and has the times. It isn't a format of its own: each entry is an ACP update as the agent sent it.
+Chosen: "a record the station keeps", because it is the only one that works for every ACP agent, also one without `loadSession` (optional in ACP), costs no process, and has the times. It isn't a format of its own: each entry holds an ACP update, a message's chunks joined.
 
 `session/load` with the agent is ACP's own way and stays the right one for a client with one agent and one page. Here a page reads the past at every open and after every reconnect (Spanwire ADR 0082). In the running process, the station couldn't separate the replay from the turn and would have to hand over the session's MCP servers and token again. In a process of its own, each read costs the memory a local model needs. OpenCode's database ties the station to its schema.
 
