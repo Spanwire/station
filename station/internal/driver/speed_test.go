@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
@@ -65,7 +66,7 @@ func TestRealWaitFromARealTurn(t *testing.T) {
 	id := startQueueing(t, f.d)
 	f.send(t, id, prompt(id, "sw-1", "fast"))
 	waitFor(t, "a real wait", func() bool {
-		_, _, ok := f.d.RealWait(agent.OpenCode)
+		_, _, ok := f.d.RealWait(agent.OpenCode, 3*time.Second)
 		return ok
 	})
 }
@@ -74,7 +75,7 @@ func TestRealWaitFromARealTurn(t *testing.T) {
 func TestRealWaitWithoutATurn(t *testing.T) {
 	dir := t.TempDir()
 	f := setup(t, fakeagent.Script{}, false, speedQueueing(dir, speedScript))
-	if wait, when, ok := f.d.RealWait(agent.OpenCode); ok || wait != 0 || !when.IsZero() {
+	if wait, when, ok := f.d.RealWait(agent.OpenCode, 3*time.Second); ok || wait != 0 || !when.IsZero() {
 		t.Fatalf("got %v %v %v", wait, when, ok)
 	}
 }

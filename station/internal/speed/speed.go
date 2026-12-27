@@ -185,16 +185,16 @@ func (w *Waits) Add(wait time.Duration, at time.Time) {
 	w.waits = kept
 }
 
-// Shortest is the shortest wait that ended at or after since, with the time it ended; false
-// when there is none.
-func (w Waits) Shortest(since time.Time) (time.Duration, time.Time, bool) {
+// Quick is the newest wait that ended at or after since and was shorter than under, with the
+// time it ended; false when there is none.
+func (w Waits) Quick(since time.Time, under time.Duration) (time.Duration, time.Time, bool) {
 	var best waitEntry
 	found := false
 	for _, e := range w.waits {
-		if e.at.Before(since) {
+		if e.at.Before(since) || e.wait >= under {
 			continue
 		}
-		if !found || e.wait < best.wait {
+		if !found || !e.at.Before(best.at) {
 			best, found = e, true
 		}
 	}

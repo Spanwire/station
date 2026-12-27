@@ -69,7 +69,7 @@ func TestWaitBusyQuickRealWaitSendsNoRequest(t *testing.T) {
 	ended := time.Date(2026, 12, 5, 9, 19, 50, 0, time.UTC)
 	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL, Model: "m"}}, Now: func() time.Time { return at },
 		Working: func(string) int { return 1 },
-		Real:    func(string) (time.Duration, time.Time, bool) { return time.Second, ended, true }}
+		Real:    func(_ string, _ time.Duration) (time.Duration, time.Time, bool) { return time.Second, ended, true }}
 	w.Poll(context.Background())
 	if requests.Load() != 0 {
 		t.Fatalf("%d requests", requests.Load())
@@ -90,7 +90,13 @@ func TestWaitBusySlowRealWaitSendsOneToken(t *testing.T) {
 	defer s.Close()
 	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL, Model: "m"}}, Now: func() time.Time { return at },
 		Working: func(string) int { return 1 },
-		Real:    func(string) (time.Duration, time.Time, bool) { return 5 * time.Second, at, true }}
+		Real: func(_ string, under time.Duration) (time.Duration, time.Time, bool) {
+			if wait := 5 * time.Second; wait >= under {
+				return 0, time.Time{}, false
+			} else {
+				return wait, at, true
+			}
+		}}
 	w.Poll(context.Background())
 	if requests.Load() != 1 {
 		t.Fatalf("%d requests", requests.Load())
@@ -110,7 +116,7 @@ func TestWaitBusyNoRealWaitSendsOneToken(t *testing.T) {
 	defer s.Close()
 	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL, Model: "m"}}, Now: func() time.Time { return at },
 		Working: func(string) int { return 1 },
-		Real:    func(string) (time.Duration, time.Time, bool) { return 0, time.Time{}, false }}
+		Real:    func(_ string, _ time.Duration) (time.Duration, time.Time, bool) { return 0, time.Time{}, false }}
 	w.Poll(context.Background())
 	if requests.Load() != 1 {
 		t.Fatalf("%d requests", requests.Load())
@@ -127,7 +133,7 @@ func TestWaitIdleQuickRealWaitAsksModels(t *testing.T) {
 	defer s.Close()
 	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL + "/v1/", Model: "m"}}, Now: func() time.Time { return at },
 		Working: func(string) int { return 0 },
-		Real:    func(string) (time.Duration, time.Time, bool) { return time.Second, at, true }}
+		Real:    func(_ string, _ time.Duration) (time.Duration, time.Time, bool) { return time.Second, at, true }}
 	w.Poll(context.Background())
 	if got, _ := asked.Load().(string); got != "GET /v1/models" {
 		t.Fatalf("asked %q", got)

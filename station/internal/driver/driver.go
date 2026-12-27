@@ -359,15 +359,17 @@ func (d *Driver) Working(tool string) int {
 	return n
 }
 
-// RealWait is the shortest wait of the agent tool's last 2 minutes, how long its model took
-// until its first piece, with the time it ended; false when there is none. The shortest counts,
-// because a long one can also come from a long prompt.
-func (d *Driver) RealWait(tool string) (time.Duration, time.Time, bool) {
+// RealWait is the newest wait of the agent tool's last 2 minutes that was shorter than under,
+// how long its model took until its first piece, with the time it ended; false when there is
+// none. A quick one counts even beside slow ones, because a slow one can also come from a long
+// prompt; the newest, because the room for another task is judged only by a wait measured after
+// the last session started.
+func (d *Driver) RealWait(tool string, under time.Duration) (time.Duration, time.Time, bool) {
 	tool = agent.ToolOf(tool)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if s, ok := d.speeds[tool]; ok {
-		return s.waits.Shortest(d.o.Now().Add(-speed.WaitsWindow))
+		return s.waits.Quick(d.o.Now().Add(-speed.WaitsWindow), under)
 	}
 	return 0, time.Time{}, false
 }

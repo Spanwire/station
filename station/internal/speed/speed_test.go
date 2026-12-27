@@ -197,29 +197,55 @@ func TestToolEndedWithoutToolCalledCountsAsEnded(t *testing.T) {
 	}
 }
 
-func TestWaitsShortestIsTheShortestAtOrAfterSince(t *testing.T) {
+func TestWaitsQuickIsTheNewestQuickNotTheShortest(t *testing.T) {
 	var w Waits
-	w.Add(3*time.Second, at(0))
-	w.Add(time.Second, at(time.Second))
-	w.Add(2*time.Second, at(2*time.Second))
-	wait, when, ok := w.Shortest(at(0))
-	if !ok || wait != time.Second || !when.Equal(at(time.Second)) {
+	w.Add(time.Second, at(0))
+	w.Add(2*time.Second, at(time.Second))
+	wait, when, ok := w.Quick(at(0), 3*time.Second)
+	if !ok || wait != 2*time.Second || !when.Equal(at(time.Second)) {
 		t.Fatalf("got %v %v %v", wait, when, ok)
 	}
-	wait, when, ok = w.Shortest(at(2 * time.Second))
-	if !ok || wait != 2*time.Second || !when.Equal(at(2*time.Second)) {
+	wait, when, ok = w.Quick(at(time.Second), 3*time.Second)
+	if !ok || wait != 2*time.Second || !when.Equal(at(time.Second)) {
 		t.Fatalf("got %v %v %v", wait, when, ok)
 	}
 }
 
-func TestWaitsShortestSaysFalseWhenNoneAtOrAfterSince(t *testing.T) {
+func TestWaitsQuickNewerSlowDoesNotHideOlderQuick(t *testing.T) {
 	var w Waits
-	if wait, when, ok := w.Shortest(at(0)); ok || wait != 0 || !when.IsZero() {
-		t.Fatalf("empty: got %v %v %v", wait, when, ok)
-	}
 	w.Add(time.Second, at(0))
-	if wait, when, ok := w.Shortest(at(time.Second)); ok || wait != 0 || !when.IsZero() {
-		t.Fatalf("all before since: got %v %v %v", wait, when, ok)
+	w.Add(5*time.Second, at(time.Second))
+	wait, when, ok := w.Quick(at(0), 3*time.Second)
+	if !ok || wait != time.Second || !when.Equal(at(0)) {
+		t.Fatalf("got %v %v %v", wait, when, ok)
+	}
+}
+
+func TestWaitsQuickExactlyUnderIsNotQuick(t *testing.T) {
+	var w Waits
+	w.Add(3*time.Second, at(0))
+	if wait, when, ok := w.Quick(at(0), 3*time.Second); ok || wait != 0 || !when.IsZero() {
+		t.Fatalf("got %v %v %v", wait, when, ok)
+	}
+	w.Add(2*time.Second, at(time.Second))
+	wait, when, ok := w.Quick(at(0), 3*time.Second)
+	if !ok || wait != 2*time.Second || !when.Equal(at(time.Second)) {
+		t.Fatalf("got %v %v %v", wait, when, ok)
+	}
+}
+
+func TestWaitsQuickSaysFalseWhenNoneAtOrAfterSince(t *testing.T) {
+	var w Waits
+	w.Add(time.Second, at(0))
+	if wait, when, ok := w.Quick(at(time.Second), 3*time.Second); ok || wait != 0 || !when.IsZero() {
+		t.Fatalf("got %v %v %v", wait, when, ok)
+	}
+}
+
+func TestWaitsQuickEmptySaysFalse(t *testing.T) {
+	var w Waits
+	if wait, when, ok := w.Quick(at(0), 3*time.Second); ok || wait != 0 || !when.IsZero() {
+		t.Fatalf("got %v %v %v", wait, when, ok)
 	}
 }
 
@@ -227,7 +253,7 @@ func TestWaitsAddDropsWhatIsOlderThanTwoMinutes(t *testing.T) {
 	var w Waits
 	w.Add(time.Second, at(0))
 	w.Add(2*time.Second, at(2*time.Minute+time.Second))
-	wait, when, ok := w.Shortest(at(0))
+	wait, when, ok := w.Quick(at(0), 3*time.Second)
 	if !ok || wait != 2*time.Second || !when.Equal(at(2*time.Minute+time.Second)) {
 		t.Fatalf("got %v %v %v", wait, when, ok)
 	}

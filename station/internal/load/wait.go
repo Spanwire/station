@@ -46,8 +46,8 @@ type Waiter struct {
 	Targets []Target
 	Working func(agent string) int // how many sessions of the agent work on a prompt; nil: none
 	// Real is how long a session's model took for its first piece in the last 2 minutes: the
-	// shortest such wait and when it ended; nil: not known.
-	Real func(agent string) (time.Duration, time.Time, bool)
+	// newest such wait shorter than under and when it ended; nil: not known.
+	Real func(agent string, under time.Duration) (time.Duration, time.Time, bool)
 	HTTP *http.Client // a client without redirects when nil
 	Log  *slog.Logger
 	Now  func() time.Time // time.Now when nil
@@ -86,8 +86,8 @@ func (w *Waiter) Run(ctx context.Context) {
 
 // Poll measures each target that is due, one after the other. While a session of the agent
 // works and Real says a wait shorter than RealQuick, that wait is the measurement and no request
-// is sent; a longer wait or none sends the one-token request as before, and an idle agent is
-// asked as before.
+// is sent; no quick wait sends the one-token request as before, and an idle agent is asked as
+// before.
 func (w *Waiter) Poll(ctx context.Context) {
 	for _, tg := range w.Targets {
 		if ctx.Err() != nil {
@@ -107,7 +107,7 @@ func (w *Waiter) Poll(ctx context.Context) {
 		var res *wire.Wait
 		var why string
 		if busy && w.Real != nil {
-			if wait, ended, ok := w.Real(tg.Agent); ok && wait < RealQuick {
+			if wait, ended, ok := w.Real(tg.Agent, RealQuick); ok {
 				ms := wait.Milliseconds()
 				res = w.result(&ms, ended)
 			}
