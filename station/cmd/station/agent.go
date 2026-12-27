@@ -126,22 +126,14 @@ func removeOpenCode(name, cfgPath string, out io.Writer) error {
 // asking, whether its model takes images and which provider it searches the web through (empty: nowhere), once the
 // person at the machine confirmed it.
 func setOpenCode(name, cfgPath, command, url, model string, allow []string, images bool, webSearch string, out io.Writer) error {
-	s, err := modelAgentSetting("opencode", command, url, model, os.Getenv(OpenCodeKeyEnv), exec.LookPath)
+	o, err := openCodeSetting(command, url, model, os.Getenv(OpenCodeKeyEnv), allow, images, webSearch, exec.LookPath, "--url", "--model", "--command")
 	if err != nil {
 		return err
 	}
-	o := &config.OpenCode{QwenCode: *s, AllowCommands: allow, Images: images, WebSearch: webSearch}
 	if err := o.Check(); err != nil {
 		return err
 	}
-	what := "OpenCode (" + o.Command + "), which sends their code to " + o.BaseURL + " (model " + o.Model + ")"
-	if len(allow) > 0 {
-		what += " and runs " + strings.Join(allow, ", ") + " without asking"
-	}
-	if o.WebSearch != "" {
-		what += " and searches the web through " + o.WebSearch
-	}
-	if err := confirmAgent(name, what); err != nil {
+	if err := confirmAgent(name, openCodeConfirm(*o)); err != nil {
 		return err
 	}
 	if err := config.SetOpenCode(cfgPath, home(), o); err != nil {
@@ -169,7 +161,7 @@ func setQwen(name, cfgPath, command, url, model string, out io.Writer) error {
 	if err := q.Check(); err != nil {
 		return err
 	}
-	if err := confirmAgent(name, "Qwen Code ("+q.Command+"), which sends their code to "+q.BaseURL+" (model "+q.Model+")"); err != nil {
+	if err := confirmAgent(name, qwenConfirm(*q)); err != nil {
 		return err
 	}
 	if err := config.SetQwenCode(cfgPath, home(), q); err != nil {
@@ -182,7 +174,35 @@ func setQwen(name, cfgPath, command, url, model string, out io.Writer) error {
 // qwenSetting is Qwen Code's setting from the flags: its command found on PATH when not a path, the server and the
 // model required.
 func qwenSetting(command, url, model, key string, lookPath func(string) (string, error)) (*config.QwenCode, error) {
-	return modelAgentSetting("qwen-code", command, url, model, key, lookPath)
+	return modelAgentSetting("qwen-code", command, url, model, key, "--url", "--model", "--command", lookPath)
+}
+
+// openCodeSetting is OpenCode's setting from the flags: its command found on PATH when not a path, the server and
+// the model required, the commands its work mode may run without asking, whether its model takes images and which
+// provider it searches the web through (empty: nowhere). The errors name the flags the caller's command gives them.
+func openCodeSetting(command, url, model, key string, allow []string, images bool, webSearch string, lookPath func(string) (string, error), urlFlag, modelFlag, cmdFlag string) (*config.OpenCode, error) {
+	s, err := modelAgentSetting("opencode", command, url, model, key, urlFlag, modelFlag, cmdFlag, lookPath)
+	if err != nil {
+		return nil, err
+	}
+	return &config.OpenCode{QwenCode: *s, AllowCommands: allow, Images: images, WebSearch: webSearch}, nil
+}
+
+// qwenConfirm is the sentence the person at the machine confirms for Qwen Code (ADR 0035), as station agent words it.
+func qwenConfirm(q config.QwenCode) string {
+	return "Qwen Code (" + q.Command + "), which sends their code to " + q.BaseURL + " (model " + q.Model + ")"
+}
+
+// openCodeConfirm is the sentence the person at the machine confirms for OpenCode (ADR 0036), as station agent words it.
+func openCodeConfirm(o config.OpenCode) string {
+	what := "OpenCode (" + o.Command + "), which sends their code to " + o.BaseURL + " (model " + o.Model + ")"
+	if len(o.AllowCommands) > 0 {
+		what += " and runs " + strings.Join(o.AllowCommands, ", ") + " without asking"
+	}
+	if o.WebSearch != "" {
+		what += " and searches the web through " + o.WebSearch
+	}
+	return what
 }
 
 // agentPrograms are the agents that ask a model server: their default command and how to install it.
@@ -192,10 +212,11 @@ var agentPrograms = map[string]struct{ command, install string }{
 }
 
 // modelAgentSetting is the setting of an agent that asks a model server, from the flags: its command found on PATH
-// when not a path, the server and the model required.
-func modelAgentSetting(id, command, url, model, key string, lookPath func(string) (string, error)) (*config.QwenCode, error) {
+// when not a path, the server and the model required. The errors name the flags the caller's command gives them
+// (urlFlag, modelFlag, cmdFlag), so station agent and install each name their own.
+func modelAgentSetting(id, command, url, model, key, urlFlag, modelFlag, cmdFlag string, lookPath func(string) (string, error)) (*config.QwenCode, error) {
 	if url == "" || model == "" {
-		return nil, fmt.Errorf("%s needs --url (the model server's OpenAI-compatible API) and --model", id)
+		return nil, fmt.Errorf("%s needs %s (the model server's OpenAI-compatible API) and %s", id, urlFlag, modelFlag)
 	}
 	program := agentPrograms[id]
 	if command == "" {
@@ -204,7 +225,7 @@ func modelAgentSetting(id, command, url, model, key string, lookPath func(string
 	if !strings.Contains(command, "/") {
 		p, err := lookPath(command)
 		if err != nil {
-			return nil, fmt.Errorf("%s is not on PATH: %s, or pass --command", command, program.install)
+			return nil, fmt.Errorf("%s is not on PATH: %s, or pass %s", command, program.install, cmdFlag)
 		}
 		command = p
 	}
