@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -29,6 +30,10 @@ type Cmd struct {
 	// takes the whole group with it, SIGTERM first and SIGKILL after Grace.
 	Log   *os.File
 	Grace time.Duration
+	// Stdin, when set, is what the program reads; a file is handed to it as it is, so a terminal stays one.
+	Stdin io.Reader
+	// Out, when set, gets stdout as it is written, and ErrOut stderr; nothing is returned.
+	Out, ErrOut io.Writer
 }
 
 // MaxText is the most characters a first request or wake message may have.
@@ -70,6 +75,10 @@ func (Exec) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if c.Combined {
 		cmd.Stderr = &stdout
+	}
+	cmd.Stdin = c.Stdin
+	if c.Out != nil {
+		cmd.Stdout, cmd.Stderr = c.Out, c.ErrOut
 	}
 	if c.Log != nil {
 		inGroup(cmd, c)

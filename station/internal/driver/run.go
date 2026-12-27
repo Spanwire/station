@@ -14,6 +14,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/appstop"
 	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/shell"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -185,7 +186,7 @@ func shellWord(s string) string {
 	if safe {
 		return s
 	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return shell.Quote(s)
 }
 
 // checkTool refuses a start for an agent the station doesn't offer, and what only Claude Code has for another: Remote
