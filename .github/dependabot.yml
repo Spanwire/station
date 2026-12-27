@@ -10,7 +10,7 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
-  - package-ecosystem: pip # ansible-core and ansible-lint, which CI checks the collection with
+  - package-ecosystem: pip # ansible, ansible-core and ansible-lint, which CI checks the collection with
     directory: /ansible/tests
     schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
     cooldown: { default-days: 14 }
