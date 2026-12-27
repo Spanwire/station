@@ -146,16 +146,8 @@ func (w *Waiter) measure(ctx context.Context, tg Target, busy bool) (*wire.Wait,
 			return w.result(nil), "bad request"
 		}
 	}
-	if tg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+tg.APIKey)
-	}
-	client := w.HTTP
-	if client == nil {
-		// a redirect could carry the key somewhere else: it counts as a refusal
-		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	}
 	start := time.Now()
-	resp, err := client.Do(req)
+	resp, err := ask(w.HTTP, req, tg.APIKey)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return w.result(nil), "timeout"
@@ -175,6 +167,18 @@ func (w *Waiter) measure(ctx context.Context, tg Target, busy bool) (*wire.Wait,
 	}
 	ms := time.Since(start).Milliseconds()
 	return w.result(&ms), ""
+}
+
+// ask sends req with the server's key, through a client that follows no redirect when client is nil: one could carry the
+// key somewhere else, so it counts as a refusal.
+func ask(client *http.Client, req *http.Request, key string) (*http.Response, error) {
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	if client == nil {
+		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	return client.Do(req)
 }
 
 func (w *Waiter) result(ms *int64) *wire.Wait {

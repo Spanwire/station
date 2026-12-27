@@ -70,12 +70,7 @@ func readLimit(ctx context.Context, tg Target) int {
 	if err != nil {
 		return 0
 	}
-	if tg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+tg.APIKey)
-	}
-	// a redirect could carry the key somewhere else: it counts as no answer
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	resp, err := ask(nil, req, tg.APIKey)
 	if err != nil {
 		return 0
 	}

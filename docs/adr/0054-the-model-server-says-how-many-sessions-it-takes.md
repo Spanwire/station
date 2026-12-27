@@ -18,7 +18,7 @@ A station gives one model server at most 3 sessions at once, whatever the server
 
 ## Decision Outcome
 
-This narrows ADR 0039; the rest of it stays. The station asks each model server of its agents when it starts and every 5 minutes. Splash says the number in `GET /status`, as `memory_plan.budget.concurrent_requests`. A server that has no such answer, or gives none now, gets 3 sessions as before. The owner's limit, on the machine or in Spanwire, still holds when it is lower.
+This narrows ADR 0039, and the "one request at a time across all agents" of ADR 0038, which now holds for the measurement of the wait only: `GET /status` takes no place in the model's queue, so it may run beside it. The rest of both stays. The station asks each model server of its agents when it starts and every 5 minutes. Splash says the number in `GET /status`, as `memory_plan.budget.concurrent_requests`. A server that has no such answer, or gives none now, gets 3 sessions as before. The owner's limit, on the machine or in Spanwire, still holds when it is lower.
 
 ### Consequences
 
