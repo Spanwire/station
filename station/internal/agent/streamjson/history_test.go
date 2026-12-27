@@ -105,7 +105,7 @@ func TestPagesJoinWithoutGaps(t *testing.T) {
 
 func ptr(s string) *string { return &s }
 
-// A page of a long transcript doesn't read all of it: it takes a small part of the time reading every line takes. Both
+// A page reads only its own part of a long transcript: a small one takes a small part of the time the largest takes. Both
 // are measured here, so a slow or busy machine changes both.
 func TestPageTimeOnLongTranscript(t *testing.T) {
 	dir := transcript(t, 5000, 10000) // about 50 MB
@@ -116,14 +116,14 @@ func TestPageTimeOnLongTranscript(t *testing.T) {
 			t.Fatalf("%d entries, %v", len(p.Entries), err)
 		}
 	})
-	whole := fastest(func() {
+	largest := fastest(func() {
 		p, err := h(context.Background(), histID, "/home/you/projects/webapp", nil, HistoryMaxLimit)
 		if err != nil || len(p.Entries) != HistoryMaxLimit {
 			t.Fatalf("%d entries, %v", len(p.Entries), err)
 		}
 	})
-	if page > whole/2 {
-		t.Fatalf("a page of 50 took %v, one of %d %v", page, HistoryMaxLimit, whole)
+	if page > largest/2 {
+		t.Fatalf("a page of 50 took %v, one of %d %v", page, HistoryMaxLimit, largest)
 	}
 }
 
