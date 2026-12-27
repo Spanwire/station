@@ -15,13 +15,15 @@ func TestOpenCodeHowTo(t *testing.T) {
 	if want, _ := json.Marshal([]string{o.howToPath()}); string(cfg) != string(want) {
 		t.Fatalf("instructions %s, want %s", cfg, want)
 	}
-	for _, before := range []string{"", "older"} {
+	for _, before := range []string{"", "older", openCodeHowTo} {
 		if before != "" {
 			if err := os.WriteFile(o.howToPath(), []byte(before), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		o.writeHowTo()
+		if env := o.startEnv(t.Context()); len(env) == 0 {
+			t.Fatal("a start without an environment")
+		}
 		if got, err := os.ReadFile(o.howToPath()); err != nil || string(got) != openCodeHowTo {
 			t.Fatalf("after %q: %v %q", before, err, got)
 		}

@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -34,4 +35,10 @@ func (o OpenCode) writeHowTo() {
 		return
 	}
 	_ = agent.WriteFile(o.howToPath(), []byte(openCodeHowTo), 0o600)
+}
+
+// startEnv is the environment of a session that starts or resumes now, with the file its configuration names in place.
+func (o OpenCode) startEnv(ctx context.Context) []string {
+	o.writeHowTo()
+	return openCodeEnv(o.withContext(ctx))
 }
