@@ -245,6 +245,37 @@ func TestBuild_DrivenWaitingOnABackgroundJobIsWorking(t *testing.T) {
 	}
 }
 
+// Without a prompt the station saw, a driven session works all the same while Claude Code's session file says so (#196);
+// a request that waits for a person stays one.
+func TestBuild_DrivenGoingOnByItselfIsWorking(t *testing.T) {
+	home := t.TempDir()
+	copyFixture(t, "background.jsonl", claude.TranscriptPath(home, "/srv", idInteractive))
+	write(t, filepath.Join(claude.SessionsDir(home), "901.json"), `{"pid":901,"sessionId":"`+idInteractive+`","status":"busy","startedAt":1796216975291,"statusUpdatedAt":1796285400000}`)
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: `[]`},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n900 1\n901 900\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	build := func(status string, requests []wire.Request) wire.Session {
+		s := wire.Session{SessionID: idInteractive, ShortID: wire.Str("73fa1024"), Name: "x", Kind: "driven", Cwd: "/srv", Pid: 900,
+			StartedAt: "2026-12-03T08:00:00.000Z", Status: status, StatusSince: "2026-12-03T08:00:10.000Z", Clones: []wire.Clone{},
+			Driven: &wire.Driven{Agent: "claude-code", Runner: "acp", Mode: "auto", Requests: requests}}
+		b := &Builder{
+			Station: wire.Station{DoneAfterMinutes: 120}, Claude: claude.CLI{Runner: fake, ConfigDir: home}, Runner: fake, Tmux: tmux.Tmux{Runner: fake},
+			Now:    func() time.Time { return time.Date(2026, 12, 3, 8, 30, 0, 0, time.UTC) },
+			Driven: drivenSource{s},
+		}
+		return b.Build(context.Background(), true).Sessions[0]
+	}
+	if x := build("idle", nil); x.Status != "working" || x.StatusSince != "2026-12-03T08:20:00.000Z" || x.State != wire.Working || x.StateReason != "working for 10 min" {
+		t.Errorf("%s since %s: %s %q", x.Status, x.StatusSince, x.State, x.StateReason)
+	}
+	asks := []wire.Request{{ID: json.RawMessage(`7`), Kind: "permission", Title: "git push", At: "2026-12-03T08:25:00.000Z"}}
+	if x := build("waiting", asks); x.Status != "waiting" || x.State != wire.NeedsYou {
+		t.Errorf("%s: %s %q", x.Status, x.State, x.StateReason)
+	}
+}
+
 type drivenSource []wire.Session
 
 func (d drivenSource) Sessions(context.Context) []wire.Session { return d }
