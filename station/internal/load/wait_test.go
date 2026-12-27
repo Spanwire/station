@@ -42,7 +42,7 @@ func TestWaitAsksOneTokenWithTheKeyAndNothingElse(t *testing.T) {
 	defer s.Close()
 	var logs bytes.Buffer
 	w := &Waiter{Targets: []Target{{Agent: "qwen-code", BaseURL: s.URL + "/v1/", Model: "m", APIKey: key}}, Now: func() time.Time { return at },
-		Running: func(string) int { return 1 }, Log: slog.New(slog.NewTextHandler(&logs, nil))}
+		Working: func(string) int { return 1 }, Log: slog.New(slog.NewTextHandler(&logs, nil))}
 	w.Poll(context.Background())
 	c := w.Current("qwen-code")
 	if c == nil || c.Ms == nil || c.At != "2026-12-05T09:20:00.000Z" {
@@ -155,7 +155,7 @@ func TestWaitIntervalsAndNeverTwoAtOnce(t *testing.T) {
 	c := &clock{t: at}
 	var running atomic.Int32
 	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL, Model: "m"}, {Agent: "b", BaseURL: s.URL, Model: "m"}}, Now: c.Now,
-		Running: func(agent string) int {
+		Working: func(agent string) int {
 			if agent == "a" {
 				return int(running.Load())
 			}

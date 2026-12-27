@@ -14,7 +14,7 @@ import (
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
-// A model server's wait is measured once a minute while a session of its agent runs, else every 5 minutes, and a
+// A model server's wait is measured once a minute while a session of its agent works on a prompt, else every 5 minutes, and a
 // request is given a minute.
 const (
 	WaitBusyEvery = time.Minute
@@ -37,7 +37,7 @@ type Target struct {
 // key nor the address is ever logged, kept in an error or reported.
 type Waiter struct {
 	Targets []Target
-	Running func(agent string) int // how many sessions of the agent run; nil: none
+	Working func(agent string) int // how many sessions of the agent work on a prompt; nil: none
 	HTTP    *http.Client           // a client without redirects when nil
 	Log     *slog.Logger
 	Now     func() time.Time // time.Now when nil
@@ -81,7 +81,7 @@ func (w *Waiter) Poll(ctx context.Context) {
 			return
 		}
 		every := WaitIdleEvery
-		busy := w.Running != nil && w.Running(tg.Agent) > 0
+		busy := w.Working != nil && w.Working(tg.Agent) > 0
 		if busy {
 			every = WaitBusyEvery
 		}
@@ -122,8 +122,8 @@ func (w *Waiter) Current(agent string) *wire.Wait {
 }
 
 // measure asks the target and returns how long that took, with the reason when it didn't answer (a short word:
-// never the address, the key or the server's own text). While a session of the agent runs, it asks for one token;
-// while none runs, it asks only whether the server answers, since a request that makes the model work keeps an
+// never the address, the key or the server's own text). While a session of the agent works on a prompt, it asks for one token;
+// while none does, it asks only whether the server answers, since a request that makes the model work keeps an
 // idle server from unloading it.
 func (w *Waiter) measure(ctx context.Context, tg Target, busy bool) (*wire.Wait, string) {
 	ctx, cancel := context.WithTimeout(ctx, WaitTimeout)

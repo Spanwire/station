@@ -335,14 +335,15 @@ func offeredModes(ids []string, allowBypass bool) []wire.Mode {
 	return modes(keep)
 }
 
-// Running is how many sessions of the agent tool are running now.
-func (d *Driver) Running(tool string) int {
+// Working is how many sessions of the agent tool use its model now: they work on a prompt and don't wait for a person.
+// An open session that does nothing doesn't count, so that an idle model server can unload its model (ADR 0053).
+func (d *Driver) Working(tool string) int {
 	tool = agent.ToolOf(tool)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	n := 0
 	for _, l := range d.live {
-		if agent.ToolOf(l.kind) == tool && !l.closing {
+		if agent.ToolOf(l.kind) == tool && !l.closing && len(l.prompts) > 0 && len(l.requests) == 0 {
 			n++
 		}
 	}
