@@ -60,6 +60,7 @@ func (r Reader) Read(ctx context.Context, local netip.Addr) (*wire.Network, erro
 		s := mac.String()
 		n.GatewayMAC = &s
 	}
+	n.WakeOnLan = r.wakes(ctx, i.Name)
 	return n, nil
 }
 
@@ -145,6 +146,58 @@ func (r Reader) gateway(ctx context.Context, name string) net.HardwareAddr {
 		return r.darwinGateway(ctx, name)
 	}
 	return nil
+}
+
+// wakes says whether the interface's card is set to react to a wake-up packet, read without root; nil where the system
+// doesn't say, as in a container (ADR 0052).
+func (r Reader) wakes(ctx context.Context, name string) *bool {
+	goos := r.OS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	switch goos {
+	case "linux":
+		return r.linuxWakes(name)
+	case "darwin":
+		return r.darwinWakes(ctx)
+	}
+	return nil
+}
+
+// linuxWakes reads the flag the card's driver keeps with its Wake-on-LAN setting: "enabled" or "disabled".
+func (r Reader) linuxWakes(name string) *bool {
+	root := r.Root
+	if root == "" {
+		root = "/"
+	}
+	b, err := os.ReadFile(filepath.Join(root, "sys", "class", "net", name, "device", "power", "wakeup"))
+	if err != nil {
+		return nil
+	}
+	return either(strings.TrimSpace(string(b)), "enabled", "disabled")
+}
+
+// darwinWakes asks pmset for "womp" (wake on magic packet) as it holds for the power source in use.
+func (r Reader) darwinWakes(ctx context.Context) *bool {
+	out, err := r.Runner.Run(ctx, run.Cmd{Name: "/usr/bin/pmset", Args: []string{"-g"}})
+	if err != nil {
+		return nil
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(l); len(f) >= 2 && f[0] == "womp" {
+			return either(f[1], "1", "0")
+		}
+	}
+	return nil
+}
+
+// either is true for yes, false for no, and nil for anything else.
+func either(s, yes, no string) *bool {
+	if s != yes && s != no {
+		return nil
+	}
+	is := s == yes
+	return &is
 }
 
 // lines are the fields of each line of a file below /proc, without its heading; none when it can't be read.

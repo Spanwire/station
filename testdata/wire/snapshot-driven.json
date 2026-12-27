@@ -50,7 +50,7 @@
     "stopIdleAfterMinutes": 60,
     "defaultRemoteControl": false,
     "load": { "cpu": 0.42, "memoryFree": 0.37, "at": "2026-12-05T09:20:45.000Z" },
-    "network": { "mac": "00:00:5e:00:53:01", "address": "192.0.2.10/24", "broadcast": "192.0.2.255", "gatewayMac": "00:00:5e:00:53:fe" },
+    "network": { "mac": "00:00:5e:00:53:01", "address": "192.0.2.10/24", "broadcast": "192.0.2.255", "gatewayMac": "00:00:5e:00:53:fe", "wakeOnLan": true },
     "updates": "apt",
     "lastUpdate": {
       "state": "failed",
