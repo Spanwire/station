@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -157,5 +158,44 @@ func TestMachine(t *testing.T) {
 	}
 	if n, err := (Reader{}).Read(context.Background(), netip.MustParseAddr("127.0.0.1")); err != nil || n != nil {
 		t.Fatalf("%+v %v, interfaces %+v", n, err, all)
+	}
+}
+
+func TestLinuxWakes(t *testing.T) {
+	yes, no := true, false
+	for said, want := range map[string]*bool{"enabled\n": &yes, "disabled\n": &no, "\n": nil} {
+		r := linux(t, routes, neighbours)
+		dir := filepath.Join(r.Root, "sys", "class", "net", "en0", "device", "power")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "wakeup"), []byte(said), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n := read(t, r, "192.0.2.10"); n == nil || !reflect.DeepEqual(n.WakeOnLan, want) {
+			t.Errorf("%q: %+v", said, n)
+		}
+	}
+	// a container has no such file
+	if n := read(t, linux(t, routes, neighbours), "192.0.2.10"); n == nil || n.WakeOnLan != nil {
+		t.Errorf("%+v", n)
+	}
+}
+
+func TestDarwinWakes(t *testing.T) {
+	yes, no := true, false
+	for said, want := range map[string]*bool{
+		"Currently in use:\n standby              1\n womp                 1\n": &yes,
+		"Currently in use:\n womp                 0\n":                          &no,
+		"Currently in use:\n standby              1\n":                          nil,
+	} {
+		r := Reader{OS: "darwin", Interfaces: interfaces, Runner: says{"/usr/bin/pmset -g": said}}
+		if n := read(t, r, "192.0.2.10"); n == nil || !reflect.DeepEqual(n.WakeOnLan, want) {
+			t.Errorf("%q: %+v", said, n)
+		}
+	}
+	r := Reader{OS: "darwin", Interfaces: interfaces, Runner: says{}}
+	if n := read(t, r, "192.0.2.10"); n == nil || n.WakeOnLan != nil {
+		t.Errorf("%+v", n)
 	}
 }
