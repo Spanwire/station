@@ -50,15 +50,15 @@ func TestStartOutsideNamesFolderAdd(t *testing.T) {
 func TestSetRootsHoldsForNewStarts(t *testing.T) {
 	var changed atomic.Int32
 	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.Changed = func() { changed.Add(1) } })
+	waitFor(t, "the driver's own first snapshot", func() bool { return changed.Load() == 1 })
 	other := newFolder(t)
 	f.d.SetRoots([]string{f.root, other})
-	if changed.Load() == 0 {
-		t.Fatal("no snapshot asked for after the folders changed")
+	if n := changed.Load(); n != 2 {
+		t.Fatalf("%d snapshots asked for after the folders changed, want 2", n)
 	}
-	before := changed.Load()
 	f.d.SetRoots([]string{f.root, other})
-	if changed.Load() != before {
-		t.Fatal("the same folders asked for a snapshot")
+	if n := changed.Load(); n != 2 {
+		t.Fatalf("the same folders asked for a snapshot: %d, want 2", n)
 	}
 	st := f.d.Station()
 	want := []string{f.root, other}
