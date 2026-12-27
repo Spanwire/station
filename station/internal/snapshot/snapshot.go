@@ -368,6 +368,10 @@ func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.
 		if procsErr == nil && s.Pid > 0 {
 			if sf, ok := claude.RunningAs(claude.SessionsDir(b.Claude.ConfigDir), procs, s.Pid); ok {
 				jobs = b.tasks.Jobs(path, sf.StartedAt(), now)
+				// Claude Code goes on by itself once its background work ended: no prompt runs, only its file says so (#196).
+				if s.Status == "idle" && sf.Status == "busy" {
+					s.Status, s.StatusSince = "working", Timestamp(sf.StatusSince())
+				}
 			}
 		}
 	}
