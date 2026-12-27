@@ -103,26 +103,39 @@ func TestPagesJoinWithoutGaps(t *testing.T) {
 	}
 }
 
-var slowdown = 1
-
 func ptr(s string) *string { return &s }
 
+// A page of a long transcript doesn't read all of it: it takes a small part of the time reading every line takes. Both
+// are measured here, so a slow or busy machine changes both.
 func TestPageTimeOnLongTranscript(t *testing.T) {
 	dir := transcript(t, 5000, 10000) // about 50 MB
 	h := TranscriptHistory(dir)
-	// The fastest of five: a machine that is busy, or that scans the new file, is slow once, reading it whole is slow each time.
-	fastest := time.Hour
-	for range 5 {
-		start := time.Now()
+	page := fastest(func() {
 		p, err := h(context.Background(), histID, "/home/you/projects/webapp", nil, 50)
-		fastest = min(fastest, time.Since(start))
 		if err != nil || len(p.Entries) != 50 {
 			t.Fatalf("%d entries, %v", len(p.Entries), err)
 		}
+	})
+	whole := fastest(func() {
+		p, err := h(context.Background(), histID, "/home/you/projects/webapp", nil, HistoryMaxLimit)
+		if err != nil || len(p.Entries) != HistoryMaxLimit {
+			t.Fatalf("%d entries, %v", len(p.Entries), err)
+		}
+	})
+	if page > whole/2 {
+		t.Fatalf("a page of 50 took %v, one of %d %v", page, HistoryMaxLimit, whole)
 	}
-	if fastest > time.Duration(slowdown)*200*time.Millisecond {
-		t.Fatalf("a page took %v at best", fastest)
+}
+
+// fastest is the shortest of five runs of f: a machine is busy, or scans the new file, once and not each time.
+func fastest(f func()) time.Duration {
+	best := time.Hour
+	for range 5 {
+		start := time.Now()
+		f()
+		best = min(best, time.Since(start))
 	}
+	return best
 }
 
 func TestTruncatesLongOutput(t *testing.T) {
