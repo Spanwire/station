@@ -38,8 +38,9 @@ const (
 
 // Judge holds what does not change while the station runs.
 type Judge struct {
-	Tasks   config.Tasks      // the owner's limits
-	Servers map[string]string // the model server of each agent that runs the station's own model, by its address
+	Tasks   config.Tasks           // the owner's limits
+	Servers map[string]string      // the model server of each agent that runs the station's own model, by its address
+	Limit   func(agent string) int // how many requests the agent's model server works on at once; 0: it doesn't say (ADR 0054)
 }
 
 // state is what one snapshot says of the machine, for one agent.
@@ -115,10 +116,20 @@ func (s state) limit() (why, reason string) {
 		return "", "takes tasks only " + t.Hours + " (its local time)"
 	case t.AtOnce != nil && len(s.running) >= *t.AtOnce:
 		return wire.RoomTasks, fmt.Sprintf("as many sessions run as its owner allows at once (%d)", *t.AtOnce)
-	case s.agent.Model != nil && s.onServer() >= config.ContextShare:
-		return wire.RoomTasks, fmt.Sprintf("its model server has room for %d sessions at once", config.ContextShare)
+	case s.agent.Model != nil && s.onServer() >= s.serverLimit():
+		return wire.RoomTasks, fmt.Sprintf("its model server has room for %d sessions at once", s.serverLimit())
 	}
 	return "", ""
+}
+
+// serverLimit is how many sessions the agent's model server takes at once: its own word, else ContextShare.
+func (s state) serverLimit() int {
+	if s.j.Limit != nil {
+		if n := s.j.Limit(s.agent.ID); n > 0 {
+			return n
+		}
+	}
+	return config.ContextShare
 }
 
 // onServer is how many running sessions ask the agent's model server.
