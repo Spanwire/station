@@ -19,6 +19,9 @@ func TestProtocol14LoadAndWait(t *testing.T) {
 	if agents[0].Wait != nil || agents[1].Wait == nil || *agents[1].Wait.Ms != 320 {
 		t.Fatalf("waits %+v %+v", agents[0].Wait, agents[1].Wait)
 	}
+	if agents[0].Speed != nil || agents[1].Speed == nil || agents[1].Speed.TokensPerSecond != 41.5 {
+		t.Fatalf("speeds %+v %+v", agents[0].Speed, agents[1].Speed)
+	}
 }
 
 // A server that didn't answer is "ms": null; a station that measures nothing sends neither field.

@@ -264,6 +264,14 @@ type Wait struct {
 	At string `json:"at"`
 }
 
+// Speed is how fast an agent's model wrote, in tokens per second, from the real answers of its
+// sessions, and when the newest of the turns it came from finished. Only with a Model of the
+// station's own (ADR 0055).
+type Speed struct {
+	TokensPerSecond float64 `json:"tokensPerSecond"`
+	At              string  `json:"at"`
+}
+
 // Room is whether a station takes another task for an agent now. Reason says why not, in words that don't move with
 // every measurement, so that a snapshot goes out only when the answer changes; Why is the same as one of Spanwire's
 // codes (RoomTasks and so on), "" where none fits. At is when the station worked it out.
@@ -333,6 +341,8 @@ type DrivenAgent struct {
 	Model *string `json:"model"` // the model it runs, when the station sets it (Qwen Code's); null: the agent's own choice
 	// Wait is how long its model server took for one token (protocol 14); only with a Model of the station's own.
 	Wait *Wait `json:"wait,omitempty"`
+	// Speed is how fast its model wrote (ADR 0055); only with a Model of the station's own.
+	Speed *Speed `json:"speed,omitempty"`
 	// Room is whether the station takes another task for it (protocol 15); only a connected station says it.
 	Room *Room `json:"room,omitempty"`
 	// Modes are the permission modes a start may name, bypass ones only where the station allows them.

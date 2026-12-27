@@ -7,6 +7,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/speed"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -26,6 +27,7 @@ func (d *Driver) track(id string, l *live, m acp.Message) {
 // answered notes the agent's answer to a request from Spanwire: the prompt is done; a set_mode it said yes to is
 // the mode now, since the adapter sends no current_mode_update for a client's set_mode. With d.mu held.
 func (d *Driver) answered(id string, l *live, m acp.Message) {
+	d.speedDone(l, m)
 	d.turnOver(l, m.ID)
 	mode, ok := l.setModes[acp.IDKey(m.ID)]
 	if !ok {
@@ -54,9 +56,50 @@ func requestOf(m acp.Message, now time.Time) wire.Request {
 	return r
 }
 
+// speedMeter is the Meter of the agent tool, made on first use. With d.mu held.
+func (d *Driver) speedMeter(tool string) *speed.Meter {
+	if m, ok := d.speeds[tool]; ok {
+		return m
+	}
+	m := &speed.Meter{}
+	d.speeds[tool] = m
+	return m
+}
+
+// speedDone takes the answer to the given prompt into the agent's Meter, when it has tokens: the turn
+// being measured is added, and forgotten either way, before turnOver forgets which prompt was given. An
+// answer with an error, or without usage, adds nothing. With d.mu held.
+func (d *Driver) speedDone(l *live, m acp.Message) {
+	if l.turn == nil {
+		return
+	}
+	if _, ok := l.prompts[acp.IDKey(m.ID)]; !ok {
+		return
+	}
+	turn := l.turn
+	l.turn = nil
+	if m.Error != nil {
+		return
+	}
+	var r struct {
+		Usage *struct {
+			OutputTokens  int64 `json:"outputTokens"`
+			ThoughtTokens int64 `json:"thoughtTokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(m.Result, &r) != nil || r.Usage == nil {
+		return
+	}
+	if tokens := r.Usage.OutputTokens + r.Usage.ThoughtTokens; tokens > 0 {
+		d.speedMeter(agent.ToolOf(l.kind)).Add(*turn, tokens, d.o.Now())
+	}
+}
+
 // update is the part of a session/update the driver keeps track of.
 type update struct {
 	Kind          string `json:"sessionUpdate"`
+	ToolCallID    string `json:"toolCallId"`
+	Status        string `json:"status"`
 	CurrentModeID string `json:"currentModeId"`
 	Used          int64  `json:"used"`
 	Size          int64  `json:"size"`
@@ -81,6 +124,20 @@ func (d *Driver) updated(id string, l *live, m acp.Message) {
 	_ = json.Unmarshal(m.Params, &p)
 	var u update
 	_ = json.Unmarshal(p.Update, &u)
+	if l.turn != nil {
+		switch u.Kind {
+		case "agent_message_chunk", "agent_thought_chunk":
+			l.turn.Wrote(d.o.Now())
+		case "tool_call":
+			if u.ToolCallID != "" {
+				l.turn.ToolBegun(u.ToolCallID, d.o.Now())
+			}
+		case "tool_call_update":
+			if u.Status != "" && u.Status != "pending" && u.ToolCallID != "" {
+				l.turn.ToolCalled(u.ToolCallID, d.o.Now())
+			}
+		}
+	}
 	switch u.Kind {
 	case "tool_call", "tool_call_update":
 		d.compactionUpdated(id, l, p.Update)

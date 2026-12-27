@@ -440,7 +440,8 @@ func Same(a, b wire.Snapshot) bool {
 	return errA == nil && errB == nil && bytes.Equal(x, y)
 }
 
-// withoutLoad is s without its load, its agents' waits and the times of their rooms. s's own agents are not changed.
+// withoutLoad is s without its load, its agents' waits and speeds and the times of their rooms. A changing speed
+// alone must send no snapshot. s's own agents are not changed.
 func withoutLoad(s wire.Snapshot) wire.Snapshot {
 	s.Station.Load = nil
 	if s.Station.DrivenStation == nil {
@@ -450,6 +451,7 @@ func withoutLoad(s wire.Snapshot) wire.Snapshot {
 	d.Agents = append([]wire.DrivenAgent(nil), d.Agents...)
 	for i := range d.Agents {
 		d.Agents[i].Wait = nil
+		d.Agents[i].Speed = nil
 		if r := d.Agents[i].Room; r != nil {
 			timeless := *r
 			timeless.At = ""

@@ -10,6 +10,7 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/waiting"
+	"github.com/Spanwire/station/station/internal/speed"
 )
 
 // How many prompts of a session wait at most for an agent that takes one at a time, and how large they are together
@@ -84,6 +85,7 @@ func (d *Driver) giveNext(l *live) {
 	}
 	p := l.waits[0]
 	l.waits, l.given = l.waits[1:], p
+	l.turn = &speed.Turn{} // the turn being measured (ADR 0055); a taken-over session has none
 	l.prompts[acp.IDKey(p.ID)] = p.Params
 	d.o.Waiting.Mark(l.id, p, true, p.Again)
 	d.stands(l)
@@ -100,6 +102,7 @@ func (d *Driver) giveNext(l *live) {
 		if l.given == p {
 			delete(l.prompts, acp.IDKey(p.ID))
 			l.waits, l.given = append([]*waiting.Prompt{p}, l.waits...), nil
+			l.turn = nil
 		}
 		d.mu.Unlock()
 	}

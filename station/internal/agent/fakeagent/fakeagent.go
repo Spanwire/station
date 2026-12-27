@@ -39,6 +39,14 @@ type Script struct {
 	QuietSetMode bool `json:"quietSetMode,omitempty"`
 	// OneAtATime refuses a prompt while a turn runs, as OpenCode does (#152).
 	OneAtATime bool `json:"oneAtATime,omitempty"`
+	// Usage, when set, is the usage every prompt's answer carries.
+	Usage *PromptUsage `json:"usage,omitempty"`
+}
+
+// PromptUsage is the usage of a prompt's answer: outputTokens and thoughtTokens, as separate numbers.
+type PromptUsage struct {
+	OutputTokens  int64 `json:"outputTokens"`
+	ThoughtTokens int64 `json:"thoughtTokens"`
 }
 
 // Step is one thing the agent does during a turn; exactly one field is set.
