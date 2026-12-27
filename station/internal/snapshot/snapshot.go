@@ -394,7 +394,7 @@ func drivenState(s wire.Session, tr *claude.Transcript, jobs []claude.Job, missi
 	if s.Status == "working" {
 		status = "busy"
 	}
-	st, reason := state.Derive(state.Inputs{Status: status, StatusSince: since, Stopped: s.Status == "stopped", Transcript: tr, Clones: s.Clones, Missing: missing, Jobs: jobs}, now, doneAfter)
+	st, reason := state.Derive(state.Inputs{Status: status, Driven: true, StatusSince: since, Stopped: s.Status == "stopped", Transcript: tr, Clones: s.Clones, Missing: missing, Jobs: jobs}, now, doneAfter)
 	if s.Driven != nil && s.Driven.Retry != nil {
 		// The agent retries the model request: say so, and from the third attempt, need its person (#142).
 		why := fmt.Sprintf("the model doesn't answer: %s, attempt %d", s.Driven.Retry.Message, s.Driven.Retry.Attempt)

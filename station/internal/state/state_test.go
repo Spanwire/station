@@ -41,6 +41,8 @@ func TestDerive(t *testing.T) {
 		{"question", Inputs{Status: "idle", StatusSince: ago(3 * time.Hour), Transcript: tr(claude.MoveQuestion, 3*time.Hour, "AskUserQuestion")}, wire.NeedsYou, "asked a question 3 h ago"},
 		{"plan approval", Inputs{Status: "idle", StatusSince: ago(10 * time.Minute), Transcript: tr(claude.MovePermission, 10*time.Minute, "ExitPlanMode")}, wire.NeedsYou, "asked to approve a plan 10 min ago"},
 		{"tool waiting while idle is a permission prompt", Inputs{Status: "idle", StatusSince: ago(5 * time.Minute), Transcript: tr(claude.MoveToolRunning, 5*time.Minute, "Bash")}, wire.NeedsYou, "asked for permission to use Bash 5 min ago"},
+		{"a driven session's running tool is work", Inputs{Status: "idle", Driven: true, StatusSince: ago(5 * time.Minute), Transcript: tr(claude.MoveToolRunning, 5*time.Minute, "Bash")}, wire.Working, "running Bash for 5 min"},
+		{"a stopped driven session runs nothing", Inputs{Status: "idle", Driven: true, Stopped: true, StatusSince: ago(5 * time.Minute), Transcript: tr(claude.MoveToolRunning, 5*time.Minute, "Bash")}, wire.NeedsYou, "stopped for 5 min"},
 		{"question beats unsaved work", Inputs{Status: "idle", StatusSince: ago(3 * time.Hour), Transcript: tr(claude.MoveQuestion, 3*time.Hour, ""), Clones: []wire.Clone{dirty}}, wire.NeedsYou, "asked a question 3 h ago"},
 		{"question long ago is never done", Inputs{Status: "idle", StatusSince: ago(30 * time.Hour), Transcript: tr(claude.MoveQuestion, 30*time.Hour, "")}, wire.NeedsYou, "asked a question 30 h ago"},
 		{"dirty files", Inputs{Status: "idle", StatusSince: ago(5 * time.Hour), Transcript: tr(claude.MoveReply, 5*time.Hour, ""), Clones: []wire.Clone{clean, dirty}}, wire.Unsaved, "unsaved work in webapp-login: 2 changed files"},
