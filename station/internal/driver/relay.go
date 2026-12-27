@@ -59,6 +59,7 @@ func (d *Driver) handle(id string, l *live, it agent.Item) int64 {
 		return 0
 	}
 	if m.IsResponse() && m.StationID() { // the answer to the station's own prompt
+		d.speedDone(l, m)
 		d.turnOver(l, m.ID)
 		d.status(l)
 		return 0

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/speed"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -151,6 +153,7 @@ type Driver struct {
 	listed     map[string]bool               // sessions a snapshot that reached Spanwire listed (AwaitListing)
 	queued     int64                         // the count of queued entries
 	resuming   sync.Map                      // session id → *sync.Mutex: one resume at a time per session
+	speeds     map[string]*speed.Meter       // one Meter per agent, by agent.ToolOf (ADR 0055)
 	// compactions are the ids the finished compactions had live, by session (compaction.go)
 	compactions map[string]map[compactFacts]string
 	claiming    map[string]bool // agent names a start is taking (ADR 0024: one name, one running session)
@@ -200,6 +203,7 @@ type live struct {
 	ring      []wire.ACPItem
 	ringBytes int                           // of the ring's messages
 	images    bool                          // the agent takes images in a prompt
+	turn      *speed.Turn                   // the turn being measured, nil: none (ADR 0055)
 	prompts   map[string]agent.PromptParams // open prompts by id
 	requests  map[string]*openRequest       // open agent requests by id
 	setModes  map[string]string             // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
@@ -279,7 +283,7 @@ func New(o Options) *Driver {
 	if o.AddFolder == "" {
 		o.AddFolder = "station folder add"
 	}
-	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, left: map[string][]*waiting.Prompt{}, compactions: map[string]map[compactFacts]string{},
+	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, left: map[string][]*waiting.Prompt{}, speeds: map[string]*speed.Meter{}, compactions: map[string]map[compactFacts]string{},
 		next: o.Now().UnixMilli(), // its prompts' ids differ from those before a restart, which may still wait (ADR 0044)
 		kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
 	d.set = d.loadSettings()
@@ -309,6 +313,11 @@ func (d *Driver) offers(allowBypass bool, defaultMode string) []wire.DrivenAgent
 			RemoteControl: k.RemoteControl, Connectors: k.Connectors}
 		if k.StationModel {
 			a.Model = wire.Str(d.o.Models[k.ID])
+			if m, ok := d.speeds[agent.ToolOf(k.ID)]; ok {
+				if per, at, ok := m.PerSecond(); ok {
+					a.Speed = &wire.Speed{TokensPerSecond: math.Round(per*10) / 10, At: stamp(at)}
+				}
+			}
 		}
 		out = append(out, a)
 	}

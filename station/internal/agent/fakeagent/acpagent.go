@@ -247,7 +247,11 @@ func (a *agent) prompt(id json.RawMessage, p params) {
 			a.fail(id, failed)
 			return
 		}
-		a.respond(id, map[string]string{"stopReason": reason})
+		result := map[string]any{"stopReason": reason}
+		if a.script.Usage != nil {
+			result["usage"] = map[string]any{"outputTokens": a.script.Usage.OutputTokens, "thoughtTokens": a.script.Usage.ThoughtTokens}
+		}
+		a.respond(id, result)
 	}()
 }
 
