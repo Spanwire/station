@@ -164,3 +164,10 @@ jobs:
           for bin in dist/station_darwin_*/station; do
             otool -L "$bin" | grep -q LocalAuthentication || { echo "$bin: built without cgo, no Touch ID"; exit 1; }
           done
+      - name: The macOS station's door knows Spanwire's app (ADR 0057)
+        run: |
+          for bin in dist/station_darwin_*/station; do
+            for value in Z6DPG9H8FJ app.spanwire.native; do
+              grep -aqF "$value" "$bin" || { echo "$bin: $value is not built in, its door lets no app in"; exit 1; }
+            done
+          done

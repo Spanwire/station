@@ -5,9 +5,9 @@ import (
 	"runtime"
 )
 
-// TeamID and AppID name the only app the door lets in on macOS: Spanwire's, signed with its Developer ID. Set at
-// build time (-ldflags "-X github.com/Spanwire/station/station/internal/door.TeamID=…"); while either is empty the
-// door lets nobody in.
+// TeamID and AppID name the only app the door lets in on macOS: Spanwire's, signed by its team. A release sets
+// both at build time (.goreleaser.yaml, ADR 0057); while either is empty, as in a build from a checkout, the door lets
+// nobody in.
 var (
 	TeamID = ""
 	AppID  = ""
