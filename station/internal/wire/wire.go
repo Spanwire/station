@@ -239,11 +239,14 @@ const (
 // Network is the network of the interface a station reaches Spanwire through: its MAC address, its IPv4 address with the
 // prefix length, the network's broadcast address, and its default gateway's MAC address, null when the system doesn't
 // know it. With it another station there can wake the machine, and Spanwire can tell two networks apart.
+// WakeOnLan says whether the card reacts to a wake-up packet as it is set now, null where the station can't tell
+// (Spanwire #514).
 type Network struct {
 	MAC        string  `json:"mac"`
 	Address    string  `json:"address"`
 	Broadcast  string  `json:"broadcast"`
 	GatewayMAC *string `json:"gatewayMac"`
+	WakeOnLan  *bool   `json:"wakeOnLan"`
 }
 
 // Load is how busy the machine is: CPU is the 1-minute load average per core the station may use (0 and up),

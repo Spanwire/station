@@ -148,6 +148,7 @@ func openCodeConfig(o OpenCode) map[string]any {
 	for _, hidden := range []string{"build", "plan", "general", "explore"} {
 		agents[hidden] = map[string]any{"hidden": true}
 	}
+	agents["title"] = map[string]any{"disabled": true} // its request outlives a cancel and holds the model (#108)
 	modes := map[string][]openCodeRule{
 		"ask":                    {},
 		"edit":                   edit,
@@ -167,6 +168,7 @@ func openCodeConfig(o OpenCode) map[string]any {
 		"share":         "disabled",
 		"update":        "disable",
 		"permissions":   base,
+		"instructions":  []string{o.howToPath()}, // added to OpenCode's own prompt; an agent's "system" would replace it
 		"websearch":     webSearchSetting(o.WebSearch),
 		"default_agent": agent.KindOf(agent.OpenCode).DefaultMode,
 		"agents":        agents,

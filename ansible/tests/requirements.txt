@@ -1,2 +1,3 @@
+ansible==15.1.0 # holds community.general and community.docker, so nothing comes from galaxy.ansible.com (#193)
 ansible-core==2.22.1
 ansible-lint==26.11.1

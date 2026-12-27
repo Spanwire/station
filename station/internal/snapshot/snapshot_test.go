@@ -442,3 +442,13 @@ func TestUpdateCountsAsAChange(t *testing.T) {
 		t.Fatal("a failed update counts as no change")
 	}
 }
+
+// A driven session with no open request isn't waiting for a permission, also when a tool runs without a prompt (#178).
+func TestDrivenState_RunningToolIsWork(t *testing.T) {
+	now := time.Date(2026, 12, 2, 20, 0, 0, 0, time.UTC)
+	tr := &claude.Transcript{LastMove: claude.MoveToolRunning, LastAt: now.Add(-3 * time.Minute), Tool: "Bash"}
+	s := wire.Session{Status: "idle", StatusSince: "2026-12-02T19:57:00.000Z"}
+	if got, why := drivenState(s, tr, nil, nil, now, time.Hour); got != wire.Working || why != "running Bash for 3 min" {
+		t.Fatalf("state %s %q", got, why)
+	}
+}
