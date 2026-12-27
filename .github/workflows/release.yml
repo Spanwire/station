@@ -1,7 +1,8 @@
 name: release
-# A tag v* builds and publishes every channel (ADR 0005): GoReleaser makes the GitHub release (archives, .deb) and
+# A tag v* builds and publishes every channel (ADR 0005): GoReleaser makes the GitHub release as a draft (archives, .deb) and
 # pushes the Homebrew cask to Spanwire/homebrew-tap; the apt job adds the .deb packages to Spanwire/apt
-# (https://apt.spanwire.app) and signs it. Each archive gets an SBOM, and every file in checksums.txt a build provenance attestation
+# (https://apt.spanwire.app) and signs it; the publish job makes the release visible last, because Spanwire offers an update
+# as soon as it sees one (#202). Each archive gets an SBOM, and every file in checksums.txt a build provenance attestation
 # (gh attestation verify <file> --repo Spanwire/station). Prereleases (v1.2.3-rc.1) get the GitHub release only.
 on:
   push:
@@ -39,7 +40,7 @@ jobs:
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # a draft release is visible only to who may write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,3 +68,23 @@ jobs:
           git add -A
           git commit -m "spanwire-station ${GITHUB_REF_NAME#v}"
           git push
+  publish:
+    needs: [release, apt]
+    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.apt.result == 'success' || needs.apt.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait until apt.spanwire.app has the version
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: |
+          for _ in $(seq 60); do
+            if curl -fsS https://apt.spanwire.app/dists/stable/main/binary-amd64/Packages | grep -Fx "Version: ${GITHUB_REF_NAME#v}" >/dev/null; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::apt.spanwire.app has no ${GITHUB_REF_NAME#v} after 10 minutes; the release stays a draft"
+          exit 1
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

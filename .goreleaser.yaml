@@ -121,5 +121,5 @@ changelog:
   sort: asc
 
 release:
-  draft: false
+  draft: true # the workflow's last job publishes it, once apt has the version (#202)
   prerelease: auto
