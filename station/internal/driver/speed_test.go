@@ -58,6 +58,27 @@ func TestSpeedFromARealAnswer(t *testing.T) {
 	})
 }
 
+// A turn of the fake agent makes RealWait say a wait for its first piece (ADR 0056).
+func TestRealWaitFromARealTurn(t *testing.T) {
+	dir := t.TempDir()
+	f := setup(t, fakeagent.Script{}, false, speedQueueing(dir, speedScript))
+	id := startQueueing(t, f.d)
+	f.send(t, id, prompt(id, "sw-1", "fast"))
+	waitFor(t, "a real wait", func() bool {
+		_, _, ok := f.d.RealWait(agent.OpenCode)
+		return ok
+	})
+}
+
+// Without any turn RealWait says false (ADR 0056).
+func TestRealWaitWithoutATurn(t *testing.T) {
+	dir := t.TempDir()
+	f := setup(t, fakeagent.Script{}, false, speedQueueing(dir, speedScript))
+	if wait, when, ok := f.d.RealWait(agent.OpenCode); ok || wait != 0 || !when.IsZero() {
+		t.Fatalf("got %v %v %v", wait, when, ok)
+	}
+}
+
 // An answer without usage makes no speed, however long the turn wrote (ADR 0055).
 func TestNoSpeedWithoutUsage(t *testing.T) {
 	dir := t.TempDir()

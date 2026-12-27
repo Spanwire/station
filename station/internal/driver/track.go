@@ -56,14 +56,26 @@ func requestOf(m acp.Message, now time.Time) wire.Request {
 	return r
 }
 
+// speedByAgent is what one agent's measured turns came to: its Meter and its Waits.
+// With d.mu held.
+type speedByAgent struct {
+	meter speed.Meter
+	waits speed.Waits
+}
+
+// speedOf is the agent tool's speedByAgent, made on first use. With d.mu held.
+func (d *Driver) speedOf(tool string) *speedByAgent {
+	if s, ok := d.speeds[tool]; ok {
+		return s
+	}
+	s := &speedByAgent{}
+	d.speeds[tool] = s
+	return s
+}
+
 // speedMeter is the Meter of the agent tool, made on first use. With d.mu held.
 func (d *Driver) speedMeter(tool string) *speed.Meter {
-	if m, ok := d.speeds[tool]; ok {
-		return m
-	}
-	m := &speed.Meter{}
-	d.speeds[tool] = m
-	return m
+	return &d.speedOf(tool).meter
 }
 
 // speedDone takes the answer to the given prompt into the agent's Meter, when it has tokens: the turn
@@ -125,16 +137,24 @@ func (d *Driver) updated(id string, l *live, m acp.Message) {
 	var u update
 	_ = json.Unmarshal(p.Update, &u)
 	if l.turn != nil {
+		now := d.o.Now()
 		switch u.Kind {
 		case "agent_message_chunk", "agent_thought_chunk":
-			l.turn.Wrote(d.o.Now())
+			if wait, ok := l.turn.Wrote(now); ok {
+				d.speedOf(agent.ToolOf(l.kind)).waits.Add(wait, now)
+			}
 		case "tool_call":
 			if u.ToolCallID != "" {
-				l.turn.ToolBegun(u.ToolCallID, d.o.Now())
+				if wait, ok := l.turn.ToolBegun(u.ToolCallID, now); ok {
+					d.speedOf(agent.ToolOf(l.kind)).waits.Add(wait, now)
+				}
 			}
 		case "tool_call_update":
 			if u.Status != "" && u.Status != "pending" && u.ToolCallID != "" {
-				l.turn.ToolCalled(u.ToolCallID, d.o.Now())
+				l.turn.ToolCalled(u.ToolCallID, now)
+				if u.Status == "completed" || u.Status == "failed" {
+					l.turn.ToolEnded(u.ToolCallID, now)
+				}
 			}
 		}
 	}

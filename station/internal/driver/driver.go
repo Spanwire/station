@@ -153,7 +153,7 @@ type Driver struct {
 	listed     map[string]bool               // sessions a snapshot that reached Spanwire listed (AwaitListing)
 	queued     int64                         // the count of queued entries
 	resuming   sync.Map                      // session id → *sync.Mutex: one resume at a time per session
-	speeds     map[string]*speed.Meter       // one Meter per agent, by agent.ToolOf (ADR 0055)
+	speeds     map[string]*speedByAgent      // one Meter and Waits per agent, by agent.ToolOf (ADR 0055, 0056)
 	// compactions are the ids the finished compactions had live, by session (compaction.go)
 	compactions map[string]map[compactFacts]string
 	claiming    map[string]bool // agent names a start is taking (ADR 0024: one name, one running session)
@@ -283,7 +283,7 @@ func New(o Options) *Driver {
 	if o.AddFolder == "" {
 		o.AddFolder = "station folder add"
 	}
-	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, left: map[string][]*waiting.Prompt{}, speeds: map[string]*speed.Meter{}, compactions: map[string]map[compactFacts]string{},
+	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, left: map[string][]*waiting.Prompt{}, speeds: map[string]*speedByAgent{}, compactions: map[string]map[compactFacts]string{},
 		next: o.Now().UnixMilli(), // its prompts' ids differ from those before a restart, which may still wait (ADR 0044)
 		kick: make(chan struct{}, 1), ready: make(chan struct{}, 1), listed: map[string]bool{}}
 	d.set = d.loadSettings()
@@ -313,8 +313,8 @@ func (d *Driver) offers(allowBypass bool, defaultMode string) []wire.DrivenAgent
 			RemoteControl: k.RemoteControl, Connectors: k.Connectors}
 		if k.StationModel {
 			a.Model = wire.Str(d.o.Models[k.ID])
-			if m, ok := d.speeds[agent.ToolOf(k.ID)]; ok {
-				if per, at, ok := m.PerSecond(); ok {
+			if s, ok := d.speeds[agent.ToolOf(k.ID)]; ok {
+				if per, at, ok := s.meter.PerSecond(); ok {
 					a.Speed = &wire.Speed{TokensPerSecond: math.Round(per*10) / 10, At: stamp(at)}
 				}
 			}
@@ -357,6 +357,19 @@ func (d *Driver) Working(tool string) int {
 		}
 	}
 	return n
+}
+
+// RealWait is the shortest wait of the agent tool's last 2 minutes, how long its model took
+// until its first piece, with the time it ended; false when there is none. The shortest counts,
+// because a long one can also come from a long prompt.
+func (d *Driver) RealWait(tool string) (time.Duration, time.Time, bool) {
+	tool = agent.ToolOf(tool)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if s, ok := d.speeds[tool]; ok {
+		return s.waits.Shortest(d.o.Now().Add(-speed.WaitsWindow))
+	}
+	return 0, time.Time{}, false
 }
 
 // Runs reports whether the session is running now.
