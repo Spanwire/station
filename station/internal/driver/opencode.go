@@ -168,6 +168,7 @@ func openCodeConfig(o OpenCode) map[string]any {
 		"share":         "disabled",
 		"update":        "disable",
 		"permissions":   base,
+		"instructions":  []string{o.howToPath()}, // added to OpenCode's own prompt; an agent's "system" would replace it
 		"websearch":     webSearchSetting(o.WebSearch),
 		"default_agent": agent.KindOf(agent.OpenCode).DefaultMode,
 		"agents":        agents,

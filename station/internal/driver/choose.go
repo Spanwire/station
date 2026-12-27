@@ -205,8 +205,11 @@ func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, 
 	}
 	if o := cfg.OpenCode; o != nil {
 		agents[agent.OpenCode] = acprunner.New(acprunner.Config{Tool: agent.OpenCode, Command: append([]string{o.Command}, OpenCodeArgs...),
-			StartEnv: func(ctx context.Context) []string { return openCodeEnv(o.withContext(ctx)) },
-			Roots:    cfg.Roots, LiveRoots: cfg.LiveRoots, AllowBypass: cfg.AllowBypass, Version: cfg.Version, Relay: cfg.Relay,
+			StartEnv: func(ctx context.Context) []string {
+				o.writeHowTo()
+				return openCodeEnv(o.withContext(ctx))
+			},
+			Roots: cfg.Roots, LiveRoots: cfg.LiveRoots, AllowBypass: cfg.AllowBypass, Version: cfg.Version, Relay: cfg.Relay,
 			ModeOption: "mode", Modes: agent.OpenCodeModes, TextOnly: !o.Images}, sp)
 	}
 	if cfg.Runner == RunnerStreamJSON {
