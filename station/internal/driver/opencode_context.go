@@ -14,6 +14,10 @@ import (
 // openCodeOutput is the longest answer OpenCode asks the model for, in tokens: its own default.
 const openCodeOutput = 32000
 
+// openCodeContext is the longest context a session gets, in tokens, whatever the model server has: a session gets slower
+// the fuller it is, and OpenCode compacts it only shortly before it is full (#180).
+const openCodeContext = 131072
+
 // contextTimeout is how long a start waits for the model server to say its model's context: one that sleeps or is
 // busy must not hold it up.
 const contextTimeout = 3 * time.Second
@@ -57,6 +61,7 @@ func (o OpenCode) withContext(ctx context.Context) OpenCode {
 		if o.Context = m.MaxModelLen; o.Context == 0 {
 			o.Context = m.Meta.Ctx / config.ContextShare // so that that many long sessions fit beside each other
 		}
+		o.Context = min(o.Context, openCodeContext)
 	}
 	return o
 }

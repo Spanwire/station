@@ -265,17 +265,24 @@ func TestStatusSince(t *testing.T) {
 	}
 }
 
-// Running counts the live sessions of an agent (ADR 0038): Claude Code's for "", none of another's, none once it ended.
-func TestRunningCountsLiveSessionsOfTheAgent(t *testing.T) {
-	code := 3
-	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{"die": {{Exit: &code}}}}, false)
-	if f.d.Running(agent.ClaudeCode) != 0 {
-		t.Fatal("a session before any started")
-	}
+// Working counts the sessions of an agent that work on a prompt (ADR 0053): not an open one that does nothing, not one
+// that waits for a person, and none of another agent's.
+func TestWorkingCountsSessionsThatWork(t *testing.T) {
+	f := setup(t, fakeagent.Script{Prompts: map[string][]fakeagent.Step{
+		"slow": {{Sleep: 400}, {Say: "slept"}}, "ask": {{Permission: "git push"}}}}, false)
 	id := f.start(t, "")
-	if f.d.Running("") != 1 || f.d.Running(agent.ClaudeCode) != 1 || f.d.Running(agent.QwenCode) != 0 {
-		t.Fatalf("running %d %d", f.d.Running(""), f.d.Running(agent.QwenCode))
+	if n := f.d.Working(agent.ClaudeCode); n != 0 {
+		t.Fatalf("%d working, though the session only is open", n)
 	}
-	f.send(t, id, prompt(id, "sw-1", "die"))
-	waitFor(t, "no session running", func() bool { return f.d.Running(agent.ClaudeCode) == 0 })
+	f.send(t, id, prompt(id, "sw-1", "slow"))
+	waitFor(t, "the session works", func() bool { return f.d.Working("") == 1 && f.d.Working(agent.ClaudeCode) == 1 })
+	if n := f.d.Working(agent.QwenCode); n != 0 {
+		t.Fatalf("%d of another agent", n)
+	}
+	waitFor(t, "the turn ended", func() bool { return f.d.Working(agent.ClaudeCode) == 0 })
+	f.send(t, id, prompt(id, "sw-2", "ask"))
+	waitFor(t, "the request", func() bool { return f.session(t, id).Status == "waiting" })
+	if n := f.d.Working(agent.ClaudeCode); n != 0 {
+		t.Fatalf("%d working, though the session waits for a person", n)
+	}
 }

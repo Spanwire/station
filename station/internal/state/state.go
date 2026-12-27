@@ -16,6 +16,7 @@ type Inputs struct {
 	Status      string // "busy" or "idle"
 	StatusSince time.Time
 	Stopped     bool               // a background session without a process: stopped, or finished
+	Driven      bool               // the station runs it and knows its open requests: a running tool is never a hidden permission prompt (#178)
 	Transcript  *claude.Transcript // nil when it could not be read
 	Clones      []wire.Clone
 	Missing     []string     // sources that failed for this session, each "<source>: <error>"
@@ -45,8 +46,13 @@ func Derive(in Inputs, now time.Time, doneAfter time.Duration) (wire.State, stri
 		return wire.NeedsYou, "asked a question " + duration(now.Sub(since)) + " ago"
 	case claude.MovePermission:
 		return wire.NeedsYou, "asked to approve a plan " + duration(now.Sub(since)) + " ago"
-	case claude.MoveToolRunning: // idle with a tool call open: Claude waits for a permission prompt
-		return wire.NeedsYou, fmt.Sprintf("asked for permission to use %s %s ago", in.Transcript.Tool, duration(now.Sub(since)))
+	case claude.MoveToolRunning:
+		if !in.Driven { // idle with a tool call open: Claude waits for a permission prompt
+			return wire.NeedsYou, fmt.Sprintf("asked for permission to use %s %s ago", in.Transcript.Tool, duration(now.Sub(since)))
+		}
+		if !in.Stopped { // it went on by itself, without a prompt from the station
+			return wire.Working, fmt.Sprintf("running %s for %s", in.Transcript.Tool, duration(now.Sub(since)))
+		}
 	}
 	if len(in.Jobs) > 0 && !in.Stopped { // a stopped session's jobs ended with its process
 		return wire.Working, waiting(in.Jobs, now)
