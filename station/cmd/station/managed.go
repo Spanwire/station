@@ -41,7 +41,12 @@ func logManaged(name string, log *slog.Logger) {
 		log.Info("the folders are set by the administrator's file", "file", path, "folders", a.Folders)
 	}
 	if t := a.Tasks; t != nil {
-		log.Info("the limits on tasks are set by the administrator's file", "file", path, "at_once", t.AtOnce, "hours", t.Hours)
+		args := []any{"file", path}
+		if t.AtOnce != nil {
+			args = append(args, "at_once", *t.AtOnce)
+		}
+		args = append(args, "hours", t.Hours)
+		log.Info("the limits on tasks are set by the administrator's file", args...)
 	}
 	if w := a.WakeOnLAN; w != nil {
 		log.Info("waking over the network is set by the administrator's file", "file", path, "wake_on_lan", *w)

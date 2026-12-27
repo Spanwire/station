@@ -71,6 +71,32 @@ func TestAdminAgentHolds(t *testing.T) {
 	}
 }
 
+// The start log says the limit on tasks as its number, not its address, and leaves at_once out when the file sets
+// only the hours; a nil AtOnce must not be dereferenced.
+func TestLogManagedTasks(t *testing.T) {
+	three := 3
+	for _, tc := range []struct {
+		name    string
+		tasks   *config.Tasks
+		want    string
+		notWant string
+	}{
+		{name: "at_once 0", tasks: &config.Tasks{AtOnce: new(int), Hours: "19:00-07:00"}, want: "at_once=0"},
+		{name: "at_once 3", tasks: &config.Tasks{AtOnce: &three, Hours: "19:00-07:00"}, want: "at_once=3"},
+		{name: "only hours", tasks: &config.Tasks{Hours: "19:00-07:00"}, notWant: "at_once"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fileSays(t, config.Managed{Tasks: tc.tasks}, nil)
+			var log bytes.Buffer
+			logManaged("work", slog.New(slog.NewTextHandler(&log, nil)))
+			out := log.String()
+			if strings.Contains(out, "0x") || tc.want != "" && !strings.Contains(out, tc.want) || tc.notWant != "" && strings.Contains(out, tc.notWant) {
+				t.Errorf("log: %s", out)
+			}
+		})
+	}
+}
+
 // A file that can't be used leaves Claude Code only and no folder, not the configuration's; install refuses, and the
 // folder commands say why.
 func TestManagedUnusable(t *testing.T) {
