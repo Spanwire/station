@@ -58,6 +58,88 @@ func TestWaitAsksOneTokenWithTheKeyAndNothingElse(t *testing.T) {
 	}
 }
 
+// A busy agent with a quick real wait sends no request: the wait from real work is the measurement.
+func TestWaitBusyQuickRealWaitSendsNoRequest(t *testing.T) {
+	var requests atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer s.Close()
+	ended := time.Date(2026, 12, 5, 9, 19, 50, 0, time.UTC)
+	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL, Model: "m"}}, Now: func() time.Time { return at },
+		Working: func(string) int { return 1 },
+		Real:    func(_ string, _ time.Duration) (time.Duration, time.Time, bool) { return time.Second, ended, true }}
+	w.Poll(context.Background())
+	if requests.Load() != 0 {
+		t.Fatalf("%d requests", requests.Load())
+	}
+	c := w.Current("a")
+	if c == nil || c.Ms == nil || *c.Ms != 1000 || c.At != "2026-12-05T09:19:50.000Z" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// A busy agent with a slow real wait still asks for one token: a long wait can come from a long prompt.
+func TestWaitBusySlowRealWaitSendsOneToken(t *testing.T) {
+	var requests atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer s.Close()
+	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL, Model: "m"}}, Now: func() time.Time { return at },
+		Working: func(string) int { return 1 },
+		Real: func(_ string, under time.Duration) (time.Duration, time.Time, bool) {
+			if wait := 5 * time.Second; wait >= under {
+				return 0, time.Time{}, false
+			} else {
+				return wait, at, true
+			}
+		}}
+	w.Poll(context.Background())
+	if requests.Load() != 1 {
+		t.Fatalf("%d requests", requests.Load())
+	}
+	if c := w.Current("a"); c == nil || c.Ms == nil {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// A busy agent with no real wait still asks for one token.
+func TestWaitBusyNoRealWaitSendsOneToken(t *testing.T) {
+	var requests atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer s.Close()
+	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL, Model: "m"}}, Now: func() time.Time { return at },
+		Working: func(string) int { return 1 },
+		Real:    func(_ string, _ time.Duration) (time.Duration, time.Time, bool) { return 0, time.Time{}, false }}
+	w.Poll(context.Background())
+	if requests.Load() != 1 {
+		t.Fatalf("%d requests", requests.Load())
+	}
+}
+
+// An idle agent with a quick real wait is still asked for /models: a real wait says nothing while none works.
+func TestWaitIdleQuickRealWaitAsksModels(t *testing.T) {
+	var asked atomic.Value
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.Method + " " + r.URL.Path)
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer s.Close()
+	w := &Waiter{Targets: []Target{{Agent: "a", BaseURL: s.URL + "/v1/", Model: "m"}}, Now: func() time.Time { return at },
+		Working: func(string) int { return 0 },
+		Real:    func(_ string, _ time.Duration) (time.Duration, time.Time, bool) { return time.Second, at, true }}
+	w.Poll(context.Background())
+	if got, _ := asked.Load().(string); got != "GET /v1/models" {
+		t.Fatalf("asked %q", got)
+	}
+}
+
 // While no session of the agent runs, the server is only asked whether it answers (GET /models), never for a token:
 // a request that makes the model work keeps an idle server from unloading it.
 func TestWaitIdleAsksModelsAndNeverForAToken(t *testing.T) {

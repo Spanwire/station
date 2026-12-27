@@ -86,6 +86,7 @@ func (d *Driver) giveNext(l *live) {
 	p := l.waits[0]
 	l.waits, l.given = l.waits[1:], p
 	l.turn = &speed.Turn{} // the turn being measured (ADR 0055); a taken-over session has none
+	l.turn.Asked(d.o.Now())
 	l.prompts[acp.IDKey(p.ID)] = p.Params
 	d.o.Waiting.Mark(l.id, p, true, p.Again)
 	d.stands(l)

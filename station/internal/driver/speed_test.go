@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
@@ -56,6 +57,27 @@ func TestSpeedFromARealAnswer(t *testing.T) {
 		per, ok := speedOf(f.d)
 		return ok && per > 100 && per < 150 // 300 tokens over about 2.6 seconds
 	})
+}
+
+// A turn of the fake agent makes RealWait say a wait for its first piece (ADR 0056).
+func TestRealWaitFromARealTurn(t *testing.T) {
+	dir := t.TempDir()
+	f := setup(t, fakeagent.Script{}, false, speedQueueing(dir, speedScript))
+	id := startQueueing(t, f.d)
+	f.send(t, id, prompt(id, "sw-1", "fast"))
+	waitFor(t, "a real wait", func() bool {
+		_, _, ok := f.d.RealWait(agent.OpenCode, 3*time.Second)
+		return ok
+	})
+}
+
+// Without any turn RealWait says false (ADR 0056).
+func TestRealWaitWithoutATurn(t *testing.T) {
+	dir := t.TempDir()
+	f := setup(t, fakeagent.Script{}, false, speedQueueing(dir, speedScript))
+	if wait, when, ok := f.d.RealWait(agent.OpenCode, 3*time.Second); ok || wait != 0 || !when.IsZero() {
+		t.Fatalf("got %v %v %v", wait, when, ok)
+	}
 }
 
 // An answer without usage makes no speed, however long the turn wrote (ADR 0055).
