@@ -25,6 +25,7 @@ type machine struct {
 	usage    *wire.ClaudeUsage
 	sessions []wire.Session
 	tasks    config.Tasks
+	limit    func(string) int
 }
 
 func ms(v int64) *int64 { return &v }
@@ -55,7 +56,7 @@ func (m machine) judge(agent string) wire.Room {
 	st := wire.Station{Load: m.load, ClaudeUsage: m.usage, DrivenStation: &wire.DrivenStation{Agents: []wire.DrivenAgent{
 		{ID: claude}, {ID: qwen, Model: &model, Wait: m.wait}, {ID: open, Model: &model, Wait: m.wait},
 	}}}
-	j := Judge{Tasks: m.tasks, Servers: map[string]string{qwen: "http://model/v1", open: "http://model/v1"}}
+	j := Judge{Tasks: m.tasks, Servers: map[string]string{qwen: "http://model/v1", open: "http://model/v1"}, Limit: m.limit}
 	j.Fill(&st, m.sessions, now)
 	for _, a := range st.Agents {
 		if a.ID == agent {
@@ -86,6 +87,34 @@ func TestTheModelServerHasRoomForThreeSessions(t *testing.T) {
 	check(t, "three of both agents", full, qwen, wire.RoomTasks)
 	check(t, "claude has no such limit", full, claude, "")
 	check(t, "claude's sessions don't use it", free().running(claude, 5), qwen, "")
+}
+
+// A model server that says how many requests it works on at once gets that many sessions; one that doesn't, three (ADR 0054).
+func TestTheModelServersOwnLimit(t *testing.T) {
+	cases := []struct {
+		name           string
+		limit, running int
+		free           bool
+	}{
+		{"four allowed, three run", 4, 3, true},
+		{"four allowed, four run", 4, 4, false},
+		{"two allowed, two run", 2, 2, false},
+		{"not said, two run", 0, 2, true},
+		{"not said, three run", 0, 3, false},
+	}
+	for _, c := range cases {
+		m := free().running(open, c.running)
+		m.limit = func(string) int { return c.limit }
+		if r := m.judge(open); r.Free != c.free {
+			t.Errorf("%s: %+v", c.name, r)
+		}
+	}
+	m := free().running(open, 2)
+	m.limit, m.tasks.AtOnce = func(string) int { return 4 }, new(int)
+	*m.tasks.AtOnce = 2
+	if r := m.judge(open); r.Free {
+		t.Errorf("the owner's lower limit doesn't hold: %+v", r)
+	}
 }
 
 func TestASessionCountsWhileItRunsOrJustStarted(t *testing.T) {
