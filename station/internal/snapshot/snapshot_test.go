@@ -250,7 +250,7 @@ func TestBuild_DrivenWaitingOnABackgroundJobIsWorking(t *testing.T) {
 func TestBuild_DrivenGoingOnByItselfIsWorking(t *testing.T) {
 	home := t.TempDir()
 	copyFixture(t, "background.jsonl", claude.TranscriptPath(home, "/srv", idInteractive))
-	write(t, filepath.Join(claude.SessionsDir(home), "901.json"), `{"pid":901,"sessionId":"`+idInteractive+`","status":"busy","startedAt":1796216975291,"statusUpdatedAt":1796285400000}`)
+	write(t, filepath.Join(claude.SessionsDir(home), "901.json"), `{"pid":901,"sessionId":"`+idInteractive+`","status":"busy","startedAt":1796216975291,"statusUpdatedAt":1796286000000}`)
 	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
 		"claude agents --json --all": {Out: `[]`},
 		"ps -A -o pid= -o ppid=":     {Out: "1 0\n900 1\n901 900\n"},
