@@ -128,6 +128,29 @@ func TestShowPendingAndSettled(t *testing.T) {
 	}
 }
 
+// An answered request reaches every app as claimed, and an ACP client as a notification.
+func TestShowClaimed(t *testing.T) {
+	var c wire.Claimed
+	if err := json.Unmarshal(fixture(t, "claimed.json"), &c); err != nil {
+		t.Fatal(err)
+	}
+	s, path := open(t, verdict{}, &recorder{}, io.Discard)
+	app := dial(t, path)
+	app.frame(t)
+	app.frame(t)
+	s.ShowClaimed(c)
+	if f := app.frame(t); f["type"] != "claimed" || f["sessionId"] != c.SessionID || f["requestId"] != "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84:1:7" || f["by"] != "hub" {
+		t.Fatalf("claimed %v", f)
+	}
+	ac := dialACP(t, s)
+	s.ShowClaimed(c)
+	m := ac.frame(t)
+	params, _ := m["params"].(map[string]any)
+	if m["method"] != ExtPrefix+"claimed" || m["id"] != nil || params["sessionId"] != c.SessionID || params["by"] != "hub" {
+		t.Fatalf("claimed notification %v", m)
+	}
+}
+
 // A peer the door didn't check by signature may refuse, never approve.
 func TestUncheckedPeerMayOnlyRefuse(t *testing.T) {
 	h := newHeld(t)

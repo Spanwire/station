@@ -136,6 +136,8 @@ func control(frame any) json.RawMessage {
 		return note("pending", f)
 	case wire.Settled:
 		return note("settled", f)
+	case wire.Claimed:
+		return note("claimed", f)
 	}
 	return nil
 }

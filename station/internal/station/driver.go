@@ -32,10 +32,11 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 // by the station itself (they then end with it), and they run through the ACP adapter when it can run, else
 // stream-json.
 // local, when not nil, gets driven sessions' messages too: the local door's.
+// claimed, when not nil, is told when an answer to an agent's request was passed on: the local door's ShowClaimed.
 // ap asks the person before a session's send or search leaves, on a station set to approve.
 // f is the configuration file the person changes the station's folders in (ADR 0025): a start outside them names
 // the command that adds one, and on a station set to approve, Touch ID may let it in.
-func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, ap approval.Approver, f Folders, gitCall func(string, claude.GitCall), log *slog.Logger) *driver.Driver {
+func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, claimed func(wire.Claimed), ap approval.Approver, f Folders, gitCall func(string, claude.GitCall), log *slog.Logger) *driver.Driver {
 	// A hand-approved folder is held where its links lead (#118); the administrator's folders stay as written, each
 	// only while its path has no link in it (ADR 0037).
 	roots := agent.NewRoots(cfg.Roots)
@@ -79,7 +80,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
 		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
-		Git:           cfg.Git, Run: run.Exec{}, WorkingCopies: cfg.CopiesLimit(), GitCall: gitCall,
+		Git:           cfg.Git, Run: run.Exec{}, WorkingCopies: cfg.CopiesLimit(), GitCall: gitCall, Answered: claimed,
 	})
 	if chosen == driver.RunnerInstalling {
 		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json

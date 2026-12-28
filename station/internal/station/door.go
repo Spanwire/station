@@ -70,7 +70,7 @@ func (g gated) Do(ctx context.Context, c wire.Command) wire.Result {
 		return wire.Fail(errStopping.Error())
 	}
 	defer leave()
-	return g.Doer.Do(ctx, c)
+	return g.Doer.Do(driver.ByApp(ctx), c)
 }
 
 // frontDoor makes the local door where this OS has one, and shows it each new snapshot the loop builds; nil

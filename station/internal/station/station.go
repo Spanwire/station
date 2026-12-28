@@ -121,7 +121,11 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 	if keeper != nil {
 		noted = func(id string, c claude.GitCall) { keeper.Note(id, []claude.GitCall{c}) }
 	}
-	d = Driver(ctx, cfg, version, client, l.Nudge, local, ap, f, noted, log)
+	var claimed func(wire.Claimed)
+	if front != nil {
+		claimed = front.ShowClaimed
+	}
+	d = Driver(ctx, cfg, version, client, l.Nudge, local, claimed, ap, f, noted, log)
 	if keeper != nil {
 		go keeper.Run(ctx)
 	}

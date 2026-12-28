@@ -441,6 +441,9 @@ func (s *Server) ShowPending(p wire.Pending) { s.Broadcast(p) }
 // ShowSettled tells every app how a held one ended.
 func (s *Server) ShowSettled(x wire.Settled) { s.Broadcast(x) }
 
+// ShowClaimed tells every app that a request of the agent was answered.
+func (s *Server) ShowClaimed(x wire.Claimed) { s.Broadcast(x) }
+
 // Broadcast sends a frame to every app connected; one that doesn't take it in time is dropped.
 func (s *Server) Broadcast(frame any) {
 	s.mu.Lock()
