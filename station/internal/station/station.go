@@ -223,6 +223,7 @@ func startLoad(ctx context.Context, cfg config.Config, d *driver.Driver, b *snap
 	}
 	limits := &load.Limits{Targets: targets}
 	b.Room.Limit = limits.Current
+	b.Room.InUse = limits.InUse
 	go limits.Run(ctx)
 	w := &load.Waiter{Targets: targets, Working: d.Working, Real: d.RealWait, Log: log}
 	b.Wait = w.Current

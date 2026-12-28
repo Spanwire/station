@@ -26,6 +26,7 @@ type machine struct {
 	sessions []wire.Session
 	tasks    config.Tasks
 	limit    func(string) int
+	inUse    func(string) int
 }
 
 func ms(v int64) *int64 { return &v }
@@ -56,7 +57,7 @@ func (m machine) judge(agent string) wire.Room {
 	st := wire.Station{Load: m.load, ClaudeUsage: m.usage, DrivenStation: &wire.DrivenStation{Agents: []wire.DrivenAgent{
 		{ID: claude}, {ID: qwen, Model: &model, Wait: m.wait}, {ID: open, Model: &model, Wait: m.wait},
 	}}}
-	j := Judge{Tasks: m.tasks, Servers: map[string]string{qwen: "http://model/v1", open: "http://model/v1"}, Limit: m.limit}
+	j := Judge{Tasks: m.tasks, Servers: map[string]string{qwen: "http://model/v1", open: "http://model/v1"}, Limit: m.limit, InUse: m.inUse}
 	j.Fill(&st, m.sessions, now)
 	for _, a := range st.Agents {
 		if a.ID == agent {
@@ -114,6 +115,40 @@ func TestTheModelServersOwnLimit(t *testing.T) {
 	*m.tasks.AtOnce = 2
 	if r := m.judge(open); r.Free {
 		t.Errorf("the owner's lower limit doesn't hold: %+v", r)
+	}
+}
+
+// Stations of one machine share its model server: what the server works on, whoever sent it, counts as much as the
+// station's own sessions (ADR 0058).
+func TestStationsShareAModelServer(t *testing.T) {
+	cases := []struct {
+		name       string
+		limit, own int
+		inUse      int
+		known      bool
+		free       bool
+	}{
+		{"own two of four, the server works on four", 4, 2, 4, true, false},
+		{"own two of four, the server works on three", 4, 2, 3, true, true},
+		{"own four of four, the server works on one", 4, 4, 1, true, false},
+		{"none of its own, the server works on four", 4, 0, 4, true, false},
+		{"not known, three of four run here", 4, 3, 0, false, true},
+	}
+	for _, c := range cases {
+		m := free().running(open, c.own)
+		m.limit = func(string) int { return c.limit }
+		if c.known {
+			m.inUse = func(string) int { return c.inUse }
+		}
+		if r := m.judge(open); r.Free != c.free {
+			t.Errorf("%s: %+v", c.name, r)
+		}
+	}
+	m := free().running(open, 2)
+	m.limit = func(string) int { return 4 }
+	m.inUse = func(string) int { return 9 }
+	if r := m.judge(claude); !r.Free {
+		t.Errorf("claude has no such limit: %+v", r)
 	}
 }
 

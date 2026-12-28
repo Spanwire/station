@@ -70,3 +70,68 @@ func TestLimitsRunAsksAtOnceAndEnds(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// answering is a server of GET /status that answers with each body in turn; the last one lasts.
+func answering(bodies ...string) *httptest.Server {
+	var i int
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		b := bodies[len(bodies)-1]
+		if i < len(bodies) {
+			b = bodies[i]
+		}
+		i++
+		_, _ = w.Write([]byte(b))
+	}))
+}
+
+// The requests a model server works on, whoever sent them (ADR 0058): InUse is the second highest of the last
+// inUseSamples answers.
+func TestInUseTakesTheSecondHighest(t *testing.T) {
+	one := `{"active_requests":[{}]}`
+	three := `{"active_requests":[{},{},{}]}`
+	empty := `{"active_requests":[]}`
+	s := answering(one, three, one, empty, empty, empty, empty, empty, empty, empty, empty)
+	defer s.Close()
+	l := &Limits{Targets: []Target{{Agent: "opencode", BaseURL: s.URL}}}
+	l.Poll(context.Background())
+	if got := l.InUse("opencode"); got != 0 {
+		t.Errorf("one Poll alone gives %d, want 0", got)
+	}
+	l.Poll(context.Background())
+	l.Poll(context.Background())
+	if got := l.InUse("opencode"); got != 1 {
+		t.Errorf("a look of 3 between looks of 1 gives %d, want 1", got)
+	}
+	for range inUseSamples {
+		l.Poll(context.Background())
+	}
+	if got := l.InUse("opencode"); got != 0 {
+		t.Errorf("answers with an empty list give %d, want 0", got)
+	}
+	if got := l.InUse("other"); got != 0 {
+		t.Errorf("an agent nobody asked gives %d, want 0", got)
+	}
+}
+
+func TestInUseWithoutAListIsZero(t *testing.T) {
+	s := answering(`{"ready":true}`)
+	defer s.Close()
+	l := &Limits{Targets: []Target{{Agent: "opencode", BaseURL: s.URL}}}
+	l.Poll(context.Background())
+	l.Poll(context.Background())
+	if got := l.InUse("opencode"); got != 0 {
+		t.Errorf("answers without the list give %d, want 0", got)
+	}
+}
+
+func TestInUseCountsEveryUserOfTheServer(t *testing.T) {
+	three := `{"active_requests":[{},{},{}]}`
+	s := answering(three)
+	defer s.Close()
+	l := &Limits{Targets: []Target{{Agent: "opencode", BaseURL: s.URL}}}
+	l.Poll(context.Background())
+	l.Poll(context.Background())
+	if got := l.InUse("opencode"); got != 3 {
+		t.Errorf("a server that lists 3 requests twice gives %d, want 3", got)
+	}
+}
