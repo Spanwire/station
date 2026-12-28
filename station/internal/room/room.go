@@ -41,6 +41,8 @@ type Judge struct {
 	Tasks   config.Tasks           // the owner's limits
 	Servers map[string]string      // the model server of each agent that runs the station's own model, by its address
 	Limit   func(agent string) int // how many requests the agent's model server works on at once; 0: it doesn't say (ADR 0054)
+	// InUse is how many requests the agent's model server works on, whoever sent them (ADR 0058); nil: not known.
+	InUse func(agent string) int
 }
 
 // state is what one snapshot says of the machine, for one agent.
@@ -132,13 +134,18 @@ func (s state) serverLimit() int {
 	return config.ContextShare
 }
 
-// onServer is how many running sessions ask the agent's model server.
+// onServer is how many running sessions ask the agent's model server, and how many requests the server says it works
+// on, whoever sent them: the greater of the two, not their sum, because the server's list holds this station's own
+// requests too (ADR 0058).
 func (s state) onServer() int {
 	server, n := s.j.Servers[s.agent.ID], 0
 	for _, x := range s.running {
 		if x.Driven != nil && server != "" && s.j.Servers[x.Agent] == server {
 			n++
 		}
+	}
+	if s.j.InUse != nil {
+		n = max(n, s.j.InUse(s.agent.ID))
 	}
 	return n
 }
