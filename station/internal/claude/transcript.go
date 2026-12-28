@@ -35,7 +35,7 @@ type Transcript struct {
 const (
 	tailBlock       = 64 << 10 // the transcript is read backwards in blocks of this size
 	tailLimit       = 32 << 20 // and no further back than this
-	firstRequestMax = 1000     // runes of the first request kept for the page
+	FirstRequestMax = 1000     // runes of the first request kept for the page
 	activityMax     = 200      // runes of the activity line, as the wire allows
 )
 
@@ -165,7 +165,7 @@ func firstRequest(r io.Reader) (string, error) {
 		line, err := br.ReadBytes('\n')
 		if e, blocks, ok := parseEntry(line); ok {
 			if text := personText(e, blocks); text != "" {
-				return truncate(text, firstRequestMax), nil
+				return Truncate(text, FirstRequestMax), nil
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -177,7 +177,9 @@ func firstRequest(r io.Reader) (string, error) {
 	}
 }
 
-func truncate(s string, max int) string {
+// Truncate cuts s to at most max runes, marking the cut with "…": how the page's first request and activity line are
+// cut. The driver cuts a session's first request with it too, so both are cut alike (#214).
+func Truncate(s string, max int) string {
 	if utf8.RuneCountInString(s) <= max {
 		return s
 	}
@@ -293,7 +295,7 @@ func toolLine(b block) string {
 
 // oneLine joins a text's lines with spaces and cuts it to the wire's length.
 func oneLine(s string) string {
-	return truncate(strings.Join(strings.Fields(s), " "), activityMax-1)
+	return Truncate(strings.Join(strings.Fields(s), " "), activityMax-1)
 }
 
 // toolsMove is the move of a turn that ended in tool calls: a question or plan waiting on the person comes first.

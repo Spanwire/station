@@ -67,6 +67,10 @@ type Entry struct {
 	// 0032).
 	Origin string `json:"origin,omitempty"`
 	Branch string `json:"branch,omitempty"`
+	// FirstRequest: the first thing the person asked of the session (#214), for the agents whose transcript doesn't
+	// say it — Claude Code's transcript does, and a session of it keeps none here. Set once, of the first prompt that
+	// reached the session, and never changed after: a later prompt, a resume, a reload, a restart.
+	FirstRequest string `json:"firstRequest,omitempty"`
 }
 
 type registryFile struct {

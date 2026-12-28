@@ -328,7 +328,7 @@ func TestTranscript_LargeFileWithLongLines(t *testing.T) {
 
 func TestTranscript_FirstRequestTruncated(t *testing.T) {
 	tr := read(t, transcript(t, "", line(userRequest, strings.Repeat("ä", 3000))))
-	if n := len([]rune(tr.FirstRequest)); n != firstRequestMax+1 {
+	if n := len([]rune(tr.FirstRequest)); n != FirstRequestMax+1 {
 		t.Fatalf("kept %d runes", n)
 	}
 }
