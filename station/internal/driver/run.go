@@ -50,9 +50,7 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	e := agent.Entry{SessionID: sess.ID(), AgentSessionID: agentSessionID(sess), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), Images: agent.TakesImages(sess), ProcKey: sess.ProcKey(), Gen: 1,
 		AgentName: named.name, Key: named.key, AgentReason: named.reason, Selection: kept(a.Selection)}
-	if tool != agent.ClaudeCode && a.Prompt != "" {
-		e.FirstRequest = firstRequest(agent.TextPrompt(e.SessionID, a.Prompt))
-	}
+	e.FirstRequest = firstRequest(tool, agent.TextPrompt(e.SessionID, a.Prompt))
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)
 		return wire.StartResult{}, err
