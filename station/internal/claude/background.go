@@ -200,7 +200,7 @@ func (st *scanned) started(c call, raw json.RawMessage, at time.Time) {
 	default:
 		return
 	}
-	job.Description = truncate(strings.Join(strings.Fields(job.Description), " "), descriptionMax)
+	job.Description = Truncate(strings.Join(strings.Fields(job.Description), " "), descriptionMax)
 	if st.running == nil {
 		st.running = map[string]Job{}
 	}

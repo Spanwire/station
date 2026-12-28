@@ -129,13 +129,25 @@ func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.
 		case agent.MethodPrompt:
 			var p agent.PromptParams
 			_ = json.Unmarshal(checked.Params, &p)
-			return d.submit(sessionID, l, checked, p)
+			if err := d.submit(sessionID, l, checked, p); err != nil {
+				return err
+			}
+			d.keepFirstRequest(sessionID, l.tool(), p)
+			return nil
 		case agent.MethodCancel:
 			return d.cancel(ctx, l, checked)
 		}
 	}
 	d.note(sessionID, l, checked)
-	return l.sess.Send(ctx, checked)
+	if err := l.sess.Send(ctx, checked); err != nil {
+		return err
+	}
+	if checked.Method == agent.MethodPrompt {
+		var p agent.PromptParams
+		_ = json.Unmarshal(checked.Params, &p)
+		d.keepFirstRequest(sessionID, l.tool(), p)
+	}
+	return nil
 }
 
 // answer passes the first answer to one of the agent's requests on, with the agent's own id; a later one is refused.

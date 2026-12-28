@@ -227,7 +227,7 @@ func stoppedSession(e agent.Entry) wire.Session {
 		since = *e.StoppedAt
 	}
 	return wire.Session{SessionID: e.SessionID, ShortID: wire.Str(e.SessionID[:8]), Name: e.Name, Kind: "driven", Cwd: e.Folder,
-		StartedAt: stamp(e.Created), Status: "stopped", StatusSince: stamp(since), Clones: []wire.Clone{}, Driven: dr}
+		StartedAt: stamp(e.Created), Status: "stopped", StatusSince: stamp(since), Clones: []wire.Clone{}, FirstRequest: wire.Str(e.FirstRequest), Driven: dr}
 }
 
 // liveSession adds what a running session says of itself: its status, mode, model, use, retries, open requests and

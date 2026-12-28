@@ -420,7 +420,7 @@ func (c CLI) sameAsSent(a Agent, name, message string) bool {
 		return true
 	}
 	t, err := ReadTranscript(FindTranscript(c.ConfigDir, a.Cwd, a.SessionID))
-	return err == nil && t.FirstRequest != "" && t.FirstRequest == truncate(strings.TrimSpace(message), firstRequestMax)
+	return err == nil && t.FirstRequest != "" && t.FirstRequest == Truncate(strings.TrimSpace(message), FirstRequestMax)
 }
 
 func find(agents []Agent, sessionID string) (Agent, bool) {
