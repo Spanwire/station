@@ -25,6 +25,7 @@ This changes ADR 0054 in one point: the server is asked every 15 seconds instead
 - Good, because it counts every user of the server, a station that is local only and a terminal too.
 - Good, because nothing passes from one account to another.
 - Bad, because two stations that start a session within the same seconds can still go one over, and the server then lets a request wait.
+- Bad, because another station's sessions that never ask at the same moment are seen as fewer than they are; the server then works on fewer too.
 - Bad, because only Splash is read.
 
 ### Confirmation
