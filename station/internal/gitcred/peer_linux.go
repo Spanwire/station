@@ -9,8 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// peerPid is the pid of the process at the other end of a unix socket, as the kernel says (SO_PEERCRED).
-func peerPid(c net.Conn) (int, error) {
+// peerCredPid is the pid of the process at the other end of a unix socket, as the kernel says (SO_PEERCRED).
+func peerCredPid(c net.Conn) (int, error) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {
 		return 0, errors.New("not a unix socket")
@@ -32,3 +32,6 @@ func peerPid(c net.Conn) (int, error) {
 	}
 	return pid, serr
 }
+
+// peerPid says which process is at the other end of the socket.
+var peerPid = peerCredPid

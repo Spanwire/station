@@ -439,9 +439,11 @@ func (s *Store) Listen(ctx context.Context, log *slog.Logger, ready chan<- error
 func (s *Store) serve(ctx context.Context, c net.Conn, log *slog.Logger) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	peer, err := s.peer(c)
-	if err != nil {
-		peer = 0 // answered with nothing
+	peer := 0 // answered with nothing
+	if s.peer != nil {
+		if pid, err := s.peer(c); err == nil {
+			peer = pid
+		}
 	}
 	line, err := bufio.NewReader(io.LimitReader(c, 8192)).ReadBytes('\n')
 	if err != nil && len(line) == 0 {
