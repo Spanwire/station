@@ -172,7 +172,7 @@ func TestOpenCodeNoTitle(t *testing.T) {
 }
 
 // The modes' rules (ADR 0036): ask asks for all but reading; edit lets edits run; work runs the list and the owner's
-// commands, and asks for anything chained, piped, redirected or substituted, a push to main, a path outside the
+// commands, and asks for anything chained, piped, redirected or substituted, a push to main or master as a whole word, a path outside the
 // folder, and a command behind bin/task run that isn't on the list; yolo runs every
 // command; in every mode Code Mode is off, subagents are off, and Spanwire's tools run without asking.
 func TestOpenCodeRules(t *testing.T) {
@@ -201,6 +201,11 @@ func TestOpenCodeRules(t *testing.T) {
 		{"work", "shell", "git status --short", "allow"},
 		{"work", "shell", "git commit -m 'Fix add'", "allow"},
 		{"work", "shell", "git push -u origin spanwire-1", "allow"},
+		{"work", "shell", "git push -u origin spanwire-108-domain-knows-no-door", "allow"},
+		{"work", "shell", "git push origin maintenance", "allow"},
+		{"work", "shell", "git push origin fix-mainline", "allow"},
+		{"work", "shell", "git push origin masterplan", "allow"},
+		{"work", "shell", "bin/task run x -- git push -u origin spanwire-108-domain-knows-no-door", "allow"},
 		{"work", "shell", "gh pr create --draft --title x", "allow"},
 		{"work", "shell", "gh pr create --title x --draft", "allow"},
 		{"work", "shell", "gh pr create --title x", "ask"},
@@ -215,6 +220,13 @@ func TestOpenCodeRules(t *testing.T) {
 		{"work", "shell", "git push origin +main", "ask"},
 		{"work", "shell", "git push origin main", "ask"},
 		{"work", "shell", "git push origin master", "ask"},
+		{"work", "shell", "git push origin \"main\"", "ask"},
+		{"work", "shell", "git push origin 'master'", "ask"},
+		{"work", "shell", "git push origin refs/heads/master", "ask"},
+		{"work", "shell", "git push origin main --tags", "ask"},
+		{"work", "shell", "git push origin \"refs/heads/main\"", "ask"},
+		{"work", "shell", "git push origin\tmain", "ask"},
+		{"work", "shell", "bin/task run x -- git push origin master", "ask"},
 		{"work", "shell", "git push origin HEAD:main", "ask"},
 		{"work", "shell", "git push origin HEAD", "ask"},
 		{"work", "shell", "git push origin @", "ask"},
