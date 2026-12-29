@@ -92,9 +92,10 @@ var openCodeAskAfter = []string{
 // isn't a draft; a push that rewrites or deletes what others have, pushes every branch, or names main or master as a
 // whole word, HEAD or a refspec with a colon (a push without one fails, see openCodeEnv); an option that runs a
 // program of its choice (--upload-pack, --receive-pack, --exec, rg's --pre) or writes a file anywhere (--output); an
-// option after git config user.name or user.email — a dash that starts a word after a space, a tab or a quote, so a
-// quoted or tabbed option asks too — since git takes options after the value, and --global, --file, -f or --unset
-// would change the person's own configuration or a file of their choice (#216).
+// option after git config user.name or user.email — a dash that starts a word after a space, a tab, a quote, a
+// backslash, a brace or a comma, so a quoted, tabbed, escaped or brace-written option asks too — since git takes
+// options after the value, and --global, --file, -f or --unset would change the person's own configuration or a
+// file of their choice (#216).
 // main and master ask only as a whole word: a branch such as maintenance, fix-mainline or masterplan does not hold
 // one whole. A word is whole when a space, a tab, a slash or a quote comes before it and it ends the command or is
 // followed by a space, a tab, a quote, ~ or ^.
@@ -112,10 +113,11 @@ var openCodeCommandAsks = func() []string {
 		}
 	}
 	// An option after the name or the email asks when a dash starts a word: right after the key, whose space comes
-	// before it, and after any space, tab, double quote or single quote. A hyphen inside a word does not ask.
+	// before it, and after any space, tab, double quote, single quote, backslash, brace or comma, so an escaped or
+	// brace-written option asks too. A hyphen inside a word does not ask.
 	for _, key := range []string{"user.name", "user.email"} {
 		asks = append(asks, "git config "+key+" -*")
-		for _, before := range []string{" ", "\t", "\"", "'"} {
+		for _, before := range []string{" ", "\t", "\"", "'", "\\", "{", ","} {
 			asks = append(asks, "git config "+key+" *"+before+"-*")
 		}
 	}
