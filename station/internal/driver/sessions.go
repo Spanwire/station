@@ -146,6 +146,9 @@ func (d *Driver) Remove(ctx context.Context, sessionID string) error {
 	if err := d.o.Registry.Delete(sessionID); err != nil {
 		return err
 	}
+	if d.o.GitCredentials != nil {
+		d.o.GitCredentials.Unlock(sessionID) // no process of it runs again
+	}
 	d.mu.Lock()
 	delete(d.compactions, sessionID)
 	d.mu.Unlock()
@@ -174,6 +177,7 @@ func (d *Driver) Sessions(ctx context.Context) []wire.Session {
 		s := stoppedSession(e)
 		if l := d.live[e.SessionID]; l != nil {
 			liveSession(&s, l, pids)
+			s.Repositories = d.repositoriesOf(e.SessionID, l)
 		}
 		s.Modes = withoutBypass(s.Modes, allowBypass)
 		out = append(out, s)

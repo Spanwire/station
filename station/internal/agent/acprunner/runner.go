@@ -49,6 +49,9 @@ type Config struct {
 	// session a stdio server in place of Spanwire's; the session's id is bound to it once known, and it is released
 	// when the session ends. Nil: the session reaches Spanwire itself.
 	Relay func(name string, m wire.SessionMCP) (Stdio, Relayed)
+	// GitEnv, when set, adds to a session's environment what lets git in it ask the station for the task's repository
+	// token (ADR 0059), by the key its process has; nil for an agent that can't carry one.
+	GitEnv func(key string, env []string) ([]string, error)
 }
 
 // Relayed is a session's place in the relay: Bind names its session once the adapter gave the id, so what it holds
@@ -210,7 +213,15 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 // to open is closed again. rel is bound to the session's id once it opened, and released once the session has ended,
 // or failed to start.
 func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, rel Relayed, handshake func(*session) error) (agent.Session, error) {
-	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: r.env(ctx, d)})
+	env := r.env(ctx, d)
+	if r.cfg.GitEnv != nil {
+		var err error
+		if env, err = r.cfg.GitEnv(key, env); err != nil {
+			rel.release()
+			return nil, err
+		}
+	}
+	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: env})
 	if err != nil {
 		rel.release()
 		return nil, err

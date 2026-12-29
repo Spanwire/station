@@ -102,6 +102,8 @@ func (a *Actions) Do(ctx context.Context, c wire.Command) wire.Result {
 		return a.update(c)
 	case wire.ActionFinished:
 		return a.finished(c)
+	case wire.ActionCredential:
+		return a.credential(c)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -242,6 +244,28 @@ func (a *Actions) finished(c wire.Command) wire.Result {
 	}
 	a.Finished(args.Sessions)
 	return wire.OkNull()
+}
+
+// credentialer gives a driven session its task's repository token, or takes it (protocol 19, ADR 0059).
+type credentialer interface {
+	Credential(a wire.CredentialArgs) error
+}
+
+// credential carries out credential: it doesn't wait for another command, since it only sets what one session's git
+// is given. Arguments it doesn't know are refused, and neither the token nor the refusal's reason names the secret.
+func (a *Actions) credential(c wire.Command) wire.Result {
+	cr, ok := a.Driven.(credentialer)
+	if a.Driven == nil || !ok {
+		return wire.Fail("refused: this station gives its sessions no repository tokens")
+	}
+	var args wire.CredentialArgs
+	if err := decodeStrict(c, &args); err != nil {
+		return wire.Fail(err.Error())
+	}
+	if err := cr.Credential(args); err != nil {
+		return wire.Fail(err.Error())
+	}
+	return wire.Ok(struct{}{})
 }
 
 // decodeStrict reads the arguments of a command that refuses one it doesn't know.

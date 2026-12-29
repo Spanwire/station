@@ -223,6 +223,8 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"command-update.json": true, "result-update.json": true, "result-update-refused.json": true,
 		// protocol 18: what finished sessions leave (Spanwire #472)
 		"command-finished.json": true, "result-finished.json": true, "result-finished-refused.json": true,
+		// protocol 19: a task's repository token (Spanwire #576)
+		"command-credential.json": true, "command-credential-forget.json": true, "result-credential.json": true, "result-credential-refused.json": true,
 		// pairing (Spanwire #398), no new protocol
 		"pairing-request.json": true, "pairing-request-refused.json": true, "pairing-started.json": true, "pairing-limited.json": true,
 		"pairing-poll.json": true, "pairing-poll-pending.json": true, "pairing-poll-slow-down.json": true, "pairing-poll-approved.json": true,

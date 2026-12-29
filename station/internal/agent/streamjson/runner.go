@@ -26,6 +26,9 @@ type Config struct {
 	// NoMCP, on a station that approves what its sessions send (ADR 0024), gives sessions no Spanwire MCP server:
 	// stream-json can't run the relay, and nothing may leave unapproved.
 	NoMCP bool
+	// GitEnv, when set, adds to a session's environment what lets git in it ask the station for the task's repository
+	// token (ADR 0059), by the key its process has.
+	GitEnv func(key string, env []string) ([]string, error)
 }
 
 // Modes are Claude Code's permission modes, which stream-json sets with --permission-mode and set_permission_mode.
@@ -102,7 +105,13 @@ func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode 
 			return nil, err
 		}
 	}
-	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: id, Argv: argv, Dir: dir, Env: r.cfg.Env})
+	env := r.cfg.Env
+	if r.cfg.GitEnv != nil {
+		if env, err = r.cfg.GitEnv(id, append([]string{}, env...)); err != nil {
+			return nil, err // not started: its git could use the machine's login
+		}
+	}
+	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: id, Argv: argv, Dir: dir, Env: env})
 	if err != nil {
 		return nil, err
 	}

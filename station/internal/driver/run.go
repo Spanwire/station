@@ -299,6 +299,7 @@ func (d *Driver) follow(l *live) {
 // Run takes over the sessions that were running when the station stopped, then posts batches and stops idle
 // sessions (ADR 0021) until ctx ends.
 func (d *Driver) Run(ctx context.Context) error {
+	d.keepGitIncludes()
 	d.recover(ctx)
 	go d.watchIdle(ctx)
 	if d.o.AppStopDir != "" {

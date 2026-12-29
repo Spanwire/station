@@ -36,8 +36,11 @@ import "encoding/json"
 // Station.LastUpdate say whether it can, and how the last try went.
 // Protocol 18 adds what a finished session leaves on the machine (Spanwire #472, ADR 0048): the setting workingCopies
 // and its limit, Station.CleanUp, and the finished command, with which Spanwire says which sessions are finished.
+// Protocol 19 adds a task's repository token (Spanwire #576, station #205, ADR 0059): DrivenAgent.RepositoryTokens says
+// which agents' sessions carry one, Session.Repositories which repositories a session's git has one for, by task (never the secret),
+// and the credential command gives it or takes it away. All optional: a hub that knows none of it sends no credential.
 const (
-	Protocol       = 18
+	Protocol       = 19
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -353,6 +356,8 @@ type DrivenAgent struct {
 	// RemoteControl, Connectors: whether a session of it can have Remote Control, and a selection other than "all".
 	RemoteControl bool `json:"remoteControl"`
 	Connectors    bool `json:"connectors"`
+	// RepositoryTokens: whether its driven sessions' git takes a task's repository token (protocol 19, ADR 0059).
+	RepositoryTokens bool `json:"repositoryTokens,omitempty"`
 }
 
 // The agents a driven session can run (protocol 13).
@@ -465,6 +470,9 @@ type Driven struct {
 	RemoteControl bool `json:"remoteControl"`
 	// PromptCapabilities: what the session's agent takes in a prompt beside text (Spanwire #299); nil: text only.
 	PromptCapabilities *PromptCapabilities `json:"promptCapabilities,omitempty"`
+	// Repositories: the repositories a driven session's git has a task's token for, by task, and until when (protocol 19,
+	// ADR 0059); never the token itself. Empty: none.
+	Repositories []SessionRepository `json:"repositories,omitempty"`
 	// Retry: the model request the agent is retrying (#142); nil when it is not retrying. For the snapshot's state and
 	// reason only, not on the wire.
 	Retry *Retry `json:"-"`
@@ -555,6 +563,8 @@ const (
 	ActionWakePeer = "wake_peer" // protocol 16: send a wake-up packet for another machine in the station's own network
 	ActionUpdate   = "update"    // protocol 17: update the station through its package manager; it takes no argument
 	ActionFinished = "finished"  // protocol 18: these sessions are finished, so what they left may go
+	// ActionCredential gives a driven session's git a task's repository token, or takes it away (protocol 19, ADR 0059).
+	ActionCredential = "credential"
 )
 
 // Command is one `command` event of GET PathCommands.
@@ -608,6 +618,40 @@ type StartResult struct {
 	SessionID string `json:"sessionId,omitempty"` // protocol 4, driven: the ACP session id; ShortID is its first 8 characters
 	// ReachableAs: a start through the door that named an agent (door protocol 3); never to the hub.
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
+}
+
+// SessionRepository is a repository a driven session's git has a task's token for, and until when: never the token.
+type SessionRepository struct {
+	Task      string `json:"task"`
+	Host      string `json:"host"`
+	Path      string `json:"path"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+// RepositoryCredential is a task's short-lived token for one repository (ADR 0059): git in the session gives Username
+// and Secret for https://Host/Path and nowhere else, until ExpiresAt. It lives in the station's memory only.
+type RepositoryCredential struct {
+	Host      string `json:"host"`
+	Path      string `json:"path"`
+	Username  string `json:"username"`
+	Secret    string `json:"secret"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+// String never shows the secret, so a credential can't leak into a log by accident.
+func (c RepositoryCredential) String() string {
+	return "credential " + c.Host + "/" + c.Path + " until " + c.ExpiresAt
+}
+
+// GoString never shows the secret either (%#v).
+func (c RepositoryCredential) GoString() string { return c.String() }
+
+// CredentialArgs are what credential takes: the driven session, the task, and the task's credential its git uses from
+// now on in place of the one it had for that task; nil takes it away. There is no field for a command or a folder.
+type CredentialArgs struct {
+	SessionID  string                `json:"sessionId"`
+	Task       string                `json:"task"`
+	Repository *RepositoryCredential `json:"repository"`
 }
 
 // UpdateArgs is what update takes: nothing. Spanwire can't name a version, an address, a package or a command.

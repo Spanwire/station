@@ -116,6 +116,10 @@ func setup(t *testing.T, script fakeagent.Script, allowBypass bool, opts ...func
 	for _, opt := range opts {
 		opt(&o)
 	}
+	if o.GitCredentials != nil && o.Agents[RunnerACP] == runner { // the station's runners take the store's env
+		o.Agents[RunnerACP] = acprunner.New(acprunner.Config{Command: []string{exe}, Roots: []string{f.root}, LiveRoots: live, AllowBypass: allowBypass,
+			Env: []string{fakeagent.EnvRun + "=1", fakeagent.EnvLog + "=" + f.log, fakeagent.EnvScript + "=" + string(sc)}, GitEnv: GitEnv(o.GitCredentials)}, f.sp)
+	}
 	f.d = New(o)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

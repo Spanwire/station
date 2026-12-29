@@ -46,6 +46,9 @@ type RunnerConfig struct {
 	Qwen *Qwen
 	// OpenCode, when set, offers OpenCode (ADR 0036), from the station's configuration only.
 	OpenCode *OpenCode
+	// GitEnv, when set, gives the sessions of Claude Code and OpenCode what lets their git take the task's repository
+	// token (ADR 0059); not Qwen Code's, which removes it.
+	GitEnv func(key string, env []string) ([]string, error)
 }
 
 // Qwen is how Qwen Code runs: its command and the model server it asks, set on the machine only (V13).
@@ -197,7 +200,7 @@ func qwenEnv(env []string, q Qwen) []string {
 func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, chosen, reason string) {
 	agents = map[string]agent.Agent{
 		RunnerStreamJSON: streamjson.New(streamjson.Config{Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots, LiveRoots: cfg.LiveRoots, AllowBypass: cfg.AllowBypass,
-			Settings: cfg.Settings, NoMCP: cfg.Relay != nil}, sp),
+			Settings: cfg.Settings, NoMCP: cfg.Relay != nil, GitEnv: cfg.GitEnv}, sp),
 	}
 	if q := cfg.Qwen; q != nil {
 		agents[agent.QwenCode] = acprunner.New(acprunner.Config{Tool: agent.QwenCode, Command: append([]string{q.Command}, QwenArgs...), Env: qwenEnv(q.Env, *q),
@@ -207,7 +210,7 @@ func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, 
 		agents[agent.OpenCode] = acprunner.New(acprunner.Config{Tool: agent.OpenCode, Command: append([]string{o.Command}, OpenCodeArgs...),
 			StartEnv: o.startEnv,
 			Roots:    cfg.Roots, LiveRoots: cfg.LiveRoots, AllowBypass: cfg.AllowBypass, Version: cfg.Version, Relay: cfg.Relay,
-			ModeOption: "mode", Modes: agent.OpenCodeModes, TextOnly: !o.Images}, sp)
+			ModeOption: "mode", Modes: agent.OpenCodeModes, TextOnly: !o.Images, GitEnv: cfg.GitEnv}, sp)
 	}
 	if cfg.Runner == RunnerStreamJSON {
 		return agents, RunnerStreamJSON, "stream-json is set in the station's config"
@@ -223,5 +226,5 @@ func InstallACP(ctx context.Context, cfg RunnerConfig, r run.Runner, sp agent.Sp
 		return nil, err
 	}
 	return acprunner.New(acprunner.Config{Command: []string{cfg.Node, entry}, Claude: cfg.Claude, Env: cfg.Env, Roots: cfg.Roots, LiveRoots: cfg.LiveRoots,
-		AllowBypass: cfg.AllowBypass, Version: cfg.Version, Settings: cfg.Settings, ClaudeVersion: cfg.ClaudeVersion, Relay: cfg.Relay}, sp), nil
+		AllowBypass: cfg.AllowBypass, Version: cfg.Version, Settings: cfg.Settings, ClaudeVersion: cfg.ClaudeVersion, Relay: cfg.Relay, GitEnv: cfg.GitEnv}, sp), nil
 }
