@@ -87,15 +87,30 @@ var openCodeAskAfter = []string{
 }
 
 // openCodeCommandAsks ask in the work mode for a command on the list, also behind bin/task run: a pull request that
-// isn't a draft; a push that rewrites or deletes what others have, pushes every branch, or names main, master, HEAD
-// or a refspec with a colon (a push without one fails, see openCodeEnv); an option that runs a program of its choice
-// (--upload-pack, --receive-pack, --exec, rg's --pre) or writes a file anywhere (--output).
-var openCodeCommandAsks = []string{
-	"gh pr create *--draft=*",
-	"git push *-f", "git push *-f *", "git push *--force*", "git push *+*", "git push *--mirror*", "git push *--delete*", "git push *-d *",
-	"git push *--all*", "git push *:*", "git push *main*", "git push *master*", "git push *HEAD*", "git push *@*",
-	"git push *--receive-pack*", "git push *--exec*", "git fetch *--upload-pack*", "git fetch *-u *", "rg *--pre*", "* --output*",
-}
+// isn't a draft; a push that rewrites or deletes what others have, pushes every branch, or names main or master as a
+// whole word, HEAD or a refspec with a colon (a push without one fails, see openCodeEnv); an option that runs a
+// program of its choice (--upload-pack, --receive-pack, --exec, rg's --pre) or writes a file anywhere (--output).
+// main and master ask only as a whole word: a branch such as maintenance, fix-mainline or masterplan does not hold
+// one whole. A word is whole when a space, a tab, a slash or a quote comes before it and it ends the command or is
+// followed by a space, a tab, a quote, ~ or ^.
+var openCodeCommandAsks = func() []string {
+	asks := []string{
+		"gh pr create *--draft=*",
+		"git push *-f", "git push *-f *", "git push *--force*", "git push *+*", "git push *--mirror*", "git push *--delete*", "git push *-d *",
+		"git push *--all*", "git push *:*",
+	}
+	for _, word := range []string{"main", "master"} {
+		for _, before := range []string{" ", "\t", "/", "\"", "'"} {
+			for _, after := range []string{"", " *", "\t*", "\"*", "'*", "~*", "^*"} {
+				asks = append(asks, "git push *"+before+word+after)
+			}
+		}
+	}
+	return append(asks,
+		"git push *HEAD*", "git push *@*",
+		"git push *--receive-pack*", "git push *--exec*", "git fetch *--upload-pack*", "git fetch *-u *", "rg *--pre*", "* --output*",
+	)
+}()
 
 // openCodeRule is one of OpenCode's permission rules.
 type openCodeRule struct {
