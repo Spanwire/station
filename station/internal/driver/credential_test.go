@@ -52,8 +52,11 @@ func TestASessionCarriesItsTasksToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "stopped", func() bool { return f.session(t, id).Status == "stopped" })
-	if files, _ := filepath.Glob(filepath.Join(dir, "git", "*")); len(files) != 0 {
+	if files, _ := filepath.Glob(filepath.Join(dir, "git", "*.gitconfig")); len(files) != 0 {
 		t.Fatalf("its process ended, its include stayed: %v", files)
+	}
+	if locks, _ := os.ReadFile(filepath.Join(dir, "git", "sessions.json")); !strings.Contains(string(locks), id) {
+		t.Fatalf("its process ended, its session's lock went: %s", locks)
 	}
 	err := f.d.Credential(wire.CredentialArgs{SessionID: id, Task: "task-1", Repository: repositoryToken("ghu_late")})
 	if !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), "isn't running") {
@@ -61,6 +64,12 @@ func TestASessionCarriesItsTasksToken(t *testing.T) {
 	}
 	if err := f.d.Credential(wire.CredentialArgs{SessionID: "00000000-0000-4000-8000-000000000000", Task: "task-1", Repository: repositoryToken("ghu_x")}); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("an unknown session: %v", err)
+	}
+	if err := f.d.Remove(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if locks, _ := os.ReadFile(filepath.Join(dir, "git", "sessions.json")); strings.Contains(string(locks), id) {
+		t.Fatalf("a removed session's lock stayed: %s", locks)
 	}
 }
 

@@ -146,6 +146,9 @@ func (d *Driver) Remove(ctx context.Context, sessionID string) error {
 	if err := d.o.Registry.Delete(sessionID); err != nil {
 		return err
 	}
+	if d.o.GitCredentials != nil {
+		d.o.GitCredentials.Unlock(sessionID) // no process of it runs again
+	}
 	d.mu.Lock()
 	delete(d.compactions, sessionID)
 	d.mu.Unlock()

@@ -193,8 +193,63 @@ func TestARestartedStationKeepsTheRepositoriesLocked(t *testing.T) {
 		t.Fatalf("another task's token unlocked the first repository: %q", got)
 	}
 	again.Done(procKey)
-	if files, _ := filepath.Glob(filepath.Join(s.dir, "*")); len(files) != 0 {
+	if files, _ := filepath.Glob(filepath.Join(s.dir, "*.gitconfig")); len(files) != 0 {
 		t.Fatalf("left %v", files)
+	}
+}
+
+// fresh is the environment of the machine without the session's include: what a new process of it starts from.
+func fresh(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "GIT_CONFIG_KEY_") && !strings.HasPrefix(kv, "GIT_CONFIG_VALUE_") && !strings.HasPrefix(kv, "GIT_CONFIG_COUNT=") &&
+			!strings.HasPrefix(kv, EnvSocket+"=") && !strings.HasPrefix(kv, EnvHandle+"=") {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+func TestAResumedSessionIsLockedBeforeItRuns(t *testing.T) {
+	s, env := machine(t)
+	const session = "6a1c0e52-9f3b-4d27-8e61-0b4c7d2a9e15"
+	if err := s.Set(procKey, session, task, token); err != nil {
+		t.Fatal(err)
+	}
+	s.Done(procKey) // an idle stop, a reload or a crash; a resume runs under the session's id
+	resumed := s.Env(session, fresh(env))
+	if got := login(t, resumed, widgets); got != "" {
+		t.Fatalf("a resumed process, before Spanwire gave the token again: %q", got)
+	}
+	again := listening(t, filepath.Dir(s.dir)) // also after the station restarted
+	if got := login(t, again.Env(session, fresh(env)), widgets); got != "" {
+		t.Fatalf("resumed by a restarted station: %q", got)
+	}
+	const cleared = "0d7e4b19-2c85-4a3f-9b60-e1f2a3c4d5b6"
+	if err := again.Inherit(session, cleared); err != nil {
+		t.Fatal(err)
+	}
+	if got := login(t, again.Env(cleared, fresh(env)), widgets); got != "" {
+		t.Fatalf("the session it goes on as after /clear: %q", got)
+	}
+	again.Unlock(session)
+	again.KeepSessions([]string{session})
+	if got := login(t, again.Env(session, fresh(env)), widgets); got != machines {
+		t.Fatalf("a removed session's id: %q", got)
+	}
+	if got := login(t, again.Env(cleared, fresh(env)), widgets); got != machines {
+		t.Fatalf("a session the station no longer knows: %q", got)
+	}
+}
+
+func TestALoginInTheRemotesAddressIsRefused(t *testing.T) {
+	s, env := machine(t)
+	if err := s.Set(procKey, "session-1", task, token); err != nil {
+		t.Fatal(err)
+	}
+	out, err := git(env, t.TempDir(), "ls-remote", "https://someone:secret@example.test/acme/widgets.git")
+	if err == nil || !strings.Contains(out, "plaintext credentials") {
+		t.Fatalf("git used a login written into the address: %v %s", err, out)
 	}
 }
 

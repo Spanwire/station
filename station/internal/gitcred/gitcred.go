@@ -8,9 +8,10 @@
 // the repository's ssh addresses go over https, and git uses no ssh at all. git then asks the station over the
 // socket at each use, so a renewed token is taken over at once. The station answers only a process that descends
 // from the session's own, and with nothing but quit where it has no token: git then fails instead of using another
-// login. Once a process held a repository's token, its include stays so until the process ends, also when the task
-// ends, its token runs out or the station restarts (ADR 0109: fail closed). The tokens are only in the station's
-// memory.
+// login. Once a session held a repository's token, its includes stay so until Spanwire removes the session, also when
+// the task ends, its token runs out, its process is resumed or the station restarts (ADR 0109: fail closed; locks.go).
+// The tokens are only in the station's memory. What git's configuration can't keep from the machine's login (a
+// .netrc, a login in a pushurl) is in ADR 0059.
 package gitcred
 
 import (
@@ -135,7 +136,12 @@ func (s *Store) Env(procKey string, env []string) []string {
 	h := s.Handle(procKey)
 	s.mu.Lock()
 	delete(s.procs, h) // a new process under the key: what an earlier one held isn't its
-	_ = agent.WriteFile(s.include(h), []byte(emptyInclude), 0o600)
+	// A resumed session's process runs under the session's id: it is locked before it runs, as its session is.
+	include := emptyInclude
+	if locked := s.lockedOf(procKey); len(locked) > 0 {
+		include = s.config(locked)
+	}
+	_ = agent.WriteFile(s.include(h), []byte(include), 0o600)
 	s.mu.Unlock()
 	out := WithGitConfig(env, [2]string{"include.path", s.include(h)})
 	return append(out, EnvSocket+"="+s.socket, EnvHandle+"="+h)
@@ -199,7 +205,8 @@ func Check(c wire.RepositoryCredential, now time.Time) (time.Time, error) {
 var ErrNotCarried = errors.New("this session's process was started without a way for git to take a repository token; resume it on this station first")
 
 // Set gives the session under procKey the token of task, in place of any it had for that task: its git uses it for
-// c's repository from now on, and from now on until its process ends it uses no other login for that repository.
+// c's repository from now on, and from now on until Spanwire removes the session, in this process and any that
+// resumes it, it uses no other login for that repository that git's configuration can keep from it (ADR 0059).
 func (s *Store) Set(procKey, sessionID, task string, c wire.RepositoryCredential) error {
 	if !taskRe.MatchString(task) {
 		return errors.New("it names no task")
@@ -223,6 +230,12 @@ func (s *Store) Set(procKey, sessionID, task string, c wire.RepositoryCredential
 	}
 	r := repoOf(c.Host, c.Path)
 	p.locked[r.id()] = r
+	for id, l := range s.lockedOf(sessionID) {
+		p.locked[id] = l
+	}
+	if err := s.lock(sessionID, p.locked); err != nil {
+		return err
+	}
 	if err := agent.WriteFile(s.include(h), []byte(s.config(p.locked)), 0o600); err != nil {
 		return err
 	}
@@ -337,6 +350,8 @@ func (s *Store) config(locked map[string]repo) string {
 		fmt.Fprintf(&b, "[url %q]\n\tinsteadOf = git@%s:%s.git\n\tinsteadOf = ssh://git@%s/%s.git\n", https+".git", name, r.path, name, r.path)
 	}
 	b.WriteString("[protocol \"ssh\"]\n\tallow = never\n")
+	// a login written into a remote's address asks no helper; git 2.37 and later refuse it, but not in a pushurl
+	b.WriteString("[transfer]\n\tcredentialsInUrl = die\n")
 	return b.String()
 }
 

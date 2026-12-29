@@ -72,7 +72,7 @@ func (d *Driver) ProcessPid(procKey string) int {
 }
 
 // keepGitIncludes removes the git includes of processes that ended while the station was away, before it takes over
-// the ones that still run.
+// the ones that still run, and the locks of sessions it no longer knows.
 func (d *Driver) keepGitIncludes() {
 	if d.o.GitCredentials == nil {
 		return
@@ -81,13 +81,15 @@ func (d *Driver) keepGitIncludes() {
 	if err != nil {
 		return // kept: they hold no secret
 	}
-	var keys []string
+	var keys, sessions []string
 	for _, e := range entries {
+		sessions = append(sessions, e.SessionID)
 		if !e.Stopped && e.ProcKey != "" {
 			keys = append(keys, e.ProcKey)
 		}
 	}
 	d.o.GitCredentials.Keep(keys)
+	d.o.GitCredentials.KeepSessions(sessions)
 }
 
 // GitEnv is RunnerConfig.GitEnv for a station that keeps tokens in g: nil without one.
