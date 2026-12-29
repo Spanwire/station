@@ -9,7 +9,8 @@ import (
 // WriteFile replaces the file at path in one step, so a reader never sees half of it: the data goes to a temporary
 // file in the same folder, with mode, and is renamed over path. The folder is made if missing, of mode 0700. A file
 // that was there keeps its owner and group (#157): sudo station folder add leaves the user's configuration the
-// user's. When anything fails, the temporary file is removed and the old file stays as it was.
+// user's. The data is on disk before the rename. When anything fails, the temporary file is removed and the old file
+// stays as it was.
 func WriteFile(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -32,10 +33,21 @@ func WriteFile(path string, data []byte, mode os.FileMode) error {
 		tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil { // on disk before it takes path's place: a power loss leaves the old file or the new
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	if d, err := os.Open(dir); err == nil { // and the rename with it, where the system can
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 // keepOwner gives tmp the owner and group of the file at path, when there is one. Only root can give a file away;

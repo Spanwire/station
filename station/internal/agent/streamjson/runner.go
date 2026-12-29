@@ -28,7 +28,7 @@ type Config struct {
 	NoMCP bool
 	// GitEnv, when set, adds to a session's environment what lets git in it ask the station for the task's repository
 	// token (ADR 0059), by the key its process has.
-	GitEnv func(key string, env []string) []string
+	GitEnv func(key string, env []string) ([]string, error)
 }
 
 // Modes are Claude Code's permission modes, which stream-json sets with --permission-mode and set_permission_mode.
@@ -107,7 +107,9 @@ func (r *runner) open(ctx context.Context, id string, resume bool, folder, mode 
 	}
 	env := r.cfg.Env
 	if r.cfg.GitEnv != nil {
-		env = r.cfg.GitEnv(id, append([]string{}, env...))
+		if env, err = r.cfg.GitEnv(id, append([]string{}, env...)); err != nil {
+			return nil, err // not started: its git could use the machine's login
+		}
 	}
 	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: id, Argv: argv, Dir: dir, Env: env})
 	if err != nil {

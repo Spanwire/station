@@ -48,7 +48,7 @@ type RunnerConfig struct {
 	OpenCode *OpenCode
 	// GitEnv, when set, gives the sessions of Claude Code and OpenCode what lets their git take the task's repository
 	// token (ADR 0059); not Qwen Code's, which removes it.
-	GitEnv func(key string, env []string) []string
+	GitEnv func(key string, env []string) ([]string, error)
 }
 
 // Qwen is how Qwen Code runs: its command and the model server it asks, set on the machine only (V13).

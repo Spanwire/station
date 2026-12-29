@@ -51,7 +51,7 @@ type Config struct {
 	Relay func(name string, m wire.SessionMCP) (Stdio, Relayed)
 	// GitEnv, when set, adds to a session's environment what lets git in it ask the station for the task's repository
 	// token (ADR 0059), by the key its process has; nil for an agent that can't carry one.
-	GitEnv func(key string, env []string) []string
+	GitEnv func(key string, env []string) ([]string, error)
 }
 
 // Relayed is a session's place in the relay: Bind names its session once the adapter gave the id, so what it holds
@@ -215,7 +215,11 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, rel Relayed, handshake func(*session) error) (agent.Session, error) {
 	env := r.env(ctx, d)
 	if r.cfg.GitEnv != nil {
-		env = r.cfg.GitEnv(key, env)
+		var err error
+		if env, err = r.cfg.GitEnv(key, env); err != nil {
+			rel.release()
+			return nil, err
+		}
 	}
 	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: env})
 	if err != nil {

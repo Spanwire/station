@@ -3,6 +3,7 @@ package gitcred
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -43,26 +44,34 @@ func (s *Store) saveLocks(all map[string][]lockedRepo) error {
 	return agent.WriteFile(s.locksFile(), data, 0o600)
 }
 
-// lockedOf are the repositories of sessionID's locks, with s.mu held.
-func (s *Store) lockedOf(sessionID string) map[string]repo {
+// lockedOf are the repositories of sessionID's locks, with s.mu held. A file it can't read is an error, never
+// nothing: the session may be locked.
+func (s *Store) lockedOf(sessionID string) (map[string]repo, error) {
 	out := map[string]repo{}
-	all, _ := s.sessionLocks()
-	for _, l := range all[sessionID] {
-		if hostRe.MatchString(l.Host) && pathRe.MatchString(l.Path) {
-			r := repoOf(l.Host, l.Path)
-			out[r.id()] = r
-		}
+	all, err := s.sessionLocks()
+	if err != nil {
+		return nil, fmt.Errorf("the station can't read which repositories its sessions are locked to (%s): %w", s.locksFile(), err)
 	}
-	return out
+	for _, l := range all[sessionID] {
+		if !hostRe.MatchString(l.Host) || !pathOK(l.Path) {
+			return nil, fmt.Errorf("the station's list of locked repositories (%s) names one it can't use", s.locksFile())
+		}
+		r := repoOf(l.Host, l.Path)
+		out[r.id()] = r
+	}
+	return out, nil
 }
 
 // lock adds the repositories to sessionID's locks, with s.mu held.
 func (s *Store) lock(sessionID string, repos map[string]repo) error {
-	all, err := s.sessionLocks()
+	have, err := s.lockedOf(sessionID)
 	if err != nil {
 		return err // not written over: it may hold another session's
 	}
-	have := s.lockedOf(sessionID)
+	all, err := s.sessionLocks()
+	if err != nil {
+		return err
+	}
 	for id, r := range repos {
 		have[id] = r
 	}
@@ -79,7 +88,10 @@ func (s *Store) lock(sessionID string, repos map[string]repo) error {
 func (s *Store) Inherit(from, to string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	locked := s.lockedOf(from)
+	locked, err := s.lockedOf(from)
+	if err != nil {
+		return err
+	}
 	if len(locked) == 0 {
 		return nil
 	}

@@ -94,6 +94,8 @@ type Store struct {
 	started time.Time
 	// Tree reads the machine's processes (proc.List).
 	Tree func(ctx context.Context) (proc.Table, error)
+	// Log, when set, says why a process was not started (Env).
+	Log  *slog.Logger
 	peer func(net.Conn) (int, error)
 
 	mu    sync.Mutex
@@ -132,19 +134,33 @@ func (s *Store) include(h string) string {
 // Env is env with what the process under procKey, about to start, needs to carry a token: its include, added to the
 // git config entries env has already (GIT_CONFIG_COUNT), the socket and its handle. The include says nothing until
 // a token comes, so git works as before; that it is there says the process was started this way (Set).
-func (s *Store) Env(procKey string, env []string) []string {
+//
+// It fails, and the process must not start, when the station can't tell whether the session is locked or can't
+// write the include: git skips an include that isn't there, so a locked session would run with the machine's login.
+func (s *Store) Env(procKey string, env []string) ([]string, error) {
 	h := s.Handle(procKey)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.procs, h) // a new process under the key: what an earlier one held isn't its
 	// A resumed session's process runs under the session's id: it is locked before it runs, as its session is.
-	include := emptyInclude
-	if locked := s.lockedOf(procKey); len(locked) > 0 {
-		include = s.config(locked)
+	locked, err := s.lockedOf(procKey)
+	if err == nil {
+		include := emptyInclude
+		if len(locked) > 0 {
+			include = s.config(locked)
+		}
+		if werr := agent.WriteFile(s.include(h), []byte(include), 0o600); werr != nil {
+			err = fmt.Errorf("the station can't write the session's git include: %w", werr)
+		}
 	}
-	_ = agent.WriteFile(s.include(h), []byte(include), 0o600)
-	s.mu.Unlock()
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Error("driven session not started: its git could use the machine's login", "error", err)
+		}
+		return nil, err
+	}
 	out := WithGitConfig(env, [2]string{"include.path", s.include(h)})
-	return append(out, EnvSocket+"="+s.socket, EnvHandle+"="+h)
+	return append(out, EnvSocket+"="+s.socket, EnvHandle+"="+h), nil
 }
 
 // emptyInclude is the include of a process that never held a token.
@@ -185,7 +201,7 @@ func Check(c wire.RepositoryCredential, now time.Time) (time.Time, error) {
 	if !hostRe.MatchString(c.Host) {
 		return time.Time{}, errors.New("its host is not a host")
 	}
-	if !pathRe.MatchString(c.Path) || strings.Contains("/"+c.Path+"/", "/../") || strings.Contains("/"+c.Path+"/", "/./") {
+	if !pathOK(c.Path) {
 		return time.Time{}, errors.New("its path is not one repository's")
 	}
 	if !userRe.MatchString(c.Username) || !secretRe.MatchString(c.Secret) {
@@ -199,6 +215,11 @@ func Check(c wire.RepositoryCredential, now time.Time) (time.Time, error) {
 		return time.Time{}, errors.New("it has ended")
 	}
 	return end, nil
+}
+
+// pathOK says whether path is one repository's owner/name, which leaves nowhere.
+func pathOK(path string) bool {
+	return pathRe.MatchString(path) && !strings.Contains("/"+path+"/", "/../") && !strings.Contains("/"+path+"/", "/./")
 }
 
 // ErrNotCarried: the session's process was started without what lets it carry a token.
@@ -230,7 +251,11 @@ func (s *Store) Set(procKey, sessionID, task string, c wire.RepositoryCredential
 	}
 	r := repoOf(c.Host, c.Path)
 	p.locked[r.id()] = r
-	for id, l := range s.lockedOf(sessionID) {
+	before, err := s.lockedOf(sessionID)
+	if err != nil {
+		return err
+	}
+	for id, l := range before {
 		p.locked[id] = l
 	}
 	if err := s.lock(sessionID, p.locked); err != nil {
@@ -248,7 +273,7 @@ func lockedIn(data string) map[string]repo {
 	out := map[string]repo{}
 	for _, line := range strings.Split(data, "\n") {
 		if rest, ok := strings.CutPrefix(line, lockedLine); ok {
-			if host, path, ok := strings.Cut(rest, " "); ok && hostRe.MatchString(host) && pathRe.MatchString(path) {
+			if host, path, ok := strings.Cut(rest, " "); ok && hostRe.MatchString(host) && pathOK(path) {
 				r := repoOf(host, path)
 				out[r.id()] = r
 			}

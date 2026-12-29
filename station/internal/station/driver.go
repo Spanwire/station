@@ -110,6 +110,7 @@ func gitCredentials(ctx context.Context, cfg config.Config, log *slog.Logger) *g
 	// the handles' key comes from the station's token, so they hold over a restart and nobody without it can work one out
 	key := sha256.Sum256([]byte("spanwire station git-credential\x00" + cfg.Token))
 	s := gitcred.New(key[:], cfg.DataDir, exe)
+	s.Log = log
 	s.Clear()
 	ready := make(chan error, 1)
 	go func() {

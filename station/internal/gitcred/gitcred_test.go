@@ -54,7 +54,17 @@ func machine(t *testing.T, global ...string) (*Store, []string) {
 	}
 	s := listening(t, filepath.Join(dir, "data"))
 	env := []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + config, "GIT_TERMINAL_PROMPT=0"}
-	return s, s.Env(procKey, env)
+	return s, envOf(t, s, procKey, env)
+}
+
+// envOf is the environment of a process the store lets start under key.
+func envOf(t *testing.T, s *Store, key string, env []string) []string {
+	t.Helper()
+	out, err := s.Env(key, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // listening is a station's store on dataDir that answers this test's process as procKey's.
@@ -217,27 +227,27 @@ func TestAResumedSessionIsLockedBeforeItRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Done(procKey) // an idle stop, a reload or a crash; a resume runs under the session's id
-	resumed := s.Env(session, fresh(env))
+	resumed := envOf(t, s, session, fresh(env))
 	if got := login(t, resumed, widgets); got != "" {
 		t.Fatalf("a resumed process, before Spanwire gave the token again: %q", got)
 	}
 	again := listening(t, filepath.Dir(s.dir)) // also after the station restarted
-	if got := login(t, again.Env(session, fresh(env)), widgets); got != "" {
+	if got := login(t, envOf(t, again, session, fresh(env)), widgets); got != "" {
 		t.Fatalf("resumed by a restarted station: %q", got)
 	}
 	const cleared = "0d7e4b19-2c85-4a3f-9b60-e1f2a3c4d5b6"
 	if err := again.Inherit(session, cleared); err != nil {
 		t.Fatal(err)
 	}
-	if got := login(t, again.Env(cleared, fresh(env)), widgets); got != "" {
+	if got := login(t, envOf(t, again, cleared, fresh(env)), widgets); got != "" {
 		t.Fatalf("the session it goes on as after /clear: %q", got)
 	}
 	again.Unlock(session)
 	again.KeepSessions([]string{session})
-	if got := login(t, again.Env(session, fresh(env)), widgets); got != machines {
+	if got := login(t, envOf(t, again, session, fresh(env)), widgets); got != machines {
 		t.Fatalf("a removed session's id: %q", got)
 	}
-	if got := login(t, again.Env(cleared, fresh(env)), widgets); got != machines {
+	if got := login(t, envOf(t, again, cleared, fresh(env)), widgets); got != machines {
 		t.Fatalf("a session the station no longer knows: %q", got)
 	}
 }
@@ -414,5 +424,40 @@ func TestTheIncludeHoldsNoSecret(t *testing.T) {
 	}
 	if fi, _ := os.Stat(s.dir); fi.Mode().Perm() != 0o700 {
 		t.Fatalf("folder %v", fi.Mode())
+	}
+}
+
+func TestNoProcessStartsWhenItsLockCantBeTold(t *testing.T) {
+	s, env := machine(t)
+	const session = "6a1c0e52-9f3b-4d27-8e61-0b4c7d2a9e15"
+	if err := s.Set(procKey, session, task, token); err != nil {
+		t.Fatal(err)
+	}
+	s.Done(procKey)
+	locks := filepath.Join(s.dir, "sessions.json")
+	for _, broken := range []string{"", "{not json", `{"` + session + `":[{"host":"example.test","path":"../x"}]}`} {
+		if err := os.WriteFile(locks, []byte(broken), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Env(session, fresh(env)); err == nil {
+			t.Fatalf("started with the locks file %q", broken)
+		}
+		if err := s.Set(procKey, session, task, token); err == nil {
+			t.Fatalf("took a token with the locks file %q", broken)
+		}
+	}
+}
+
+func TestNoProcessStartsWithoutItsInclude(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	s, env := machine(t)
+	if err := os.Chmod(s.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(s.dir, 0o700) })
+	if _, err := s.Env("6a1c0e52-9f3b-4d27-8e61-0b4c7d2a9e15", fresh(env)); err == nil {
+		t.Fatal("started though its include couldn't be written")
 	}
 }

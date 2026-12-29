@@ -113,3 +113,22 @@ func TestWhichAgentsCarryTokens(t *testing.T) {
 		}
 	}
 }
+
+// A station that can't read which sessions are locked starts no driven process: a resumed one could use the
+// machine's login for its task's repository.
+func TestNoSessionStartsWhileTheLocksCantBeRead(t *testing.T) {
+	dir := t.TempDir()
+	exe, _ := os.Executable()
+	store := gitcred.New([]byte("station-key"), dir, exe)
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) { o.GitCredentials = store })
+	if err := os.MkdirAll(filepath.Join(dir, "git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "git", "sessions.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.d.Start(context.Background(), wire.StartArgs{Name: "devbox-1", DrivenStart: &wire.DrivenStart{Driven: true, Mode: "auto"}})
+	if err == nil || !strings.Contains(err.Error(), "locked to") {
+		t.Fatalf("started: %v", err)
+	}
+}

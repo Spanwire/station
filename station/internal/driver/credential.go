@@ -93,7 +93,7 @@ func (d *Driver) keepGitIncludes() {
 }
 
 // GitEnv is RunnerConfig.GitEnv for a station that keeps tokens in g: nil without one.
-func GitEnv(g *gitcred.Store) func(key string, env []string) []string {
+func GitEnv(g *gitcred.Store) func(key string, env []string) ([]string, error) {
 	if g == nil {
 		return nil
 	}
