@@ -18,8 +18,8 @@ func TestProtocol19Credential(t *testing.T) {
 	if !carries[AgentClaudeCode] || carries[AgentQwenCode] {
 		t.Fatalf("repositoryTokens %v", carries)
 	}
-	if r := s.Sessions[0].Repository; r == nil || r.Host != "github.com" || r.Path != "acme/widgets.git" || r.ExpiresAt == "" {
-		t.Fatalf("repository %+v", r)
+	if r := s.Sessions[0].Repositories; len(r) != 1 || r[0].Task == "" || r[0].Host != "github.com" || r[0].Path != "acme/widgets.git" || r[0].ExpiresAt == "" {
+		t.Fatalf("repositories %+v", r)
 	}
 	var c Command
 	roundTrip(t, "command-credential.json", &c)
@@ -27,12 +27,12 @@ func TestProtocol19Credential(t *testing.T) {
 		t.Fatalf("action %s", c.Action)
 	}
 	var given CredentialArgs
-	if err := json.Unmarshal(c.Args, &given); err != nil || given.SessionID == "" || given.Repository == nil || given.Repository.Secret == "" {
+	if err := json.Unmarshal(c.Args, &given); err != nil || given.SessionID == "" || given.Task == "" || given.Repository == nil || given.Repository.Secret == "" {
 		t.Fatalf("%+v %v", given, err)
 	}
 	roundTrip(t, "command-credential-forget.json", &c)
 	var forget CredentialArgs
-	if err := json.Unmarshal(c.Args, &forget); err != nil || forget.Repository != nil {
+	if err := json.Unmarshal(c.Args, &forget); err != nil || forget.Task != given.Task || forget.Repository != nil {
 		t.Fatalf("%+v %v", forget, err)
 	}
 	sent, _ := json.Marshal(Ok(struct{}{}))

@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/Spanwire/station/station/internal/agent"
@@ -27,12 +28,15 @@ func (d *Driver) Credential(a wire.CredentialArgs) error {
 	if d.o.GitCredentials == nil {
 		return fmt.Errorf("%w: this station gives its sessions no repository tokens", agent.ErrRefused)
 	}
+	if a.Task == "" {
+		return fmt.Errorf("%w: a repository token is a task's, and this one names none", agent.ErrRefused)
+	}
 	d.mu.Lock()
 	l := d.live[a.SessionID]
 	d.mu.Unlock()
 	if a.Repository == nil {
 		if l != nil {
-			d.o.GitCredentials.Forget(l.sess.ProcKey(), a.SessionID)
+			d.o.GitCredentials.Forget(l.sess.ProcKey(), a.SessionID, a.Task)
 			d.o.Changed()
 		}
 		return nil
@@ -46,19 +50,44 @@ func (d *Driver) Credential(a wire.CredentialArgs) error {
 	if !d.carriesTokens(l.kind) {
 		return fmt.Errorf("%w: %s sessions can't carry a repository token", agent.ErrRefused, agent.KindOf(l.kind).Name)
 	}
-	if err := d.o.GitCredentials.Set(l.sess.ProcKey(), a.SessionID, *a.Repository); err != nil {
+	if err := d.o.GitCredentials.Set(l.sess.ProcKey(), a.SessionID, a.Task, *a.Repository); err != nil {
 		return fmt.Errorf("%w: the repository token: %w", agent.ErrRefused, err)
 	}
 	d.o.Changed()
 	return nil
 }
 
-// repositoryOf is the repository the running session l has a token for, for its snapshot; nil for none.
-func (d *Driver) repositoryOf(id string, l *live) *wire.SessionRepository {
+// repositoriesOf are the repositories the running session l has a task's token for, for its snapshot.
+func (d *Driver) repositoriesOf(id string, l *live) []wire.SessionRepository {
 	if d.o.GitCredentials == nil {
 		return nil
 	}
-	return d.o.GitCredentials.Repository(l.sess.ProcKey(), id)
+	return d.o.GitCredentials.Repositories(l.sess.ProcKey(), id)
+}
+
+// ProcessPid is the pid of the running process under procKey, 0 for none: the git credential store answers only it
+// and what it runs (ADR 0059).
+func (d *Driver) ProcessPid(procKey string) int {
+	return d.pids(context.Background())[procKey]
+}
+
+// keepGitIncludes removes the git includes of processes that ended while the station was away, before it takes over
+// the ones that still run.
+func (d *Driver) keepGitIncludes() {
+	if d.o.GitCredentials == nil {
+		return
+	}
+	entries, err := d.o.Registry.Load()
+	if err != nil {
+		return // kept: they hold no secret
+	}
+	var keys []string
+	for _, e := range entries {
+		if !e.Stopped && e.ProcKey != "" {
+			keys = append(keys, e.ProcKey)
+		}
+	}
+	d.o.GitCredentials.Keep(keys)
 }
 
 // GitEnv is RunnerConfig.GitEnv for a station that keeps tokens in g: nil without one.

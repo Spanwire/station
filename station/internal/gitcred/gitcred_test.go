@@ -24,13 +24,20 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-const procKey = "new-0123456789abcdef"
+const (
+	procKey  = "new-0123456789abcdef"
+	task     = "5d0f3a2e-8b71-4c6d-9e14-3f2a7b9c0d61"
+	mine     = "x-access-token:ghu_taskToken0123"
+	machines = "machine:machine-login"
+	widgets  = "https://example.test/acme/widgets.git"
+)
 
 var token = wire.RepositoryCredential{Host: "example.test", Path: "acme/widgets.git", Username: "x-access-token", Secret: "ghu_taskToken0123", ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}
 
 // machine is a git setup of its own, as the machine's: a global config whose helper answers every address with the
-// machine's login, and nothing of the person's who runs the tests.
-func machine(t *testing.T) (*Store, []string) {
+// machine's login (and more, as given), and nothing of the person's who runs the tests. The session's process is
+// this test's: git and the helper it runs descend from it.
+func machine(t *testing.T, global ...string) (*Store, []string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
@@ -40,16 +47,30 @@ func machine(t *testing.T) (*Store, []string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	global := filepath.Join(dir, "global.gitconfig")
+	config := filepath.Join(dir, "global.gitconfig")
 	machineHelper := "[credential]\n\thelper = \"!f() { cat >/dev/null; echo username=machine; echo password=machine-login; }; f\"\n"
-	if err := os.WriteFile(global, []byte(machineHelper), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(machineHelper+strings.Join(global, "")), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	s := listening(t, filepath.Join(dir, "data"))
+	env := []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + config, "GIT_TERMINAL_PROMPT=0"}
+	return s, s.Env(procKey, env)
+}
+
+// listening is a station's store on dataDir that answers this test's process as procKey's.
+func listening(t *testing.T, dataDir string) *Store {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New([]byte("station-key"), filepath.Join(dir, "data"), exe)
+	s := New([]byte("station-key"), dataDir, exe)
+	s.SetPidOf(func(k string) int {
+		if k == procKey {
+			return os.Getpid()
+		}
+		return 0
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	ready := make(chan error, 1)
@@ -57,8 +78,15 @@ func machine(t *testing.T) (*Store, []string) {
 	if err := <-ready; err != nil {
 		t.Fatal(err)
 	}
-	env := []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + global, "GIT_TERMINAL_PROMPT=0"}
-	return s, s.Env(procKey, env)
+	return s
+}
+
+// git runs git in the session, in dir.
+func git(env []string, dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Env, cmd.Dir = env, dir
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
 }
 
 // login is what git in the session finds for url: "user:password", or "" when it finds none.
@@ -83,121 +111,186 @@ func login(t *testing.T, env []string, url string) string {
 	return user + ":" + pass
 }
 
-func TestGitUsesTheTokenForItsRepositoryOnly(t *testing.T) {
+func TestGitUsesTheTokenForItsRepositoryAndNoOtherLoginOnItsHost(t *testing.T) {
 	s, env := machine(t)
-	const mine, machines = "x-access-token:ghu_taskToken0123", "machine:machine-login"
-	if got := login(t, env, "https://example.test/acme/widgets.git"); got != machines {
+	if got := login(t, env, widgets); got != machines {
 		t.Fatalf("without a token: %q", got)
 	}
-	if err := s.Set(procKey, "session-1", token); err != nil {
+	if err := s.Set(procKey, "session-1", task, token); err != nil {
 		t.Fatal(err)
 	}
 	for url, want := range map[string]string{
-		"https://example.test/acme/widgets.git":     mine,
+		widgets:                                     mine,
 		"https://example.test/acme/widgets":         mine,
-		"https://example.test/acme/widgets-two.git": machines,
-		"https://example.test/acme/other.git":       machines,
-		"https://example.test/someone/widgets.git":  machines,
+		"https://example.test/ACME/Widgets.git":     mine, // GitHub's paths are the same in any letter case
+		"https://example.test/acme/widgets-two.git": "",   // the host gets no other login while the session holds the token
+		"https://example.test/someone/widgets.git":  "",
+		"http://example.test/acme/widgets.git":      "",
 		"https://elsewhere.test/acme/widgets.git":   machines,
-		"http://example.test/acme/widgets.git":      machines,
 	} {
 		if got := login(t, env, url); got != want {
 			t.Errorf("%s: %q, want %q", url, got, want)
 		}
 	}
-	if r := s.Repository(procKey, "session-1"); r == nil || r.Path != "acme/widgets.git" || r.ExpiresAt != token.ExpiresAt {
-		t.Fatalf("repository %+v", r)
+	if r := s.Repositories(procKey, "session-1"); len(r) != 1 || r[0].Task != task || r[0].Path != "acme/widgets.git" || r[0].ExpiresAt != token.ExpiresAt {
+		t.Fatalf("repositories %+v", r)
 	}
 }
 
-func TestARenewedTokenIsTakenOverAndAForgottenOneIsGone(t *testing.T) {
+// After the task ends, its token runs out or the station restarts, git in the session still uses no other login for
+// the repository: it fails until a token comes again (ADR 0109).
+func TestTheRepositoryNeverFallsBackToTheMachinesLogin(t *testing.T) {
 	s, env := machine(t)
-	if err := s.Set(procKey, "session-1", token); err != nil {
+	if err := s.Set(procKey, "session-1", task, token); err != nil {
 		t.Fatal(err)
 	}
 	renewed := token
 	renewed.Secret = "ghu_renewed4567"
-	if err := s.Set(procKey, "session-1", renewed); err != nil {
+	if err := s.Set(procKey, "session-1", task, renewed); err != nil {
 		t.Fatal(err)
 	}
-	if got := login(t, env, "https://example.test/acme/widgets.git"); got != "x-access-token:ghu_renewed4567" {
+	if got := login(t, env, widgets); got != "x-access-token:ghu_renewed4567" {
 		t.Fatalf("after renewal: %q", got)
 	}
 	// After /clear the process goes on as another session: forgetting the cleared one keeps the new one's token.
-	if err := s.Set(procKey, "session-2", renewed); err != nil {
+	if err := s.Set(procKey, "session-2", task, renewed); err != nil {
 		t.Fatal(err)
 	}
-	s.Forget(procKey, "session-1")
-	if s.Repository(procKey, "session-2") == nil {
+	s.Forget(procKey, "session-1", task)
+	if len(s.Repositories(procKey, "session-2")) != 1 {
 		t.Fatal("the session that went on lost its token")
 	}
-	s.Forget(procKey, "session-2")
-	if got := login(t, env, "https://example.test/acme/widgets.git"); got != "machine:machine-login" {
-		t.Fatalf("after forgetting: %q", got)
+	s.Forget(procKey, "session-2", task)
+	if got := login(t, env, widgets); got != "" {
+		t.Fatalf("after the task ended: %q", got)
 	}
-	if err := s.Set(procKey, "session-2", renewed); err != nil {
+	s.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	if got := login(t, env, widgets); got != "" || len(s.Repositories(procKey, "session-2")) != 0 {
+		t.Fatalf("an ended token: %q", got)
+	}
+}
+
+func TestARestartedStationKeepsTheRepositoriesLocked(t *testing.T) {
+	s, env := machine(t)
+	if err := s.Set(procKey, "session-1", task, token); err != nil {
 		t.Fatal(err)
 	}
-	s.Clear()
-	if got := login(t, env, "https://example.test/acme/widgets.git"); got != "machine:machine-login" {
-		t.Fatalf("after the station restarted: %q", got)
+	s.Clear() // the station stops
+	if got := login(t, env, widgets); got != "" {
+		t.Fatalf("while the station is away: %q", got)
 	}
-	if err := s.Set(procKey, "session-2", renewed); err != nil {
-		t.Fatalf("given again after a restart: %v", err)
+	again := listening(t, filepath.Dir(s.dir)) // and starts again, with the processes it takes over
+	again.Keep([]string{procKey})
+	if got := login(t, env, widgets); got != "" {
+		t.Fatalf("after the restart, before Spanwire gave it again: %q", got)
 	}
-	s.Done(procKey)
+	gadgets := token
+	gadgets.Path = "acme/gadgets.git"
+	if err := again.Set(procKey, "session-1", "another-task", gadgets); err != nil {
+		t.Fatal(err)
+	}
+	if got := login(t, env, widgets); got != "" {
+		t.Fatalf("another task's token unlocked the first repository: %q", got)
+	}
+	again.Done(procKey)
 	if files, _ := filepath.Glob(filepath.Join(s.dir, "*")); len(files) != 0 {
 		t.Fatalf("left %v", files)
 	}
 }
 
-func TestAnEndedTokenGivesNoLoginAndNotTheMachines(t *testing.T) {
+func TestEachTaskOfASessionKeepsItsOwnToken(t *testing.T) {
 	s, env := machine(t)
-	if err := s.Set(procKey, "session-1", token); err != nil {
+	gadgets := token
+	gadgets.Path, gadgets.Secret = "acme/gadgets.git", "ghu_gadgets89"
+	if err := s.Set(procKey, "session-1", "task-a", token); err != nil {
 		t.Fatal(err)
 	}
-	s.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
-	if got := login(t, env, "https://example.test/acme/widgets.git"); got != "" {
-		t.Fatalf("an ended token gave %q", got)
+	if err := s.Set(procKey, "session-1", "task-b", gadgets); err != nil {
+		t.Fatal(err)
 	}
-	if s.Repository(procKey, "session-1") != nil {
-		t.Fatal("an ended token is still reported")
+	if got := login(t, env, widgets); got != mine {
+		t.Fatalf("the first task's: %q", got)
+	}
+	s.Forget(procKey, "session-1", "task-a")
+	if got := login(t, env, "https://example.test/acme/gadgets.git"); got != "x-access-token:ghu_gadgets89" {
+		t.Fatalf("forgetting one task took the other's: %q", got)
+	}
+	if got := login(t, env, widgets); got != "" {
+		t.Fatalf("the ended task's: %q", got)
+	}
+	if r := s.Repositories(procKey, "session-1"); len(r) != 1 || r[0].Task != "task-b" {
+		t.Fatalf("%+v", r)
 	}
 }
 
-func TestAnotherProcessGetsNothing(t *testing.T) {
+// Another process of the machine's user that read the handle (from /proc/<pid>/environ, say) gets nothing: only the
+// session's own process and what it runs are answered.
+func TestOnlyTheSessionsOwnProcessesGetTheToken(t *testing.T) {
 	s, _ := machine(t)
-	if err := s.Set(procKey, "session-1", token); err != nil {
+	if err := s.Set(procKey, "session-1", task, token); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.answer(Ask{Handle: s.Handle("new-another"), Protocol: "https", Host: "example.test", Path: "acme/widgets.git"}); got.Password != "" {
-		t.Fatal("another process's handle got the token")
+	ask := Ask{Handle: s.Handle(procKey), Protocol: "https", Host: "example.test", Path: "acme/widgets.git"}
+	if got := s.answer(context.Background(), ask, os.Getpid()); got.Password != token.Secret {
+		t.Fatal("its own process got nothing")
 	}
-	if got := s.answer(Ask{Handle: s.Handle(procKey), Protocol: "https", Host: "example.test", Path: "acme/widgets.git"}); got.Password != token.Secret {
-		t.Fatal("its own handle got nothing")
+	other := exec.Command("sleep", "30")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+	s.SetPidOf(func(string) int { return other.Process.Pid }) // the session is that process: this one isn't under it
+	if got := s.answer(context.Background(), ask, os.Getpid()); got.Password != "" {
+		t.Fatal("a process outside the session got the token")
+	}
+	s.SetPidOf(func(string) int { return 0 })
+	if got := s.answer(context.Background(), ask, os.Getpid()); got.Password != "" {
+		t.Fatal("a session without a running process gave its token")
+	}
+	ask.Handle = s.Handle("new-another")
+	if got := s.answer(context.Background(), ask, os.Getpid()); got.Password != "" {
+		t.Fatal("another process's handle got the token")
 	}
 	if New([]byte("another-key"), "", "").Handle(procKey) == s.Handle(procKey) {
 		t.Fatal("a handle can be worked out without the station's key")
 	}
 }
 
-func TestSshAddressesOfTheRepositoryGoOverHttps(t *testing.T) {
-	s, env := machine(t)
-	if err := s.Set(procKey, "session-1", token); err != nil {
+func TestTheRepositoryIsReachedOverHttpsOnly(t *testing.T) {
+	// the person's own rewrites send the host over ssh, and add a header with a login of their own
+	s, env := machine(t, "[url \"git@example.test:\"]\n\tinsteadOf = https://example.test/\n\tpushInsteadOf = https://example.test/\n",
+		"[http \"https://example.test/\"]\n\textraHeader = Authorization: basic machine\n")
+	if err := s.Set(procKey, "session-1", task, token); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := git(env, dir, "init", "-q"); err != nil {
 		t.Fatal(err)
 	}
 	for from, want := range map[string]string{
-		"git@example.test:acme/widgets.git":       "https://example.test/acme/widgets.git",
-		"ssh://git@example.test/acme/widgets.git": "https://example.test/acme/widgets.git",
-		"git@example.test:acme/other.git":         "git@example.test:acme/other.git",
+		"git@example.test:acme/widgets.git":       widgets,
+		"ssh://git@example.test/acme/widgets.git": widgets,
+		widgets:                             widgets,
+		"https://example.test/acme/widgets": "https://example.test/acme/widgets",
 	} {
-		cmd := exec.Command("git", "ls-remote", "--get-url", from)
-		cmd.Env = env
-		cmd.Dir = s.dir
-		out, err := cmd.Output()
-		if got := strings.TrimSpace(string(out)); err != nil || got != want {
+		if got, err := git(env, dir, "ls-remote", "--get-url", from); err != nil || got != want {
 			t.Errorf("%s: %q %v, want %q", from, got, err, want)
 		}
+	}
+	if _, err := git(env, dir, "remote", "add", "origin", widgets); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := git(env, dir, "remote", "get-url", "--push", "origin"); err != nil || got != widgets {
+		t.Errorf("push: %q %v", got, err)
+	}
+	// another form of the address, which no rewrite knows, gets no ssh: it fails instead of using the machine's key
+	for _, other := range []string{"git@example.test:Acme/Widgets.git", "git@example.test:acme/widgets", "ssh://git@example.test:22/acme/widgets.git"} {
+		if out, err := git(env, dir, "ls-remote", other); err == nil || !strings.Contains(out, "not allowed") {
+			t.Errorf("%s: %q %v", other, out, err)
+		}
+	}
+	if got, err := git(env, dir, "config", "--get-urlmatch", "http.extraHeader", widgets); got != "" {
+		t.Errorf("the person's header stays: %q %v", got, err)
 	}
 }
 
@@ -241,17 +334,20 @@ func TestEnvAddsToTheGitConfigItHas(t *testing.T) {
 
 func TestAProcessStartedWithoutTheIncludeGetsNoToken(t *testing.T) {
 	s, _ := machine(t)
-	if err := s.Set("another-process", "session-9", token); !errors.Is(err, ErrNotCarried) {
+	if err := s.Set("another-process", "session-9", task, token); !errors.Is(err, ErrNotCarried) {
 		t.Fatalf("got %v", err)
 	}
-	if s.Repository("another-process", "session-9") != nil {
+	if err := s.Set(procKey, "session-1", "", token); err == nil {
+		t.Fatal("a token of no task was taken")
+	}
+	if len(s.Repositories("another-process", "session-9")) != 0 {
 		t.Fatal("it holds a token")
 	}
 }
 
 func TestTheIncludeHoldsNoSecret(t *testing.T) {
 	s, _ := machine(t)
-	if err := s.Set(procKey, "session-1", token); err != nil {
+	if err := s.Set(procKey, "session-1", task, token); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(s.include(s.Handle(procKey)))

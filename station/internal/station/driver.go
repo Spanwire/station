@@ -85,6 +85,9 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 		Git:           cfg.Git, Run: run.Exec{}, WorkingCopies: cfg.CopiesLimit(), GitCall: gitCall, GitCredentials: creds,
 	})
+	if creds != nil {
+		creds.SetPidOf(d.ProcessPid) // only a session's own process and what it runs get its token
+	}
 	if chosen == driver.RunnerInstalling {
 		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json
 		go installACP(ctx, d, rc, sp, log)

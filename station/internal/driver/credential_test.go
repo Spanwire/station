@@ -29,23 +29,23 @@ func TestASessionCarriesItsTasksToken(t *testing.T) {
 		t.Fatalf("Claude Code should say it carries tokens: %+v", a)
 	}
 	id := f.start(t, "")
-	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Repository: repositoryToken("ghu_first")}); err != nil {
+	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Task: "task-1", Repository: repositoryToken("ghu_first")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Repository: repositoryToken("ghu_renewed")}); err != nil {
+	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Task: "task-1", Repository: repositoryToken("ghu_renewed")}); err != nil {
 		t.Fatal(err)
 	}
 	s := f.session(t, id)
-	if s.Repository == nil || s.Repository.Path != "acme/widgets.git" || s.Repository.ExpiresAt != "2099-01-01T00:00:00Z" {
-		t.Fatalf("%+v", s.Repository)
+	if r := s.Repositories; len(r) != 1 || r[0].Task != "task-1" || r[0].Path != "acme/widgets.git" || r[0].ExpiresAt != "2099-01-01T00:00:00Z" {
+		t.Fatalf("%+v", r)
 	}
-	if err := f.d.Credential(wire.CredentialArgs{SessionID: id}); err != nil {
+	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Task: "task-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if s := f.session(t, id); s.Repository != nil {
-		t.Fatalf("taken away, still %+v", s.Repository)
+	if s := f.session(t, id); len(s.Repositories) != 0 {
+		t.Fatalf("taken away, still %+v", s.Repositories)
 	}
-	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Repository: repositoryToken("ghu_again")}); err != nil {
+	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Task: "task-1", Repository: repositoryToken("ghu_again")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.d.Stop(context.Background(), id); err != nil {
@@ -55,11 +55,11 @@ func TestASessionCarriesItsTasksToken(t *testing.T) {
 	if files, _ := filepath.Glob(filepath.Join(dir, "git", "*")); len(files) != 0 {
 		t.Fatalf("its process ended, its include stayed: %v", files)
 	}
-	err := f.d.Credential(wire.CredentialArgs{SessionID: id, Repository: repositoryToken("ghu_late")})
+	err := f.d.Credential(wire.CredentialArgs{SessionID: id, Task: "task-1", Repository: repositoryToken("ghu_late")})
 	if !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), "isn't running") {
 		t.Fatalf("a stopped session: %v", err)
 	}
-	if err := f.d.Credential(wire.CredentialArgs{SessionID: "00000000-0000-4000-8000-000000000000", Repository: repositoryToken("ghu_x")}); !errors.Is(err, ErrUnknown) {
+	if err := f.d.Credential(wire.CredentialArgs{SessionID: "00000000-0000-4000-8000-000000000000", Task: "task-1", Repository: repositoryToken("ghu_x")}); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("an unknown session: %v", err)
 	}
 }
@@ -72,7 +72,7 @@ func TestASessionStartedWithoutTheIncludeIsRefused(t *testing.T) {
 	f := setup(t, fakeagent.Script{}, false)
 	id := f.start(t, "")
 	f.d.o.GitCredentials = store // as after the station was updated and took the process over
-	err := f.d.Credential(wire.CredentialArgs{SessionID: id, Repository: repositoryToken("ghu_first")})
+	err := f.d.Credential(wire.CredentialArgs{SessionID: id, Task: "task-1", Repository: repositoryToken("ghu_first")})
 	if !errors.Is(err, agent.ErrRefused) || !errors.Is(err, gitcred.ErrNotCarried) || strings.Contains(err.Error(), "ghu_") {
 		t.Fatalf("%v", err)
 	}
@@ -84,7 +84,7 @@ func TestAStationWithoutTheStoreTakesNoToken(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	id := f.start(t, "")
-	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Repository: repositoryToken("ghu_first")}); !errors.Is(err, agent.ErrRefused) {
+	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Task: "task-1", Repository: repositoryToken("ghu_first")}); !errors.Is(err, agent.ErrRefused) {
 		t.Fatalf("%v", err)
 	}
 }

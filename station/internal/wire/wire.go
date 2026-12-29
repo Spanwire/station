@@ -37,7 +37,7 @@ import "encoding/json"
 // Protocol 18 adds what a finished session leaves on the machine (Spanwire #472, ADR 0048): the setting workingCopies
 // and its limit, Station.CleanUp, and the finished command, with which Spanwire says which sessions are finished.
 // Protocol 19 adds a task's repository token (Spanwire #576, station #205, ADR 0059): DrivenAgent.RepositoryTokens says
-// which agents' sessions carry one, Session.Repository which repository a session's git has one for (never the secret),
+// which agents' sessions carry one, Session.Repositories which repositories a session's git has one for, by task (never the secret),
 // and the credential command gives it or takes it away. All optional: a hub that knows none of it sends no credential.
 const (
 	Protocol       = 19
@@ -470,9 +470,9 @@ type Driven struct {
 	RemoteControl bool `json:"remoteControl"`
 	// PromptCapabilities: what the session's agent takes in a prompt beside text (Spanwire #299); nil: text only.
 	PromptCapabilities *PromptCapabilities `json:"promptCapabilities,omitempty"`
-	// Repository: the repository a driven session's git has a task's token for, and until when (protocol 19, ADR
-	// 0059); never the token itself. Nil: none.
-	Repository *SessionRepository `json:"repository,omitempty"`
+	// Repositories: the repositories a driven session's git has a task's token for, by task, and until when (protocol 19,
+	// ADR 0059); never the token itself. Empty: none.
+	Repositories []SessionRepository `json:"repositories,omitempty"`
 	// Retry: the model request the agent is retrying (#142); nil when it is not retrying. For the snapshot's state and
 	// reason only, not on the wire.
 	Retry *Retry `json:"-"`
@@ -620,8 +620,9 @@ type StartResult struct {
 	ReachableAs *ReachableAs `json:"reachableAs,omitempty"`
 }
 
-// SessionRepository is the repository a driven session's git has a token for, and until when: never the token.
+// SessionRepository is a repository a driven session's git has a task's token for, and until when: never the token.
 type SessionRepository struct {
+	Task      string `json:"task"`
 	Host      string `json:"host"`
 	Path      string `json:"path"`
 	ExpiresAt string `json:"expiresAt"`
@@ -645,10 +646,11 @@ func (c RepositoryCredential) String() string {
 // GoString never shows the secret either (%#v).
 func (c RepositoryCredential) GoString() string { return c.String() }
 
-// CredentialArgs are what credential takes: the driven session, and the credential its git uses from now on in place of
-// any it had; nil takes it away. There is no field for a command or a folder.
+// CredentialArgs are what credential takes: the driven session, the task, and the task's credential its git uses from
+// now on in place of the one it had for that task; nil takes it away. There is no field for a command or a folder.
 type CredentialArgs struct {
 	SessionID  string                `json:"sessionId"`
+	Task       string                `json:"task"`
 	Repository *RepositoryCredential `json:"repository"`
 }
 
