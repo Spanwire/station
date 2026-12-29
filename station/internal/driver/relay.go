@@ -46,6 +46,10 @@ func (l *live) holds(line int64) bool {
 	return false
 }
 
+// frees reports whether a request that left the open ones was the last on its pinned process line, which may then be
+// unpinned. With d.mu held.
+func (l *live) frees(line int64) bool { return line > 0 && !l.holds(line) }
+
 // handle relays one message; it returns the process line to pin when the message is a request now open.
 func (d *Driver) handle(id string, l *live, it agent.Item) int64 {
 	d.mu.Lock()
@@ -92,7 +96,7 @@ func (d *Driver) withdrawn(id string, l *live, m acp.Message) {
 	// Releasing the pin under d.mu is safe: Buffer.Unpin takes only the buffer's own lock and a remote Unpin is a
 	// socket write; neither takes d.mu, so no lock order is crossed. answer() unpins after sending, outside the lock,
 	// because it must not hold d.mu over the send; here there is no send.
-	if r.line > 0 && !l.holds(r.line) {
+	if l.frees(r.line) {
 		_ = l.sess.Unpin(r.line)
 	}
 }
