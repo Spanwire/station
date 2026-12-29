@@ -160,7 +160,7 @@ func (d *Driver) answer(ctx context.Context, l *live, checked acp.Message) error
 	}
 	delete(l.requests, acp.IDKey(checked.ID))
 	d.status(l)
-	release := r.line > 0 && !l.holds(r.line)
+	release := l.frees(r.line)
 	d.mu.Unlock()
 	if r.orig != nil {
 		checked.ID = r.orig // the agent's own id, without the generation

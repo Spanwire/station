@@ -40,6 +40,11 @@ func (t *Translator) ToACP(data []byte) ([]acp.Message, [][]byte, error) {
 		return t.controlRequest(l)
 	case "control_response":
 		return t.controlResponse(l), nil, nil
+	case "control_cancel_request":
+		msg := t.controlCancel(l)
+		if msg != nil {
+			return []acp.Message{*msg}, nil, nil
+		}
 	case "result":
 		return t.result(l), nil, nil
 	}
@@ -139,7 +144,8 @@ func (t *Translator) consumeOne() {
 	}
 }
 
-// toolResult is a tool call's end, and for the Task tool its subagent's.
+// toolResult is a tool call's end, and for the Task tool its subagent's. When the result ends the tool use of an ask
+// still pending, Claude Code answered the ask on its own: the ask is withdrawn and the driver told (Spanwire/spanwire#646).
 func (t *Translator) toolResult(b block, child string) []acp.Message {
 	status := "completed"
 	if b.IsError {
@@ -151,7 +157,46 @@ func (t *Translator) toolResult(b block, child string) []acp.Message {
 		msgs = append(msgs, t.update("", map[string]any{"sessionUpdate": "subagent_update", "sessionId": b.ToolUseID, "title": tl.name, "description": tl.title, "state": map[string]string{"state": status}}))
 	}
 	delete(t.tools, b.ToolUseID)
+	if m := t.withdrawOnResult(b.ToolUseID); m != nil {
+		msgs = append(msgs, *m)
+	}
 	return msgs
+}
+
+// withdrawOnResult withdraws the ask whose tool use this result ends, and returns the signal for the driver when one
+// was pending: Claude Code answered the ask on its own, so Spanwire's copy is stale (Spanwire/spanwire#646). A result
+// for a tool that was never an ask — or an ask Spanwire answered itself, already dropped from pending — emits nothing.
+func (t *Translator) withdrawOnResult(toolUseID string) *acp.Message {
+	if toolUseID == "" {
+		return nil
+	}
+	for rid, p := range t.pending {
+		if p.toolUseID == toolUseID {
+			delete(t.pending, rid)
+			m := t.withdrawn(rid, "tool result")
+			return &m
+		}
+	}
+	return nil
+}
+
+// controlCancel is Claude Code cancelling a control request it had sent — the person answered the ask outside
+// Spanwire, or the turn was interrupted. The ask is answered elsewhere, so the driver withdraws it. The signal goes
+// out even when this translator holds no pending ask: after a restart it is fresh, while the driver may still track
+// the ask from a line it pinned (Spanwire/spanwire#646).
+func (t *Translator) controlCancel(l line) *acp.Message {
+	if l.RequestID == "" {
+		return nil
+	}
+	delete(t.pending, l.RequestID)
+	m := t.withdrawn(l.RequestID, "control_cancel_request")
+	return &m
+}
+
+// withdrawn is the signal the driver acts on: the agent's own request id of the ask answered elsewhere, and why.
+func (t *Translator) withdrawn(requestID, reason string) acp.Message {
+	m, _ := acp.NewNotification(agent.MethodWithdrawn, map[string]any{"requestId": requestID, "reason": reason})
+	return m
 }
 
 // said is a user line of a history page: a slash command and its output, or the person's words; nothing for a
@@ -267,7 +312,7 @@ func (t *Translator) controlRequest(l line) ([]acp.Message, [][]byte, error) {
 		return []acp.Message{t.ask(l.RequestID, id, r.ToolUseID, r.Input)}, nil, nil
 	}
 	tl := describe(r.ToolName, r.Input)
-	t.pending[l.RequestID] = pendingAsk{input: r.Input}
+	t.pending[l.RequestID] = pendingAsk{input: r.Input, toolUseID: r.ToolUseID}
 	m, _ := acp.NewRequest(id, agent.MethodRequestPermission, map[string]any{
 		"sessionId": t.SessionID,
 		"toolCall":  map[string]any{"toolCallId": r.ToolUseID, "title": tl.title, "kind": tl.kind, "status": "pending", "rawInput": raw(r.Input)},
@@ -293,7 +338,7 @@ func (t *Translator) ask(requestID string, id json.RawMessage, toolUseID string,
 		required = append(required, key)
 		titles = append(titles, q.Question)
 	}
-	t.pending[requestID] = pendingAsk{question: true, input: input, questions: in.Questions}
+	t.pending[requestID] = pendingAsk{question: true, input: input, toolUseID: toolUseID, questions: in.Questions}
 	m, _ := acp.NewRequest(id, agent.MethodElicitationCreate, map[string]any{
 		"sessionId": t.SessionID, "mode": "form", "toolCallId": toolUseID, "message": strings.Join(titles, " "),
 		"requestedSchema": map[string]any{"type": "object", "properties": props, "required": required},
