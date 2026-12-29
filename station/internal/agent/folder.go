@@ -121,8 +121,9 @@ var tokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{8,200}$`)
 // ValidToken reports whether s looks like a session token.
 func ValidToken(s string) bool { return tokenRe.MatchString(s) }
 
-// swToken finds what looks like a Spanwire agent token in a text from an agent (its stderr, an error).
-var swToken = regexp.MustCompile(`sw_[A-Za-z0-9_-]+`)
+// swToken finds what looks like a Spanwire agent token, or a GitHub token such as a task's repository token (ADR
+// 0059), in a text from an agent (its stderr, an error).
+var swToken = regexp.MustCompile(`sw_[A-Za-z0-9_-]+|\bgh[pousr]_[A-Za-z0-9]+|\bgithub_pat_[A-Za-z0-9_]+`)
 
 // Redact cuts tokens out of a text that may end up in a log, the registry or a snapshot.
 func Redact(s string, tokens ...string) string {

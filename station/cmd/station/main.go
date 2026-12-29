@@ -186,6 +186,8 @@ func main() {
 		err = mcpCmd(os.Stdin, os.Stdout)
 	case appstop.Command: // the driven sessions' UserPromptSubmit hook (ADR 0022), not for people
 		err = appStopCmd(args, os.Stdin, os.Stdout)
+	case "git-credential": // git's credential helper in a driven session with a repository token (ADR 0059), not for people
+		err = gitCredentialCmd(args, os.Stdin, os.Stdout)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":

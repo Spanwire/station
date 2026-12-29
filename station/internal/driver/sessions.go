@@ -174,6 +174,7 @@ func (d *Driver) Sessions(ctx context.Context) []wire.Session {
 		s := stoppedSession(e)
 		if l := d.live[e.SessionID]; l != nil {
 			liveSession(&s, l, pids)
+			s.Repository = d.repositoryOf(e.SessionID, l)
 		}
 		s.Modes = withoutBypass(s.Modes, allowBypass)
 		out = append(out, s)

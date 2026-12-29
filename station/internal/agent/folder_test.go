@@ -73,6 +73,11 @@ func TestRedact(t *testing.T) {
 	if got := Redact("bad token sw_abcDEF123 and secret-xyz", "secret-xyz"); got != "bad token [token] and [token]" {
 		t.Fatalf("got %q", got)
 	}
+	in := "fatal: https://x-access-token:ghu_abc123XYZ@example.test/a/b.git and ghs_Q1 github_pat_11AB_cd, not a ghx_word or thigh_x"
+	want := "fatal: https://x-access-token:[token]@example.test/a/b.git and [token] [token], not a ghx_word or thigh_x"
+	if got := Redact(in); got != want {
+		t.Fatalf("got %q", got)
+	}
 }
 
 // A folder of the administrator's is used only while its path has no link: one put in its place, or in a parent's,

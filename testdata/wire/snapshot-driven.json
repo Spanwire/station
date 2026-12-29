@@ -25,6 +25,7 @@
         "defaultMode": "auto",
         "remoteControl": true,
         "connectors": true,
+        "repositoryTokens": true,
         "room": { "free": true, "at": "2026-12-05T09:21:00.000Z" }
       },
       {
@@ -170,6 +171,7 @@
       "stoppedReason": "",
       "remoteControl": true,
       "promptCapabilities": { "image": true },
+      "repository": { "host": "github.com", "path": "acme/widgets.git", "expiresAt": "2026-12-29T18:00:00Z" },
       "selection": {
         "connectors": [
           "plugin:teamscale:teamscale"
