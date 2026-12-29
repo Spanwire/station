@@ -42,6 +42,7 @@ type tool struct {
 type pendingAsk struct {
 	question  bool
 	input     json.RawMessage
+	toolUseID string     // the tool use the ask belongs to: its result answers the ask elsewhere (Spanwire/spanwire#646)
 	questions []question // a question's questions, by property q1, q2, …
 }
 

@@ -92,6 +92,14 @@
   },
   {
     "jsonrpc": "2.0",
+    "method": "_station/withdrawn",
+    "params": {
+      "reason": "tool result",
+      "requestId": "3718960a-4f0f-450e-940c-dc5b0d36c815"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
       "sessionId": "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84",

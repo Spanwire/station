@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"slices"
 
@@ -64,7 +65,36 @@ func (d *Driver) handle(id string, l *live, it agent.Item) int64 {
 		d.status(l)
 		return 0
 	}
+	if m.Method == agent.MethodWithdrawn { // an ask answered elsewhere: withdraw it before it is relayed (Spanwire/spanwire#646)
+		d.withdrawn(id, l, m)
+		return 0
+	}
 	return d.relay(id, l, it)
+}
+
+// withdrawn takes the internal signal that Claude Code answered an ask on its own (Spanwire/spanwire#646): the ask is
+// dropped from the session's open requests, the status is re-derived, and the line it pinned is released, so a restart
+// does not post it again. A signal for a request that is not open — already withdrawn, or never tracked, as after a
+// restart whose translator is fresh — is a no-op. With d.mu held.
+func (d *Driver) withdrawn(id string, l *live, m acp.Message) {
+	var p struct {
+		RequestID string `json:"requestId"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	orig, _ := json.Marshal(p.RequestID) // the ask's id as the translator sent it, before the generation was added
+	key := acp.IDKey(genID(id, l.gen, orig))
+	r := l.requests[key]
+	if r == nil {
+		return
+	}
+	delete(l.requests, key)
+	d.status(l)
+	// Releasing the pin under d.mu is safe: Buffer.Unpin takes only the buffer's own lock and a remote Unpin is a
+	// socket write; neither takes d.mu, so no lock order is crossed. answer() unpins after sending, outside the lock,
+	// because it must not hold d.mu over the send; here there is no send.
+	if r.line > 0 && !l.holds(r.line) {
+		_ = l.sess.Unpin(r.line)
+	}
 }
 
 // repinned takes a pinned line handed over again after a restart: its request is open, and Spanwire has it
