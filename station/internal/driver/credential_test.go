@@ -29,6 +29,12 @@ func TestASessionCarriesItsTasksToken(t *testing.T) {
 		t.Fatalf("Claude Code should say it carries tokens: %+v", a)
 	}
 	id := f.start(t, "")
+	f.d.mu.Lock()
+	key := f.d.live[id].sess.ProcKey()
+	f.d.mu.Unlock()
+	if f.d.ProcessPid(key) <= 0 || f.d.ProcessPid("no-such-process") != 0 {
+		t.Fatalf("the process the store answers: %d", f.d.ProcessPid(key))
+	}
 	if err := f.d.Credential(wire.CredentialArgs{SessionID: id, Task: "task-1", Repository: repositoryToken("ghu_first")}); err != nil {
 		t.Fatal(err)
 	}
