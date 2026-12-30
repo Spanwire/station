@@ -327,6 +327,9 @@ func (d *Driver) follow(l *live) {
 	}
 	d.live[l.id] = l
 	d.mu.Unlock()
+	if l.container != nil && d.o.RunningAs != nil {
+		go d.watchContained(l)
+	}
 	go d.pump(l.id, l)
 }
 

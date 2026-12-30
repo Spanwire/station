@@ -20,6 +20,7 @@ type SessionFile struct {
 	Cwd               string `json:"cwd"`
 	Kind              string `json:"kind"` // "interactive" or "bg"
 	Name              string `json:"name"`
+	NameSource        string `json:"nameSource,omitempty"` // "derived": Claude Code made Name from the folder
 	Status            string `json:"status"`
 	StartedAtMs       int64  `json:"startedAt"` // when the process started
 	StatusUpdatedAtMs int64  `json:"statusUpdatedAt"`

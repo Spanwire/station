@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
+
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/confined"
@@ -148,11 +150,51 @@ func (d *Driver) containerRunningAs(l *live) Running {
 		return Running{}
 	}
 	r := Running{SessionID: f.SessionID, Name: f.Name, Busy: f.Busy()}
+	if f.NameSource == "derived" { // of /session/project, which every container has
+		r.Name = ""
+	}
 	if info, err := confined.Stat(claude.TranscriptPath(l.container.ClaudeDir(), agent.ContainerProject, f.SessionID)); err == nil {
 		r.Wrote = info.ModTime()
 	}
 	return r
 }
+
+// watchContained looks for a /clear whenever Claude Code writes a session file in l's container, as the station's watcher
+// does for those on the machine (ADR 0016), until the session ends. It watches this one folder and looks at most once
+// per ContainedLook: the session writes what it likes there. Without file watching, the station's poll finds it later.
+func (d *Driver) watchContained(l *live) {
+	fw, err := fsnotify.NewWatcher()
+	if err != nil {
+		d.o.Log.Warn("driven session: watching its container's session files", "session", l.id, "error", err)
+		return
+	}
+	defer fw.Close()
+	if err := fw.Add(claude.SessionsDir(l.container.ClaudeDir())); err != nil {
+		d.o.Log.Warn("driven session: watching its container's session files", "session", l.id, "error", err)
+		return
+	}
+	var look <-chan time.Time
+	for {
+		select {
+		case <-l.gone:
+			return
+		case <-fw.Events:
+			if look == nil {
+				look = time.After(ContainedLook)
+			}
+		case <-fw.Errors: // events were lost, so something changed
+			if look == nil {
+				look = time.After(ContainedLook)
+			}
+		case <-look:
+			look = nil
+			d.CheckCleared()
+		}
+	}
+}
+
+// ContainedLook is how long after a change of a container's session files the station looks at them.
+const ContainedLook = 500 * time.Millisecond
 
 // giveToken hands the git of l's container a task's repository token (ADR 0059), or takes it (r is nil). It reaches
 // the container's memory only; the machine's git and its files know nothing of it.

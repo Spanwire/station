@@ -178,7 +178,7 @@ func (p *Podman) fill(ctx context.Context, c *agent.Container, s Source) error {
 	if err != nil {
 		return err
 	}
-	if _, err := p.podman(ctx, PrepareTimeout, in, p.args(c.Name, nil, nil, "/opt/spanwire/prepare.js")...); err != nil {
+	if _, err := p.podman(ctx, PrepareTimeout, in, p.args(c.Name, ownAddress, nil, "/opt/spanwire/prepare.js")...); err != nil {
 		if s.Origin != "" {
 			return fmt.Errorf("cloning %s into the session's container (it has no login of the machine's, so only a public repository can be cloned at the start): %w", s.Origin, p.failed(err))
 		}
@@ -187,10 +187,15 @@ func (p *Podman) fill(ctx context.Context, c *agent.Container, s Source) error {
 	return nil
 }
 
+// ownAddress gives the container addresses of its own. Left alone, pasta gives it the machine's, and then the machine itself
+// (a Spanwire server on it, say) can't be reached: its address leads back into the container. The addresses are of
+// blocks no network uses (RFC 5737, RFC 3849).
+const ownAddress = "--network=pasta:--address,192.0.2.100,--netmask,24,--gateway,192.0.2.2,--address,2001:db8::100"
+
 // args are podman's arguments that run command in c's container: as the station's user without any privilege, on a
 // read-only system, with nothing of the machine's but the session's volume. env are names only: podman takes their values
-// from its own environment, so none is in a command line. extra are more options.
-func (p *Podman) args(name string, env, extra []string, command ...string) []string {
+// from its own environment, so none is in a command line. network is its network option.
+func (p *Podman) args(name, network string, env []string, command ...string) []string {
 	memory := p.Memory
 	if memory == "" {
 		memory = DefaultMemory
@@ -202,7 +207,7 @@ func (p *Podman) args(name string, env, extra []string, command ...string) []str
 	for _, e := range env {
 		out = append(out, "--env="+e)
 	}
-	return append(append(append(out, extra...), Image()), command...)
+	return append(append(out, network, Image()), command...)
 }
 
 // Contain is how the ACP runner starts command with env in c's container (acprunner.Config.Contain), with the owner's
@@ -218,7 +223,7 @@ func (p *Podman) Contain(c agent.Container, command, env []string) (argv, enviro
 		name, _, _ := strings.Cut(e, "=")
 		names = append(names, name)
 	}
-	return append([]string{p.Command}, p.args(c.Name, names, nil, command...)...), append(env, userEnv()...), nil
+	return append([]string{p.Command}, p.args(c.Name, ownAddress, names, command...)...), append(env, userEnv()...), nil
 }
 
 // End removes c's container, if one is left: a podman that was killed leaves it running.

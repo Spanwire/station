@@ -299,6 +299,22 @@ func TestContainedClear(t *testing.T) {
 	}
 }
 
+// Claude Code may name the next session only after the turn of the /clear ended: the station sees its file change.
+func TestContainedClearSeenLater(t *testing.T) {
+	f, _ := setupContained(t, fakeagent.Script{}, func(o *Options) { o.RunningAs = func(context.Context, int) Running { return Running{} } })
+	id := f.start(t, "hello")
+	waitFor(t, "the turn's end", func() bool { return f.session(t, id).Status == "idle" })
+	const next = "a4be1c07-52d8-4f39-8e6b-19c7d0a3f5b2"
+	data, _ := json.Marshal(claude.SessionFile{SessionID: next, Name: "project-e3", NameSource: "derived", Status: "idle", Entrypoint: "sdk-ts", StartedAtMs: time.Now().UnixMilli()})
+	if err := os.WriteFile(filepath.Join(f.entryOf(t, id).Container.ClaudeDir(), "sessions", "7.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the split", func() bool { return f.entryOf(t, id).ContinuedAs == next })
+	if name := f.entryOf(t, next).Name; strings.HasPrefix(name, "project") {
+		t.Errorf("it goes on as %s, after the container's folder", name)
+	}
+}
+
 // The task's token goes into the container, and nothing of it to the machine's git.
 func TestContainedCredential(t *testing.T) {
 	dir := t.TempDir()

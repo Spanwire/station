@@ -37,7 +37,7 @@ func (p *Podman) Unsaved(ctx context.Context, c agent.Container) *wire.RemoveRef
 		}
 		return unchecked(c, err)
 	}
-	out, err := p.podman(ctx, PrepareTimeout, nil, p.args(c.Name, nil, []string{"--network=none"}, "/opt/spanwire/unsaved.js")...)
+	out, err := p.podman(ctx, PrepareTimeout, nil, p.args(c.Name, "--network=none", nil, "/opt/spanwire/unsaved.js")...)
 	if err != nil {
 		return unchecked(c, err)
 	}
