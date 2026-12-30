@@ -33,6 +33,7 @@ Sessions clone repositories and add worktrees on the machine, and nobody removes
 - It is noted with its device and inode in `copies.json` in the data folder. Another folder under the same name later isn't it.
 - One that another session made too, or works in, is shared from then on and never touched.
 - After a `/clear` the copy belongs to the session that goes on.
+- Changed by ADR 0063: the folder the station makes for a task's session is noted too. The copies Git made in it since then are that session's, and it goes, as an empty folder, once they went.
 
 ### When
 

@@ -197,7 +197,7 @@ func TestFixtures_AllKnown(t *testing.T) {
 		"result-cleanup.json": true, "result-remove.json": true, "result-remove-refused.json": true,
 		"snapshot.json": true,
 		// driven sessions, plain ACP (protocol 12)
-		"acp-session-new.json": true, "acp-session-new-result.json": true, "acp-session-prompt.json": true, "acp-session-cancel.json": true,
+		"acp-session-new.json": true, "acp-session-new-task.json": true, "acp-session-new-result.json": true, "acp-session-prompt.json": true, "acp-session-cancel.json": true,
 		"acp-session-set-mode.json": true, "acp-answer-permission.json": true, "acp-answer-elicitation.json": true, "acp-session-load.json": true,
 		"acp-batch-load.json": true, "acp-session-close.json": true, "acp-session-delete.json": true, "acp-ok.json": true, "acp-refused.json": true, "acp-refused-outside.json": true,
 		"acp-batch.json": true, "session-token-request.json": true, "session-token-result.json": true, "snapshot-driven.json": true,

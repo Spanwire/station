@@ -510,3 +510,21 @@ func TestRemoteControlFromTheHub(t *testing.T) {
 		t.Fatalf("bad params: %v", out)
 	}
 }
+
+// Spanwire's session/new for a task starts the session in a folder of its own, not in its cwd (ADR 0063).
+func TestSessionNewForATask(t *testing.T) {
+	f := withDriver(t)
+	var m map[string]any
+	if err := json.Unmarshal(f.fixtureMessage(t, "acp-session-new.json"), &m); err != nil {
+		t.Fatal(err)
+	}
+	m["params"].(map[string]any)["_meta"].(map[string]any)[wire.MetaTask] = "5f0b9c2e-3a14-4d7b-8e61-2c9a7d4f0b13"
+	data, _ := json.Marshal(m)
+	if out := f.acp(t, data); len(out) != 1 || out[0]["error"] != nil {
+		t.Fatalf("%v", out)
+	}
+	sessions := f.a.Driven.(*driver.Driver).Sessions(context.Background())
+	if len(sessions) != 1 || filepath.Dir(sessions[0].Cwd) != filepath.Join(f.root, driver.TaskFolders) {
+		t.Fatalf("the task's session works in %+v, want a folder in %s", sessions, filepath.Join(f.root, driver.TaskFolders))
+	}
+}

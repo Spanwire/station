@@ -21,14 +21,15 @@ func TestOpenCodeHowTo(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if env := o.startEnv(t.Context()); len(env) == 0 {
+		if env := o.startEnv(t.Context(), false); len(env) == 0 {
 			t.Fatal("a start without an environment")
 		}
 		if got, err := os.ReadFile(o.howToPath()); err != nil || string(got) != openCodeHowTo {
 			t.Fatalf("after %q: %v %q", before, err, got)
 		}
 	}
-	for _, rule := range []string{"One command per call", "workdir", "by their name", "--body-file", "--draft"} {
+	for _, rule := range []string{"One command per call", "workdir", "by their name", "relative to the workdir", "--body-file", "--draft",
+		"Work only in the folder your session started in", "git clone https://", "Never clone into a temporary folder", "npm ci"} {
 		if !strings.Contains(openCodeHowTo, rule) {
 			t.Errorf("it doesn't say %q", rule)
 		}

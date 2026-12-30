@@ -99,11 +99,14 @@ func TestOpenCodeSession(t *testing.T) {
 	}
 }
 
-// openCodeMatch is OpenCode's wildcard (* any characters, ? one, the rest itself) on a whole value.
+// openCodeMatch is OpenCode 2.6.7's wildcard on a whole value (packages/core/src/util/wildcard.ts): * any characters,
+// ? one, the rest itself; a backslash is read as a slash in both, and a pattern's trailing " *" may be left out.
 func openCodeMatch(pattern, value string) bool {
+	pattern, value = strings.ReplaceAll(pattern, `\`, "/"), strings.ReplaceAll(value, `\`, "/")
+	head, optional := strings.CutSuffix(pattern, " *")
 	var b strings.Builder
 	b.WriteString(`^`)
-	for _, r := range pattern {
+	for _, r := range head {
 		switch r {
 		case '*':
 			b.WriteString(`[\s\S]*`)
@@ -112,6 +115,9 @@ func openCodeMatch(pattern, value string) bool {
 		default:
 			b.WriteString(regexp.QuoteMeta(string(r)))
 		}
+	}
+	if optional {
+		b.WriteString(`( [\s\S]*)?`)
 	}
 	b.WriteString(`$`)
 	return regexp.MustCompile(b.String()).MatchString(value)
@@ -176,7 +182,7 @@ func TestOpenCodeNoTitle(t *testing.T) {
 // folder, and a command behind bin/task run that isn't on the list; yolo runs every
 // command; in every mode Code Mode is off, subagents are off, and Spanwire's tools run without asking.
 func TestOpenCodeRules(t *testing.T) {
-	cfg := openCodeConfig(OpenCode{BaseURL: "http://127.0.0.1:8090/v1", Model: "m", AllowCommands: []string{"make deploy-preview"}})
+	cfg := openCodeConfig(OpenCode{BaseURL: "http://127.0.0.1:8090/v1", Model: "m", AllowCommands: []string{"make deploy-preview"}, task: true})
 	for _, mode := range agent.OpenCodeModes {
 		for action, want := range map[string]string{"execute": "deny", "subagent": "deny", "spanwire_complete_task": "allow", "read": "allow"} {
 			if got := effect(t, cfg, mode, action, "x"); got != want {
@@ -248,8 +254,84 @@ func TestOpenCodeRules(t *testing.T) {
 		{"work", "shell", "npx prettier --write a.ts", "allow"},
 		{"work", "shell", "npx eslint a.ts", "allow"},
 		{"work", "shell", "npx vitest run a.test.ts", "allow"},
-		{"work", "shell", "git clone https://github.com/a/b", "ask"},
-		{"work", "shell", "npm ci", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b", "allow"},
+		{"work", "shell", "git clone https://github.com/a/my-repo.git", "allow"},
+		{"work", "shell", "git clone https://github.com/a/b b-copy", "ask"},
+		{"work", "shell", "bin/task run x -- git clone https://github.com/a/b", "allow"},
+		{"work", "shell", "npm ci", "allow"},
+		{"work", "shell", "bin/task run x -- npm ci", "allow"},
+		{"work", "shell", "npm ci --foreground-scripts", "ask"},
+		{"work", "shell", "npm ci && touch x", "ask"},
+		{"work", "shell", "npm install", "ask"},
+		{"work", "shell", "npm install left-pad", "ask"},
+		{"work", "shell", "gh repo clone a/b", "ask"},
+		{"work", "shell", "git clone git@github.com:a/b.git", "ask"},
+		{"work", "shell", "git clone file:///home/you/secret", "ask"},
+		{"work", "shell", "git clone ext::sh -c touch% x", "ask"},
+		{"work", "shell", "git clone http://github.com/a/b", "ask"},
+		{"work", "shell", "git clone --depth 1 https://github.com/a/b", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b -c core.hooksPath=h", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b --template=t", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b --upload-pack=x", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b\t--config=x", "ask"},
+		{"work", "shell", `git clone https://github.com/a/b "--separate-git-dir=x"`, "ask"},
+		{"work", "shell", "git clone https://github.com/a/b '-c' x", "ask"},
+		{"work", "shell", `git clone https://github.com/a/b \-c x`, "ask"},
+		{"work", "shell", "git clone https://github.com/a/b {-c,x}", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b ../b", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b /tmp/b", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b ~/b", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b ..", "ask"},
+		{"work", "shell", "bin/task run x -- git clone https://github.com/a/b -c x=y", "ask"},
+		// The shell expands what the rules match as text: braces write options and other targets.
+		{"work", "shell", "git clone https://github.com/a/b {b,}-ccore.hooksPath=h", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b {/tmp/x,}", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b {~/.config/git,}", "ask"},
+		{"work", "shell", `git clone https://github.com/a/b .""./x`, "ask"},
+		{"work", "shell", `git clone https://github.com/a/b .''./x`, "ask"},
+		{"work", "shell", `git clone https://github.com/a/b .\./x`, "ask"},
+		{"work", "shell", "git clone https://github.com/a/b .?", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b .*", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b *", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b x", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b\tx", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b{,}", "ask"},
+		{"work", "shell", "git clone https://github.com/a/{b,c}", "ask"},
+		{"work", "shell", "git clone https://github.com/{1..2}", "ask"},
+		{"work", "shell", "git clone https://github.com/a/b[x]", "ask"},
+		{"work", "shell", `git clone https://github.com/a/b""`, "ask"},
+		{"work", "shell", `git clone https://github.com/a/b''`, "ask"},
+		{"work", "shell", `git clone https://github.com/a/b\ x`, "ask"},
+		{"work", "shell", "git clone https://github.com/a/.?/x", "ask"},
+		{"work", "shell", "git clone https://github.com/a/.*", "ask"},
+		{"work", "shell", `git clone https://github.com/a/\.\./x`, "ask"},
+		{"work", "shell", "bin/task run x -- git clone https://github.com/a/b {b,}-ccore.hooksPath=h", "ask"},
+		{"work", "shell", "bin/task run x -- git clone https://github.com/a/b {/tmp/x,}", "ask"},
+		{"work", "shell", "bin/task run x -- git clone https://github.com/a/b x", "ask"},
+		{"work", "shell", "git config user.name x {y,}--global", "ask"},
+		{"work", "shell", "git config user.email x {,}--global", "ask"},
+		{"work", "shell", "git config user.name x{,} {y,}-f z", "ask"},
+		{"work", "shell", "bin/task run x -- git config user.name x {y,}--global", "ask"},
+		{"work", "shell", "cat {a,/etc/passwd}", "ask"},
+		{"work", "shell", "cat .{.,}/x", "ask"},
+		{"work", "shell", "ls {1..3}", "ask"},
+		{"work", "shell", "git log {--oneline,--all}", "ask"},
+		{"work", "shell", "rg x {a,}--pre=sh", "ask"},
+		{"work", "shell", "git diff {a,}--output=x", "ask"},
+		{"work", "shell", "git push origin x{a,b}", "ask"},
+		{"work", "shell", `git push origin ma""in`, "ask"},
+		{"work", "shell", "git push origin ma''in", "ask"},
+		{"work", "shell", `git fetch --upload""-pack=x origin`, "ask"},
+		{"work", "shell", `bin/task run x -- git push origin ma""in`, "ask"},
+		// Ordinary work, which holds some of the same characters, still runs.
+		{"work", "shell", "git clone https://git.sr.ht/~someone/repo", "allow"},
+		{"work", "shell", `git commit -m "Fix add's test"`, "allow"},
+		{"work", "shell", `git commit -m 'Say "hi"'`, "allow"},
+		{"work", "shell", `git commit -m "Handle {id} in paths"`, "allow"},
+		{"work", "shell", "git diff stash@{0}", "allow"},
+		{"work", "shell", "git show HEAD@{1}", "allow"},
+		{"work", "shell", "bin/task run x -- npx vitest run", "allow"},
+		{"work", "shell", "cat a.{go", "allow"},
 		{"work", "shell", "npx cowsay hi", "ask"},
 		{"work", "shell", "git config core.hooksPath x", "ask"},
 		{"work", "shell", "git config user.name x --global", "ask"},
@@ -320,6 +402,33 @@ func TestOpenCodeRules(t *testing.T) {
 	}
 	if cfg["default_agent"] != "work" || cfg["model"] != "station/m" {
 		t.Errorf("%v %v", cfg["default_agent"], cfg["model"])
+	}
+}
+
+// Only a task's session, which has a folder of its own, clones and installs without asking (ADR 0063): in every other
+// session, as in one before the hub names tasks, both ask.
+func TestOpenCodeSetUpOnlyForTasks(t *testing.T) {
+	o := OpenCode{Model: "m", DataDir: t.TempDir()}
+	for task, want := range map[bool]string{false: "ask", true: "allow"} {
+		var cfg struct {
+			Agents map[string]struct{ Permissions []openCodeRule }
+		}
+		content, _ := envOf(o.startEnv(t.Context(), task), "OPENCODE_CONFIG_CONTENT")
+		if err := json.Unmarshal([]byte(content), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		for command, want := range map[string]string{"git clone https://github.com/a/b": want, "npm ci": want,
+			"bin/task run x -- git clone https://github.com/a/b": want, "bin/task run x -- npm ci": want, "git status": "allow"} {
+			got := "ask" // the base rule
+			for _, r := range cfg.Agents["work"].Permissions {
+				if r.Action == "shell" && openCodeMatch(r.Resource, command) {
+					got = r.Effect
+				}
+			}
+			if got != want {
+				t.Errorf("task %v: %q is %s, want %s", task, command, got, want)
+			}
+		}
 	}
 }
 

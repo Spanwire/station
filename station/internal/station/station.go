@@ -118,14 +118,16 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 	}
 	keeper := keepCopies(cfg, host, func() *driver.Driver { return d }, p, l.Changed, log)
 	var noted func(string, claude.GitCall)
+	var taskFolder func(string, string)
 	if keeper != nil {
 		noted = func(id string, c claude.GitCall) { keeper.Note(id, []claude.GitCall{c}) }
+		taskFolder = keeper.TaskFolder
 	}
 	var claimed func(context.Context, wire.Claimed)
 	if front != nil {
 		claimed = front.ShowClaimed
 	}
-	d = Driver(ctx, cfg, version, client, l.Nudge, local, claimed, ap, f, noted, log)
+	d = Driver(ctx, cfg, version, client, l.Nudge, local, claimed, ap, f, noted, taskFolder, log)
 	if keeper != nil {
 		go keeper.Run(ctx)
 	}

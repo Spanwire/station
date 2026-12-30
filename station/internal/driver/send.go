@@ -3,7 +3,10 @@ package driver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"sync"
 
 	"github.com/Spanwire/station/station/internal/acp"
@@ -244,8 +247,12 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
+	_, gone := os.Lstat(e.Folder)
 	if err := d.recreateFolder(ctx, e); err != nil {
 		return nil, err
+	}
+	if e.Task && errors.Is(gone, fs.ErrNotExist) && d.o.TaskFolder != nil {
+		d.o.TaskFolder(e.SessionID, e.Folder) // made again: to go again (ADR 0063)
 	}
 	settings, err := d.toolSettings(e.Agent, e.Folder, e.Selection, false)
 	if err != nil {
@@ -256,7 +263,7 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 		return nil, err
 	}
 	sess, err := runner.Resume(ctx, agent.ResumeSpec{SessionID: e.SessionID, AgentSessionID: e.AgentSessionID, Folder: e.Folder, Mode: e.Mode, Model: e.Model, MCP: mcp, RemoteControl: e.RemoteControl,
-		AgentName: e.AgentName, Settings: settings})
+		AgentName: e.AgentName, Settings: settings, Task: e.Task})
 	if err != nil {
 		return nil, err
 	}

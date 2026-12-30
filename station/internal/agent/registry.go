@@ -71,6 +71,8 @@ type Entry struct {
 	// say it — Claude Code's transcript does, and a session of it keeps none here. Set once, of the first prompt that
 	// reached the session, and never changed after: a later prompt, a resume, a reload, a restart.
 	FirstRequest string `json:"firstRequest,omitempty"`
+	// Task: the session is a task's, in a folder the station made for it (ADR 0063); a resume keeps it so.
+	Task bool `json:"task,omitempty"`
 }
 
 type registryFile struct {

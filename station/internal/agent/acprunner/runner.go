@@ -28,8 +28,9 @@ type Config struct {
 	Command []string // the agent: node and the adapter's entry script, or qwen and its flags
 	Claude  string   // the Claude Code command, passed as CLAUDE_CODE_EXECUTABLE
 	Env     []string // more environment: CLAUDE_CONFIG_DIR, PATH
-	// StartEnv, when set, gives the environment at every start and resume, in place of Env.
-	StartEnv func(ctx context.Context) []string
+	// StartEnv, when set, gives the environment at every start and resume, in place of Env; task: the session is a
+	// task's (agent.StartSpec).
+	StartEnv func(ctx context.Context, task bool) []string
 	Roots    []string // folders a session may work in, or below
 	// LiveRoots, when set, are the roots as they hold now (station folder add, ADR 0025), in place of Roots.
 	LiveRoots   *agent.Roots
@@ -139,10 +140,10 @@ func (r *runner) deliveryFor(ctx context.Context, mcp *wire.SessionMCP) delivery
 	return d
 }
 
-func (r *runner) env(ctx context.Context, d delivery) []string {
+func (r *runner) env(ctx context.Context, d delivery, task bool) []string {
 	env := append([]string{}, r.cfg.Env...)
 	if r.cfg.StartEnv != nil {
-		env = r.cfg.StartEnv(ctx)
+		env = r.cfg.StartEnv(ctx, task)
 	}
 	if r.claude() && r.cfg.Claude != "" {
 		env = append(env, "CLAUDE_CODE_EXECUTABLE="+r.cfg.Claude)
@@ -186,7 +187,7 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 	}
 	d := r.deliveryFor(ctx, spec.MCP)
 	servers, rel := r.servers(spec.AgentName, spec.MCP, &d)
-	return r.launch(ctx, "new-"+randomHex(8), "", dir, d, rel, func(s *session) error {
+	return r.launch(ctx, "new-"+randomHex(8), "", dir, r.env(ctx, d, spec.Task), rel, func(s *session) error {
 		var res struct {
 			SessionID     string         `json:"sessionId"`
 			Modes         *modeState     `json:"modes"`
@@ -212,8 +213,7 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 // launch starts the adapter under key, initializes it and opens the session with handshake; a session that fails
 // to open is closed again. rel is bound to the session's id once it opened, and released once the session has ended,
 // or failed to start.
-func (r *runner) launch(ctx context.Context, key, id, dir string, d delivery, rel Relayed, handshake func(*session) error) (agent.Session, error) {
-	env := r.env(ctx, d)
+func (r *runner) launch(ctx context.Context, key, id, dir string, env []string, rel Relayed, handshake func(*session) error) (agent.Session, error) {
 	if r.cfg.GitEnv != nil {
 		var err error
 		if env, err = r.cfg.GitEnv(key, env); err != nil {
@@ -250,7 +250,7 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 	}
 	d := r.deliveryFor(ctx, spec.MCP)
 	servers, rel := r.servers(spec.AgentName, spec.MCP, &d)
-	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, d, rel, func(s *session) error {
+	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, r.env(ctx, d, spec.Task), rel, func(s *session) error {
 		var res struct {
 			Modes         *modeState     `json:"modes"`
 			ConfigOptions []configOption `json:"configOptions"`
