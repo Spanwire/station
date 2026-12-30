@@ -54,9 +54,7 @@ func (k *Keeper) holds(session string) bool {
 
 // folderDue says whether a task folder is to go now and wasn't looked at yet. With k.mu held.
 func (k *Keeper) folderDue(f *taskFolder) bool {
-	since, stopped := k.stopped[f.Session]
-	return !k.tried[dueFolder+f.Path] && k.o.Mode() == wire.CopiesClean && k.Finished[f.Session] && stopped &&
-		k.o.Now().Sub(since) >= Grace
+	return !k.tried[dueFolder+f.Path] && k.o.Mode() == wire.CopiesClean && k.over(f.Session)
 }
 
 // adopt notes the working copies Git made in a task folder that is due, since it was made, as its session's: the

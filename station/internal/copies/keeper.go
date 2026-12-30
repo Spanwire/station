@@ -244,14 +244,10 @@ func (k *Keeper) Saw(sessions []wire.Session, ok bool) {
 		changed = k.usedBy(s, lastOf(s.SessionID, goesOn), running, now) || changed
 	}
 	for _, c := range k.Copies {
-		if _, seen := k.stopped[c.Session]; !seen && !k.runs[c.Session] {
-			k.stopped[c.Session] = now
-		}
+		k.noteStopped(c.Session, now)
 	}
 	for _, f := range k.Folders {
-		if _, seen := k.stopped[f.Session]; !seen && !k.runs[f.Session] {
-			k.stopped[f.Session] = now
-		}
+		k.noteStopped(f.Session, now)
 	}
 	if changed {
 		_ = k.save()
@@ -268,6 +264,19 @@ func (k *Keeper) Saw(sessions []wire.Session, ok bool) {
 			return
 		}
 	}
+}
+
+// noteStopped notes since when a session that doesn't run has been stopped. With k.mu held.
+func (k *Keeper) noteStopped(session string, now time.Time) {
+	if _, seen := k.stopped[session]; !seen && !k.runs[session] {
+		k.stopped[session] = now
+	}
+}
+
+// over says whether a session is finished and has been stopped for Grace. With k.mu held.
+func (k *Keeper) over(session string) bool {
+	since, stopped := k.stopped[session]
+	return k.Finished[session] && stopped && k.o.Now().Sub(since) >= Grace
 }
 
 // lastOf is the session a session goes on as after every /clear.
@@ -353,9 +362,7 @@ func (k *Keeper) due(c *copyOf) string {
 		return dueCopy
 	}
 	mode := k.o.Mode()
-	since, stopped := k.stopped[c.Session]
-	if mode != wire.CopiesKeep && mode != wire.CopiesClean || !k.Finished[c.Session] ||
-		!stopped || k.o.Now().Sub(since) < Grace {
+	if mode != wire.CopiesKeep && mode != wire.CopiesClean || !k.over(c.Session) {
 		return ""
 	}
 	if mode == wire.CopiesClean && copied {
