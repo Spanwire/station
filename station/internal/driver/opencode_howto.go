@@ -8,8 +8,9 @@ import (
 	"github.com/Spanwire/station/station/internal/agent"
 )
 
-// openCodeHowTo tells the agent how to work without waiting for its person (#176). It allows nothing: the rules are
-// openCodeConfig's, and an agent that doesn't know them asks for harmless commands, only because of how it wrote them.
+// openCodeHowTo tells the agent how to work without waiting for its person (#176), and where: in its session's folder,
+// where it clones the repository it works on (#228, ADR 0063). It allows nothing: the rules are openCodeConfig's, and
+// an agent that doesn't know them asks for harmless commands, only because of how it wrote them.
 const openCodeHowTo = `# Running commands on this station
 
 Your person answers every command that asks for permission, and until then your work stands still. Ordinary commands
@@ -21,6 +22,16 @@ Your person answers every command that asks for permission, and until then your 
 - Create and change files with the edit tools, not with the shell.
 - Write a long text, such as a pull request's, into a file inside the project and pass the file (--body-file). Never commit it.
 - Open a pull request as a draft (gh pr create --draft), and push your own branch by its name.
+
+# Where to work
+
+Work only in the folder your session started in, and in folders inside it. A command or a file anywhere else asks.
+
+- When the repository you are to work on isn't in that folder yet, clone it there: with that folder as the workdir,
+  git clone https://<host>/<owner>/<name> (its https address, nothing after it but perhaps a folder name, no options;
+  not gh repo clone). Never clone into a temporary folder or anywhere else.
+- Then use the clone as the workdir, and install its dependencies there yourself (npm ci for a project with a
+  package-lock.json). Nothing is installed for you.
 `
 
 // howToPath is the file OpenCode reads openCodeHowTo from: its configuration takes instructions as files only.

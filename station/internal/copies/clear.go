@@ -29,17 +29,8 @@ func (k *Keeper) itself(ctx context.Context, c *copyOf) *Stay {
 	if err != nil || now != c.disk {
 		return stay(wire.StaysOutside, "it is no longer the folder the session made", "")
 	}
-	roots := k.o.Roots()
-	if !below(c.Path, roots) {
-		return stay(wire.StaysOutside, "it is not below the folders this station allows", "")
-	}
-	for _, p := range append(slices.Clone(k.o.Protected), roots...) {
-		if resolved, err := filepath.EvalSymlinks(p); err == nil {
-			p = resolved
-		}
-		if p != "" && folders.Within(p, c.Path) {
-			return stay(wire.StaysOutside, "it holds a folder the station itself needs", p)
-		}
+	if s := k.placed(c.Path); s != nil {
+		return s
 	}
 	k.mu.Lock()
 	shared := c.Shared
@@ -47,15 +38,33 @@ func (k *Keeper) itself(ctx context.Context, c *copyOf) *Stay {
 	if shared {
 		return stay(wire.StaysShared, "another session uses it", "")
 	}
-	return k.inUse(ctx, c, c.Path)
+	return k.inUse(ctx, c.Session, c.Path)
 }
 
-// inUse says whether the copy's session runs, or any process works in it, where it is now.
-func (k *Keeper) inUse(ctx context.Context, c *copyOf, at string) *Stay {
+// placed says why the folder at path isn't to be touched for where it is: outside the station's folders, or holding
+// one of them or a folder of the station's own.
+func (k *Keeper) placed(path string) *Stay {
+	roots := k.o.Roots()
+	if !below(path, roots) {
+		return stay(wire.StaysOutside, "it is not below the folders this station allows", "")
+	}
+	for _, p := range append(slices.Clone(k.o.Protected), roots...) {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			p = resolved
+		}
+		if p != "" && folders.Within(p, path) {
+			return stay(wire.StaysOutside, "it holds a folder the station itself needs", p)
+		}
+	}
+	return nil
+}
+
+// inUse says whether session runs, or any process works in the folder at, where it is now.
+func (k *Keeper) inUse(ctx context.Context, session, at string) *Stay {
 	k.mu.Lock()
-	running := k.runs[c.Session]
+	running := k.runs[session]
 	k.mu.Unlock()
-	if running || k.o.Running != nil && k.o.Running(c.Session) {
+	if running || k.o.Running != nil && k.o.Running(session) {
 		return stay(wire.StaysInUse, "its session runs", "")
 	}
 	dirs, err := k.o.WorkingIn(ctx)
@@ -139,7 +148,7 @@ func (k *Keeper) clear(ctx context.Context, c *copyOf) (*wire.RemovedCopy, *Stay
 	if s := k.git.pushed(ctx, c.Path, c.Worktree, k.others(c)); s != nil {
 		return nil, s
 	}
-	if s := k.inUse(ctx, c, c.Path); s != nil { // asking the remote took a while
+	if s := k.inUse(ctx, c.Session, c.Path); s != nil { // asking the remote took a while
 		return nil, s
 	}
 	if err := k.step(c, stepMoved); err != nil {
@@ -189,7 +198,7 @@ func (k *Keeper) goOn(ctx context.Context, c *copyOf) (*wire.RemovedCopy, *Stay)
 		gitDir = filepath.Join(at, ".git")
 	}
 	if c.Step == stepMoved {
-		s := k.inUse(ctx, c, at)
+		s := k.inUse(ctx, c.Session, at)
 		if s == nil && k.o.Mode() != wire.CopiesClean {
 			s = stay(wire.StaysFailed, "the setting changed while it was being removed", "")
 		}

@@ -132,6 +132,9 @@ type Options struct {
 	// GitCall is told of each command that may have made a working copy, of a session whose agent's transcript the station
 	// doesn't read; nil: nobody asks.
 	GitCall func(sessionID string, c claude.GitCall)
+	// TaskFolder is told of the folder the station made for a task's session (ADR 0063), so it goes once the task is
+	// finished; nil: nobody asks.
+	TaskFolder func(sessionID, folder string)
 	// Answered is told when an answer to one of the agent's requests was passed on, so the local door can say so to its
 	// apps; ctx is the answer's, which tells the door the app it came from. nil: nobody wants to know.
 	Answered func(context.Context, wire.Claimed)

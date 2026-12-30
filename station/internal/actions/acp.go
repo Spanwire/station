@@ -128,7 +128,7 @@ func (a *Actions) sessionNew(ctx context.Context, m acp.Message) ([]json.RawMess
 		return nil, fmt.Errorf("%w: session/new: %v", agent.ErrRefused, err)
 	}
 	args := wire.StartArgs{DrivenStart: &wire.DrivenStart{Driven: true, Mode: p.Meta.Mode, Model: p.Meta.Model, RemoteControl: p.Meta.RemoteControl,
-		Selection: p.Meta.Selection, Tool: p.Meta.Agent}}
+		Selection: p.Meta.Selection, Tool: p.Meta.Agent, Task: p.Meta.Task}}
 	if p.Cwd != "" {
 		args.Folder = &p.Cwd
 	}

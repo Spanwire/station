@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,9 +21,21 @@ import (
 
 // Start starts a driven session and sends it its first prompt.
 func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult, error) {
+	registered := false
 	folder, mode, err := d.checkStart(ctx, a)
 	if err != nil {
 		return wire.StartResult{}, err
+	}
+	if a.Task != "" {
+		if folder, err = d.taskFolder(folder); err != nil {
+			return wire.StartResult{}, err
+		}
+		made := folder
+		defer func() {
+			if !registered {
+				_ = os.Remove(made) // only while empty: a session that didn't start left nothing in it
+			}
+		}()
 	}
 	if err := d.checkRemoteControl(ctx, a.RemoteControl); err != nil {
 		return wire.StartResult{}, err
@@ -54,6 +67,10 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)
 		return wire.StartResult{}, err
+	}
+	registered = true
+	if a.Task != "" && d.o.TaskFolder != nil {
+		d.o.TaskFolder(e.SessionID, dir)
 	}
 	l := d.adopt(e, runner, sess)
 	if a.Prompt != "" {

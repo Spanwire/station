@@ -1,0 +1,24 @@
+{
+  "jsonrpc": "2.0",
+  "id": "sw-0d6e2b4a-71c5-4f38-9a0e-5b3c8f1d2e47",
+  "method": "session/new",
+  "params": {
+    "cwd": "/home/you/projects/webapp",
+    "mcpServers": [
+      {
+        "type": "http",
+        "name": "spanwire",
+        "url": "https://spanwire.example/mcp",
+        "headers": [{ "name": "Authorization", "value": "Bearer sw_ExampleSessionTokenNotRealAAAAAAAAAAAAAAAAAAAAAAAA" }]
+      }
+    ],
+    "_meta": {
+      "spanwire.app/name": "devbox-7c21",
+      "spanwire.app/agent": "opencode",
+      "spanwire.app/mode": "work",
+      "spanwire.app/model": null,
+      "spanwire.app/remoteControl": false,
+      "spanwire.app/task": "5f0b9c2e-3a14-4d7b-8e61-2c9a7d4f0b13"
+    }
+  }
+}

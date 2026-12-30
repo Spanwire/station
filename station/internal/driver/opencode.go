@@ -75,7 +75,13 @@ const openCodeTaskRun = "bin/task run * -- "
 
 // openCodePatterns are commands of the list that need a pattern of their own: a pull request runs without asking
 // only as a draft.
-var openCodePatterns = []string{"gh pr create *--draft", "gh pr create *--draft *"}
+var openCodePatterns = append([]string{"gh pr create *--draft", "gh pr create *--draft *"}, openCodeSetUp...)
+
+// openCodeSetUp is how a session sets up the repository it works on in the work mode without asking (ADR 0063): a
+// clone over https into its folder, without an option, and npm ci, alone. Together they run a repository's install
+// scripts unasked. gh repo clone isn't one: gh hands git a credential helper of its own on the command line, which
+// would reach the repository with the machine's login and not the task's token (ADR 0059).
+var openCodeSetUp = []string{"git clone https://*", "npm ci"}
 
 // openCodeAskAfter are the shell patterns that ask in the work mode though a command on the list matches: they come
 // after the list, and in OpenCode the last rule that matches wins. A pipe, a redirect, a chain, a substitution, a
@@ -95,7 +101,8 @@ var openCodeAskAfter = []string{
 // option after git config user.name or user.email — a dash that starts a word after a space, a tab, a quote, a
 // backslash, a brace or a comma, so a quoted, tabbed, escaped or brace-written option asks too — since git takes
 // options after the value, and --global, --file, -f or --unset would change the person's own configuration or a
-// file of their choice (#216).
+// file of their choice (#216); an option of git clone, for the same reason and as it may name a program or a hook
+// (ADR 0063).
 // main and master ask only as a whole word: a branch such as maintenance, fix-mainline or masterplan does not hold
 // one whole. A word is whole when a space, a tab, a slash or a quote comes before it and it ends the command or is
 // followed by a space, a tab, a quote, ~ or ^.
@@ -114,12 +121,17 @@ var openCodeCommandAsks = func() []string {
 	}
 	// An option after the name or the email asks when a dash starts a word: right after the key, whose space comes
 	// before it, and after any space, tab, double quote, single quote, backslash, brace or comma, so an escaped or
-	// brace-written option asks too. A hyphen inside a word does not ask.
-	for _, key := range []string{"user.name", "user.email"} {
-		asks = append(asks, "git config "+key+" -*")
-		for _, before := range []string{" ", "\t", "\"", "'", "\\", "{", ","} {
+	// brace-written option asks too. A hyphen inside a word does not ask. So does any option of a clone, after its
+	// address (ADR 0063): -c, --config and --template set hooks, --upload-pack runs a program, and --separate-git-dir
+	// and --reference reach another folder.
+	for _, before := range []string{" ", "\t", "\"", "'", "\\", "{", ","} {
+		for _, key := range []string{"user.name", "user.email"} {
+			if before == " " {
+				asks = append(asks, "git config "+key+" -*")
+			}
 			asks = append(asks, "git config "+key+" *"+before+"-*")
 		}
+		asks = append(asks, "git clone https:*"+before+"-*")
 	}
 	return append(asks,
 		"git push *HEAD*", "git push *@*",

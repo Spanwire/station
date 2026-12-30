@@ -28,7 +28,8 @@ func TestOpenCodeHowTo(t *testing.T) {
 			t.Fatalf("after %q: %v %q", before, err, got)
 		}
 	}
-	for _, rule := range []string{"One command per call", "workdir", "by their name", "--body-file", "--draft"} {
+	for _, rule := range []string{"One command per call", "workdir", "by their name", "relative to the workdir", "--body-file", "--draft",
+		"Work only in the folder your session started in", "git clone https://", "Never clone into a temporary folder", "npm ci"} {
 		if !strings.Contains(openCodeHowTo, rule) {
 			t.Errorf("it doesn't say %q", rule)
 		}

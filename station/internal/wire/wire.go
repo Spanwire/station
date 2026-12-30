@@ -610,6 +610,9 @@ type DrivenStart struct {
 	// Tool is the agent that runs the session, AgentClaudeCode ("" too) or AgentQwenCode (protocol 13): from
 	// session/new's MetaAgent, and the local door's. Not StartArgs.Agent, a Spanwire agent's name.
 	Tool string `json:"agent,omitempty"`
+	// Task is the task the session starts for, from session/new's MetaTask only (ADR 0063): the session works in a new
+	// folder of its own below the roots, not in Folder. "": no task's.
+	Task string `json:"-"`
 }
 
 // IsDriven reports whether the start asks for a driven session.
@@ -902,6 +905,9 @@ const (
 	MetaParent        = "spanwire.app/parent"        // on a subagent's update: the driven session it belongs to
 	MetaSelection     = "spanwire.app/selection"     // session/new's connectors and plugins (ADR 0020); absent: all
 	MetaAgent         = "spanwire.app/agent"         // session/new's agent (protocol 13): AgentClaudeCode or AgentQwenCode; absent: Claude Code
+	// MetaTask is session/new's task: the id of the task the session starts for; absent: no task's (ADR 0063). The
+	// session then works in a new folder of its own, which the station makes; the id is never part of its path.
+	MetaTask = "spanwire.app/task"
 )
 
 // RefusedCode is the JSON-RPC error code of a message the station refuses; the error's message starts "refused: ".
@@ -941,6 +947,7 @@ type SessionNewParams struct {
 		RemoteControl bool       `json:"spanwire.app/remoteControl"`
 		Selection     *Selection `json:"spanwire.app/selection,omitempty"`
 		Agent         string     `json:"spanwire.app/agent,omitempty"`
+		Task          string     `json:"spanwire.app/task,omitempty"`
 	} `json:"_meta"`
 }
 

@@ -83,7 +83,8 @@ const (
 // kept is what the station remembers over a restart.
 type kept struct {
 	Copies   []*copyOf            `json:"copies"`
-	Finished map[string]bool      `json:"finished"` // sessions Spanwire says are finished
+	Folders  []*taskFolder        `json:"folders,omitempty"` // the folders the station made for tasks' sessions (ADR 0063)
+	Finished map[string]bool      `json:"finished"`          // sessions Spanwire says are finished
 	Last     *wire.LastCleanUp    `json:"last,omitempty"`
 	stays    map[string]*Stay     // why each copy that was to go stays, by path
 	tried    map[string]bool      // what was looked at already, by due and path; emptied Every
@@ -225,6 +226,11 @@ func (k *Keeper) Saw(sessions []wire.Session, ok bool) {
 			c.Session, changed = last, true
 		}
 	}
+	for _, f := range k.Folders {
+		if last := lastOf(f.Session, goesOn); last != f.Session {
+			f.Session, changed = last, true
+		}
+	}
 	for _, s := range sessions {
 		running := s.Pid > 0 || s.Driven != nil && s.Status != "stopped"
 		k.runs[s.SessionID] = running
@@ -242,11 +248,22 @@ func (k *Keeper) Saw(sessions []wire.Session, ok bool) {
 			k.stopped[c.Session] = now
 		}
 	}
+	for _, f := range k.Folders {
+		if _, seen := k.stopped[f.Session]; !seen && !k.runs[f.Session] {
+			k.stopped[f.Session] = now
+		}
+	}
 	if changed {
 		_ = k.save()
 	}
 	for _, c := range k.Copies {
 		if k.due(c) != "" {
+			k.nudge()
+			return
+		}
+	}
+	for _, f := range k.Folders {
+		if k.folderDue(f) {
 			k.nudge()
 			return
 		}
@@ -278,6 +295,11 @@ func (k *Keeper) usedBy(s wire.Session, last string, running bool, now time.Time
 	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = resolved
 	}
+	for _, f := range k.Folders {
+		if f.Session != last && f.By != s.SessionID && !f.Shared && s.Cwd != "" && folders.Within(cwd, f.Path) {
+			f.Shared, changed = true, true
+		}
+	}
 	for _, c := range k.Copies {
 		if c.Session != last {
 			if c.By != s.SessionID && !c.Shared && s.Cwd != "" && folders.Within(cwd, c.Path) {
@@ -300,7 +322,7 @@ func (k *Keeper) Finish(sessions []string) {
 	defer k.mu.Unlock()
 	changed := false
 	for _, id := range sessions {
-		if !k.runs[id] && !k.Finished[id] && slices.ContainsFunc(k.Copies, func(c *copyOf) bool { return c.Session == id }) {
+		if !k.runs[id] && !k.Finished[id] && k.holds(id) {
 			k.Finished[id], changed = true, true
 		}
 	}
@@ -383,10 +405,16 @@ func (k *Keeper) Report() *wire.CleanUp {
 		r.Last = &last
 	}
 	if k.listed {
-		for _, c := range k.Copies {
-			if !c.Shared && !k.Finished[c.Session] && !k.runs[c.Session] && !slices.Contains(r.Waiting, c.Session) && len(r.Waiting) < maxWaiting {
-				r.Waiting = append(r.Waiting, c.Session)
+		wait := func(session string, shared bool) {
+			if !shared && !k.Finished[session] && !k.runs[session] && !slices.Contains(r.Waiting, session) && len(r.Waiting) < maxWaiting {
+				r.Waiting = append(r.Waiting, session)
 			}
+		}
+		for _, c := range k.Copies {
+			wait(c.Session, c.Shared)
+		}
+		for _, f := range k.Folders {
+			wait(f.Session, f.Shared)
 		}
 	}
 	for _, path := range slices.Sorted(maps.Keys(k.stays)) {
@@ -422,7 +450,9 @@ func (k *Keeper) Sweep(ctx context.Context) {
 		k.mu.Unlock()
 		return
 	}
+	k.adopt()
 	list := slices.Clone(k.Copies)
+	taskFolders := slices.Clone(k.Folders)
 	k.mu.Unlock()
 	// Worktrees before the clones they belong to, and what lies in another copy before that one.
 	slices.SortStableFunc(list, func(a, b *copyOf) int {
@@ -448,6 +478,15 @@ func (k *Keeper) Sweep(ctx context.Context) {
 			gone = append(gone, *r)
 		}
 	}
+	for _, f := range taskFolders { // after the copies in them
+		leave, ok := k.o.Hold()
+		if !ok || ctx.Err() != nil {
+			break
+		}
+		looked := k.folderOne(ctx, f)
+		leave()
+		touched = touched || looked
+	}
 	k.mu.Lock()
 	if len(gone) > 0 {
 		last := &wire.LastCleanUp{At: snapshot.Timestamp(k.o.Now()), Removed: gone}
@@ -460,6 +499,9 @@ func (k *Keeper) Sweep(ctx context.Context) {
 	paths := map[string]bool{}
 	for _, c := range k.Copies {
 		paths[c.Path] = k.Finished[c.Session]
+	}
+	for _, f := range k.Folders {
+		paths[f.Path] = k.Finished[f.Session]
 	}
 	maps.DeleteFunc(k.stays, func(p string, _ *Stay) bool { return !paths[p] || k.o.Mode() != wire.CopiesClean })
 	_ = k.save()
@@ -520,7 +562,7 @@ func (k *Keeper) one(ctx context.Context, c *copyOf) (r *wire.RemovedCopy, looke
 func (k *Keeper) forget(c *copyOf, why string) {
 	k.o.Log.Info("working copies: forgotten", "path", c.Path, "session", c.Session, "why", why)
 	k.Copies = slices.DeleteFunc(k.Copies, func(x *copyOf) bool { return x == c })
-	if !slices.ContainsFunc(k.Copies, func(x *copyOf) bool { return x.Session == c.Session }) {
+	if !k.holds(c.Session) {
 		delete(k.Finished, c.Session)
 		delete(k.stopped, c.Session)
 	}
