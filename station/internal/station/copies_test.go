@@ -62,7 +62,7 @@ func TestAFinishedSessionsCloneIsClearedAway(t *testing.T) {
 	p := Build(cfg, "v1")
 	var d *driver.Driver
 	k := keepCopies(cfg, Host{}, func() *driver.Driver { return d }, p, func() {}, log)
-	d = Driver(context.Background(), cfg, "v1", &hub.Client{}, func() {}, nil, nil, Folders{}, nil, log)
+	d = Driver(context.Background(), cfg, "v1", &hub.Client{}, func() {}, nil, nil, nil, Folders{}, nil, log)
 	p.Builder.Driven, p.Actions.Driven = d, d
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

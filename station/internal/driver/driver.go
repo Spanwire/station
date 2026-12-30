@@ -132,9 +132,23 @@ type Options struct {
 	// GitCall is told of each command that may have made a working copy, of a session whose agent's transcript the station
 	// doesn't read; nil: nobody asks.
 	GitCall func(sessionID string, c claude.GitCall)
-	Changed func() // called when the snapshot would change
-	Log     *slog.Logger
-	Now     func() time.Time
+	// Answered is told when an answer to one of the agent's requests was passed on, so the local door can say so to its
+	// apps; ctx is the answer's, which tells the door the app it came from. nil: nobody wants to know.
+	Answered func(context.Context, wire.Claimed)
+	Changed  func() // called when the snapshot would change
+	Log      *slog.Logger
+	Now      func() time.Time
+}
+
+type appKey struct{}
+
+// ByApp marks ctx as coming through the local door's apps, so an answer to an agent's request is said to be by an app
+// rather than by the hub.
+func ByApp(ctx context.Context) context.Context { return context.WithValue(ctx, appKey{}, true) }
+
+func byApp(ctx context.Context) bool {
+	v, _ := ctx.Value(appKey{}).(bool)
+	return v
 }
 
 // Driver runs the driven sessions. Safe for concurrent use.

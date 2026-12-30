@@ -122,7 +122,7 @@ func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.
 	}
 	if checked.IsResponse() {
 		afterFilter()
-		return d.answer(ctx, l, checked)
+		return d.answer(ctx, sessionID, l, checked)
 	}
 	if l.oneAtATime() {
 		switch checked.Method {
@@ -151,7 +151,8 @@ func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.
 }
 
 // answer passes the first answer to one of the agent's requests on, with the agent's own id; a later one is refused.
-func (d *Driver) answer(ctx context.Context, l *live, checked acp.Message) error {
+func (d *Driver) answer(ctx context.Context, sessionID string, l *live, checked acp.Message) error {
+	requestID := checked.ID // the id the answer came with; the agent's own id goes on instead, below
 	d.mu.Lock()
 	r := l.requests[acp.IDKey(checked.ID)]
 	if r == nil { // another answer came first
@@ -170,6 +171,13 @@ func (d *Driver) answer(ctx context.Context, l *live, checked acp.Message) error
 	}
 	if release {
 		_ = l.sess.Unpin(r.line)
+	}
+	if d.o.Answered != nil {
+		by := "hub"
+		if byApp(ctx) {
+			by = "app"
+		}
+		d.o.Answered(ctx, wire.Claimed{Type: wire.FrameClaimed, SessionID: sessionID, RequestID: requestID, By: by})
 	}
 	return nil
 }
