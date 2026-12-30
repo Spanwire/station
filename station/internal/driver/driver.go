@@ -215,6 +215,7 @@ type live struct {
 	// compacting is the id of the compaction step the agent has open, "" for none (compaction.go).
 	compacting string
 	usage      *wire.Usage
+	tokens     *wire.Tokens               // the tokens of the turns answered so far (#224), nil: none reported; replaced, never changed
 	gitCalls   map[string]*claude.GitCall // tool calls under way that may make a working copy (gitcalls.go)
 	retry      *wire.Retry                // the model request retry the agent reports (#142); nil when it is not retrying
 	mode       string

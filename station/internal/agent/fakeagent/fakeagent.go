@@ -43,10 +43,16 @@ type Script struct {
 	Usage *PromptUsage `json:"usage,omitempty"`
 }
 
-// PromptUsage is the usage of a prompt's answer: outputTokens and thoughtTokens, as separate numbers.
+// PromptUsage is the usage of a prompt's answer: outputTokens and thoughtTokens, as separate numbers, and the
+// fields an adapter may leave out, sent only when set.
 type PromptUsage struct {
-	OutputTokens  int64 `json:"outputTokens"`
-	ThoughtTokens int64 `json:"thoughtTokens"`
+	OutputTokens      int64  `json:"outputTokens"`
+	ThoughtTokens     int64  `json:"thoughtTokens"`
+	InputTokens       *int64 `json:"inputTokens,omitempty"`
+	CachedReadTokens  *int64 `json:"cachedReadTokens,omitempty"`
+	CachedWriteTokens *int64 `json:"cachedWriteTokens,omitempty"`
+	// NoThought leaves thoughtTokens out, as OpenCode does for a turn without reasoning.
+	NoThought bool `json:"noThought,omitempty"`
 }
 
 // Step is one thing the agent does during a turn; exactly one field is set.

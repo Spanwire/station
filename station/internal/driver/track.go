@@ -24,10 +24,12 @@ func (d *Driver) track(id string, l *live, m acp.Message) {
 	d.status(l)
 }
 
-// answered notes the agent's answer to a request from Spanwire: the prompt is done; a set_mode it said yes to is
+// answered notes the agent's answer to a request from Spanwire: the prompt is done, and its tokens count before the
+// session turns idle, so the first snapshot that shows the turn over holds them (#224); a set_mode it said yes to is
 // the mode now, since the adapter sends no current_mode_update for a client's set_mode. With d.mu held.
 func (d *Driver) answered(id string, l *live, m acp.Message) {
 	d.speedDone(l, m)
+	tokensDone(l, m)
 	d.turnOver(l, m.ID)
 	mode, ok := l.setModes[acp.IDKey(m.ID)]
 	if !ok {

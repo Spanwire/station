@@ -167,7 +167,14 @@
     "jsonrpc": "2.0",
     "id": "sw-1",
     "result": {
-      "stopReason": "end_turn"
+      "stopReason": "end_turn",
+      "usage": {
+        "cachedReadTokens": 30000,
+        "cachedWriteTokens": 12000,
+        "inputTokens": 9,
+        "outputTokens": 87,
+        "totalTokens": 42096
+      }
     }
   }
 ]

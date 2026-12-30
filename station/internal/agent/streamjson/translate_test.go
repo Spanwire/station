@@ -118,6 +118,25 @@ func TestPromptAnsweredByResult(t *testing.T) {
 	}
 }
 
+// A result's usage is the turn's tokens, on the answer to the first prompt it ends: a prompt that joined the turn
+// gets none, so the turn counts once (#224).
+func TestResultTokensOnFirstAnswer(t *testing.T) {
+	tr := NewTranslator("s")
+	for _, id := range []string{`"sw-1"`, `"sw-2"`} {
+		p, _ := acp.NewRequest(json.RawMessage(id), "session/prompt", map[string]any{"sessionId": "s", "prompt": []map[string]string{{"type": "text", "text": "hi"}}})
+		tr.FromACP(p)
+		tr.ToACP([]byte(`{"type":"user","isReplay":true,"parent_tool_use_id":null,"message":{"role":"user","content":"hi"}}`))
+	}
+	msgs, _, _ := tr.ToACP([]byte(`{"type":"result","subtype":"success","stop_reason":"end_turn",` +
+		`"usage":{"input_tokens":12,"cache_creation_input_tokens":300,"cache_read_input_tokens":4000,"output_tokens":56},` +
+		`"modelUsage":{"claude-test":{"contextWindow":200000}}}`))
+	if len(msgs) != 3 || msgs[0].Method != "session/update" ||
+		string(msgs[1].Result) != `{"stopReason":"end_turn","usage":{"cachedReadTokens":4000,"cachedWriteTokens":300,"inputTokens":12,"outputTokens":56,"totalTokens":4368}}` ||
+		string(msgs[2].Result) != `{"stopReason":"end_turn"}` {
+		t.Fatalf("%+v", msgs)
+	}
+}
+
 func TestUnservedControlRequestAnswered(t *testing.T) {
 	_, replies, _ := NewTranslator("s").ToACP([]byte(`{"type":"control_request","request_id":"x","request":{"subtype":"hook_callback"}}`))
 	if len(replies) != 1 || !strings.Contains(string(replies[0]), `"subtype":"error"`) {

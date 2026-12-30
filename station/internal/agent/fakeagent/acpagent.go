@@ -249,7 +249,7 @@ func (a *agent) prompt(id json.RawMessage, p params) {
 		}
 		result := map[string]any{"stopReason": reason}
 		if a.script.Usage != nil {
-			result["usage"] = map[string]any{"outputTokens": a.script.Usage.OutputTokens, "thoughtTokens": a.script.Usage.ThoughtTokens}
+			result["usage"] = a.script.Usage.answer()
 		}
 		a.respond(id, result)
 	}()
@@ -319,4 +319,18 @@ func (a *agent) askAndSay(ctx context.Context, prefix, method string, params any
 		a.say(prefix + string(r))
 	}
 	return ok
+}
+
+// answer is the usage as a prompt's answer carries it.
+func (u *PromptUsage) answer() map[string]any {
+	out := map[string]any{"outputTokens": u.OutputTokens, "thoughtTokens": u.ThoughtTokens}
+	if u.NoThought {
+		delete(out, "thoughtTokens")
+	}
+	for k, v := range map[string]*int64{"inputTokens": u.InputTokens, "cachedReadTokens": u.CachedReadTokens, "cachedWriteTokens": u.CachedWriteTokens} {
+		if v != nil {
+			out[k] = *v
+		}
+	}
+	return out
 }
