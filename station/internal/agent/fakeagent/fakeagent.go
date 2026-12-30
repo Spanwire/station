@@ -57,6 +57,7 @@ type PromptUsage struct {
 
 // Step is one thing the agent does during a turn; exactly one field is set.
 type Step struct {
+	Lost       string          `json:"lost,omitempty"`       // a marker file: the first time, the session is gone
 	Say        string          `json:"say,omitempty"`        // an agent_message_chunk
 	Repeat     int             `json:"repeat,omitempty"`     // with Say: the text this many times over, for a long message
 	Update     json.RawMessage `json:"update,omitempty"`     // a session/update with this update

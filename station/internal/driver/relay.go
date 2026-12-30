@@ -63,6 +63,9 @@ func (d *Driver) handle(id string, l *live, it agent.Item) int64 {
 	if m.JSONRPC == "" { // a line that says nothing to the client
 		return 0
 	}
+	if d.lost(l, m) {
+		return 0
+	}
 	if m.IsResponse() && m.StationID() { // the answer to the station's own prompt
 		d.speedDone(l, m)
 		d.turnOver(l, m.ID)

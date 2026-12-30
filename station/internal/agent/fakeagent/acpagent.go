@@ -255,9 +255,27 @@ func (a *agent) prompt(id json.RawMessage, p params) {
 	}()
 }
 
-// fail answers a request with an internal error.
+// lostSession is the adapter's answer to a prompt once the Claude Code under it has gone.
+const lostSession = "Resource not found"
+
+// lost is true the first time the marker can be made, so the resumed process answers; a marker that can't be made
+// is lost every time.
+func lost(marker string) bool {
+	f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return !os.IsExist(err)
+	}
+	_ = f.Close()
+	return true
+}
+
+// fail answers a request with an internal error, or with the adapter's code for a lost session.
 func (a *agent) fail(id json.RawMessage, text string) {
-	e, _ := json.Marshal(map[string]any{"code": -32603, "message": text})
+	code := -32603
+	if text == lostSession {
+		code = -32002
+	}
+	e, _ := json.Marshal(map[string]any{"code": code, "message": text})
 	a.send(message{JSONRPC: "2.0", ID: id, Error: e})
 }
 
@@ -274,6 +292,9 @@ func (a *agent) turn(ctx context.Context, text string) (reason, failed string) {
 	for _, s := range steps {
 		if s.Fail != "" {
 			return "", s.Fail
+		}
+		if s.Lost != "" && lost(s.Lost) {
+			return "", lostSession
 		}
 		if ctx.Err() != nil || !a.step(ctx, s) {
 			return "cancelled", ""
