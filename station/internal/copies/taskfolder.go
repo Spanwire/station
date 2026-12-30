@@ -38,7 +38,10 @@ func (k *Keeper) TaskFolder(session, path string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	f := &taskFolder{disk: disk{Path: path, Dev: dev, Ino: ino, Made: k.o.Now().Truncate(time.Second)}, By: session, Session: session}
-	k.Folders = append(k.Folders, f)
+	// A folder made again (a resume) takes the place of what was noted of the removed one, which would keep it.
+	k.Folders = append(slices.DeleteFunc(k.Folders, func(x *taskFolder) bool { return x.Path == path }), f)
+	delete(k.stays, path)
+	delete(k.tried, dueFolder+path)
 	k.o.Log.Info("working copies: a task's session works in a folder of its own", "session", session, "path", path)
 	_ = k.save()
 }

@@ -96,7 +96,11 @@ func (d *Driver) recreateFolder(ctx context.Context, e agent.Entry) error {
 	if d.cloneAgain(ctx, e, target) {
 		return nil
 	}
-	if err := os.Mkdir(target, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+	mode := os.FileMode(0o755)
+	if e.Task {
+		mode = 0o700 // as taskFolder makes it
+	}
+	if err := os.Mkdir(target, mode); err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("the folder %s: %w", folder, err)
 	}
 	d.o.Log.Info("driven session: its folder was gone, made it again empty", "session", e.SessionID, "folder", target)

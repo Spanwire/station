@@ -51,6 +51,19 @@ func TestAnEmptyTaskFolderGoes(t *testing.T) {
 	w.gone(dir)
 }
 
+// A folder that was removed and made again for a resumed session is noted again, in place of what was noted of the
+// removed one, and goes again.
+func TestATaskFolderMadeAgainGoesAgain(t *testing.T) {
+	w := newWorld(t)
+	dir := w.taskFolder("again")
+	if err := os.Rename(dir, dir+"-gone"); err != nil { // kept elsewhere, so the new folder is another one
+		t.Fatal(err)
+	}
+	w.taskFolder("again")
+	w.finish()
+	w.gone(dir)
+}
+
 // A clone the session's tool calls didn't show is the session's too, since the folder is its own: it goes by the rules.
 func TestATaskFolderTakesTheClonesItsCallsDidntShow(t *testing.T) {
 	w := newWorld(t)

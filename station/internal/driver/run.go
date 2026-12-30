@@ -55,14 +55,14 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	}
 	defer release()
 	sess, err := runner.Start(ctx, agent.StartSpec{Name: a.Name, Folder: folder, Mode: mode, Model: a.Model, Prompt: a.Prompt, MCP: a.MCP, RemoteControl: a.RemoteControl,
-		AgentName: named.name, Settings: settings})
+		AgentName: named.name, Settings: settings, Task: a.Task != ""})
 	if err != nil {
 		return wire.StartResult{}, err
 	}
 	dir, _ := agent.CheckFolder(folder, d.roots.Get())
 	e := agent.Entry{SessionID: sess.ID(), AgentSessionID: agentSessionID(sess), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), Images: agent.TakesImages(sess), ProcKey: sess.ProcKey(), Gen: 1,
-		AgentName: named.name, Key: named.key, AgentReason: named.reason, Selection: kept(a.Selection)}
+		AgentName: named.name, Key: named.key, AgentReason: named.reason, Selection: kept(a.Selection), Task: a.Task != ""}
 	e.FirstRequest = firstRequest(tool, agent.TextPrompt(e.SessionID, a.Prompt))
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)

@@ -36,6 +36,9 @@ type OpenCode struct {
 	// Context is how many tokens a session may fill, as withContext found it; 0: the model server doesn't say, and
 	// OpenCode never compacts on its own.
 	Context int
+	// task: the session starts in a folder the station made for its task (ADR 0063), so it may set up a repository there
+	// without asking; set by startEnv for the one session.
+	task bool
 }
 
 // OpenCodeMinVersion is the OpenCode its safeguards were checked with (ADR 0036): 2.x reads another configuration
@@ -75,12 +78,12 @@ const openCodeTaskRun = "bin/task run * -- "
 
 // openCodePatterns are commands of the list that need a pattern of their own: a pull request runs without asking
 // only as a draft.
-var openCodePatterns = append([]string{"gh pr create *--draft", "gh pr create *--draft *"}, openCodeSetUp...)
+var openCodePatterns = []string{"gh pr create *--draft", "gh pr create *--draft *"}
 
-// openCodeSetUp is how a session sets up the repository it works on in the work mode without asking (ADR 0063): a
-// clone over https into its folder, without an option, and npm ci, alone. Together they run a repository's install
-// scripts unasked. gh repo clone isn't one: gh hands git a credential helper of its own on the command line, which
-// would reach the repository with the machine's login and not the task's token (ADR 0059).
+// openCodeSetUp is how a task's session, and no other, sets up the repository it works on in the work mode without
+// asking (ADR 0063): a clone of an https address into its folder, and npm ci, alone. Together they run a repository's
+// install scripts unasked. gh repo clone isn't one: gh hands git a credential helper of its own on the command line,
+// which would reach the repository with the machine's login and not the task's token (ADR 0059).
 var openCodeSetUp = []string{"git clone https://*", "npm ci"}
 
 // openCodeAskAfter are the shell patterns that ask in the work mode though a command on the list matches: they come
@@ -88,9 +91,12 @@ var openCodeSetUp = []string{"git clone https://*", "npm ci"}
 // variable or a line break could run something else than the command on the list (OpenCode splits &&, ; and $(…),
 // but not a pipe or a redirect); a second "--" could hide another command behind bin/task run. A path that goes up
 // (../, ..), starts at the root (/) or at home (~) could reach a file outside the session's folder: OpenCode asks for
-// one with its read and edit tools, but not in a command (ADR 0036). ./... (Go's packages) is none of them.
+// one with its read and edit tools, but not in a command (ADR 0036). ./... (Go's packages) is none of them. A brace
+// expansion ({a,b}, {1..3}) asks too: the rules see the text, and the shell then makes options and paths of it that
+// none of them saw.
 var openCodeAskAfter = []string{
 	"*|*", "*>*", "*<*", "*&*", "*;*", "*$*", "*`*", "*\n*", "*\r*", openCodeTaskRun + "* -- *",
+	"*{*,*}*", "*{*..*}*",
 	"*../*", "* ..", "*/..", "* /*", "*=/*", `*"/*`, "*'/*", "* ~*", "*=~*", `*"~*`, "*'~*",
 }
 
@@ -101,8 +107,8 @@ var openCodeAskAfter = []string{
 // option after git config user.name or user.email — a dash that starts a word after a space, a tab, a quote, a
 // backslash, a brace or a comma, so a quoted, tabbed, escaped or brace-written option asks too — since git takes
 // options after the value, and --global, --file, -f or --unset would change the person's own configuration or a
-// file of their choice (#216); an option of git clone, for the same reason and as it may name a program or a hook
-// (ADR 0063).
+// file of their choice (#216); a quote in git push or git fetch, which would hide main or an option from these
+// rules; and anything in git clone but its one address (ADR 0063).
 // main and master ask only as a whole word: a branch such as maintenance, fix-mainline or masterplan does not hold
 // one whole. A word is whole when a space, a tab, a slash or a quote comes before it and it ends the command or is
 // followed by a space, a tab, a quote, ~ or ^.
@@ -110,7 +116,14 @@ var openCodeCommandAsks = func() []string {
 	asks := []string{
 		"gh pr create *--draft=*",
 		"git push *-f", "git push *-f *", "git push *--force*", "git push *+*", "git push *--mirror*", "git push *--delete*", "git push *-d *",
-		"git push *--all*", "git push *:*",
+		"git push *--all*", "git push *:*", `git push *"*`, "git push *'*", `git fetch *"*`, "git fetch *'*",
+		// A clone takes its address and nothing else: whatever follows it could be an option (-c and --template set hooks,
+		// --upload-pack runs a program, --separate-git-dir and --reference reach another folder) or a target outside the
+		// folder, and no rule can tell what the shell makes of it. "?*" is at least one character: a pattern ending in " *"
+		// would match the address alone. In the address, quotes, braces, brackets and a segment starting with a dot (also
+		// an escaped one, as OpenCode reads a backslash as a slash) ask.
+		"git clone https:* ?*", "git clone https:*\t*", `git clone https:*"*`, "git clone https:*'*", "git clone https:*{*",
+		"git clone https:*[*", "git clone https:*/.*",
 	}
 	for _, word := range []string{"main", "master"} {
 		for _, before := range []string{" ", "\t", "/", "\"", "'"} {
@@ -121,9 +134,7 @@ var openCodeCommandAsks = func() []string {
 	}
 	// An option after the name or the email asks when a dash starts a word: right after the key, whose space comes
 	// before it, and after any space, tab, double quote, single quote, backslash, brace or comma, so an escaped or
-	// brace-written option asks too. A hyphen inside a word does not ask. So does any option of a clone, after its
-	// address (ADR 0063): -c, --config and --template set hooks, --upload-pack runs a program, and --separate-git-dir
-	// and --reference reach another folder.
+	// brace-written option asks too. A hyphen inside a word does not ask.
 	for _, before := range []string{" ", "\t", "\"", "'", "\\", "{", ","} {
 		for _, key := range []string{"user.name", "user.email"} {
 			if before == " " {
@@ -131,7 +142,6 @@ var openCodeCommandAsks = func() []string {
 			}
 			asks = append(asks, "git config "+key+" *"+before+"-*")
 		}
-		asks = append(asks, "git clone https:*"+before+"-*")
 	}
 	return append(asks,
 		"git push *HEAD*", "git push *@*",
@@ -176,7 +186,11 @@ func openCodeConfig(o OpenCode) map[string]any {
 			work = append(work, rule("shell", openCodeTaskRun+c, "allow"), rule("shell", openCodeTaskRun+c+" *", "allow"))
 		}
 	}
-	for _, p := range openCodePatterns {
+	patterns := openCodePatterns
+	if o.task {
+		patterns = append(append([]string{}, patterns...), openCodeSetUp...)
+	}
+	for _, p := range patterns {
 		work = append(work, rule("shell", p, "allow"), rule("shell", openCodeTaskRun+p, "allow"))
 	}
 	for _, p := range openCodeCommandAsks {

@@ -28,7 +28,7 @@ Your person answers every command that asks for permission, and until then your 
 Work only in the folder your session started in, and in folders inside it. A command or a file anywhere else asks.
 
 - When the repository you are to work on isn't in that folder yet, clone it there: with that folder as the workdir,
-  git clone https://<host>/<owner>/<name> (its https address, nothing after it but perhaps a folder name, no options;
+  git clone https://<host>/<owner>/<name> (its https address and nothing else: no folder name, no options, no quotes;
   not gh repo clone). Never clone into a temporary folder or anywhere else.
 - Then use the clone as the workdir, and install its dependencies there yourself (npm ci for a project with a
   package-lock.json). Nothing is installed for you.
@@ -48,8 +48,10 @@ func (o OpenCode) writeHowTo() {
 	_ = agent.WriteFile(o.howToPath(), []byte(openCodeHowTo), 0o600)
 }
 
-// startEnv is the environment of a session that starts or resumes now, with the file its configuration names in place.
-func (o OpenCode) startEnv(ctx context.Context) []string {
+// startEnv is the environment of a session that starts or resumes now, with the file its configuration names in place;
+// task: it is a task's, in a folder of its own.
+func (o OpenCode) startEnv(ctx context.Context, task bool) []string {
 	o.writeHowTo()
+	o.task = task
 	return openCodeEnv(o.withContext(ctx))
 }

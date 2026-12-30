@@ -21,7 +21,7 @@ func TestOpenCodeHowTo(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if env := o.startEnv(t.Context()); len(env) == 0 {
+		if env := o.startEnv(t.Context(), false); len(env) == 0 {
 			t.Fatal("a start without an environment")
 		}
 		if got, err := os.ReadFile(o.howToPath()); err != nil || string(got) != openCodeHowTo {

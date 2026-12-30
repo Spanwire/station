@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/agent/acprunner"
 	"github.com/Spanwire/station/station/internal/agent/fakeagent"
 	"github.com/Spanwire/station/station/internal/folders"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -94,6 +96,48 @@ func TestATaskSessionStartsInAFolderOfItsOwn(t *testing.T) {
 	}
 	if folder[plain.SessionID] != checkout || told.of(plain.SessionID) != "" {
 		t.Errorf("a session of no task works in %s (told %q), want %s", folder[plain.SessionID], told.of(plain.SessionID), checkout)
+	}
+}
+
+// A task's session is a task's again when it is resumed: its agent gets the task's rules, and a folder that was removed
+// meanwhile is made again and noted again, so it goes again (ADR 0063).
+func TestAResumedTaskSessionStaysATasks(t *testing.T) {
+	told := &taskFolders{}
+	var mu sync.Mutex
+	var starts []bool
+	f := setup(t, fakeagent.Script{}, false, func(o *Options) {
+		o.TaskFolder = told.note
+		exe, _ := os.Executable()
+		script, _ := json.Marshal(fakeagent.Script{})
+		o.Agents[RunnerACP] = acprunner.New(acprunner.Config{Command: []string{exe}, Roots: o.Roots, LiveRoots: o.LiveRoots,
+			StartEnv: func(_ context.Context, task bool) []string {
+				mu.Lock()
+				defer mu.Unlock()
+				starts = append(starts, task)
+				return []string{fakeagent.EnvRun + "=1", fakeagent.EnvScript + "=" + string(script)}
+			}}, o.Spawner)
+	})
+	ctx := context.Background()
+	r, err := startTask(f.d, f.root, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := told.of(r.SessionID)
+	if err := f.d.Stop(ctx, r.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(folder); err != nil {
+		t.Fatal(err)
+	}
+	told.note(r.SessionID, "")
+	f.send(t, r.SessionID, prompt(r.SessionID, "p2", "again"))
+	if got := told.of(r.SessionID); got != folder {
+		t.Errorf("the station was told %q of the folder made again, want %s", got, folder)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(starts, []bool{true, true}) {
+		t.Errorf("started as a task's: %v, want the start and the resume", starts)
 	}
 }
 
