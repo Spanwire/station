@@ -87,25 +87,17 @@ func (d *Driver) speedDone(l *live, m acp.Message) {
 	if l.turn == nil {
 		return
 	}
-	if _, ok := l.prompts[acp.IDKey(m.ID)]; !ok {
+	u, ok := answerUsage(l, m)
+	if !ok {
 		return
 	}
 	turn := l.turn
 	l.turn = nil
-	if m.Error != nil {
+	if u == nil {
 		return
 	}
-	var r struct {
-		Usage *struct {
-			OutputTokens  int64 `json:"outputTokens"`
-			ThoughtTokens int64 `json:"thoughtTokens"`
-		} `json:"usage"`
-	}
-	if json.Unmarshal(m.Result, &r) != nil || r.Usage == nil {
-		return
-	}
-	if tokens := r.Usage.OutputTokens + r.Usage.ThoughtTokens; tokens > 0 {
-		d.speedMeter(agent.ToolOf(l.kind)).Add(*turn, tokens, d.o.Now())
+	if tokens := plus(u.OutputTokens, u.ThoughtTokens); tokens != nil && *tokens > 0 {
+		d.speedMeter(agent.ToolOf(l.kind)).Add(*turn, *tokens, d.o.Now())
 	}
 }
 

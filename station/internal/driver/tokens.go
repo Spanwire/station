@@ -18,19 +18,26 @@ type promptUsage struct {
 	CachedWriteTokens *int64 `json:"cachedWriteTokens"`
 }
 
-// tokensDone adds the usage of the agent's answer to one of the session's prompts to its tokens (#224). An answer to
-// anything else, or one without usage, adds nothing. With d.mu held.
-func tokensDone(l *live, m acp.Message) {
-	if _, ok := l.prompts[acp.IDKey(m.ID)]; !ok || m.Error != nil {
-		return
+// answerUsage reads the agent's answer to a request: ok says it answers one of the session's prompts, and the usage
+// is nil for anything else, an error, or an answer without usage. With d.mu held.
+func answerUsage(l *live, m acp.Message) (u *promptUsage, ok bool) {
+	if _, ok := l.prompts[acp.IDKey(m.ID)]; !ok {
+		return nil, false
 	}
 	var r struct {
 		Usage *promptUsage `json:"usage"`
 	}
-	if json.Unmarshal(m.Result, &r) != nil || r.Usage == nil {
-		return
+	if m.Error != nil || json.Unmarshal(m.Result, &r) != nil {
+		return nil, true
 	}
-	l.tokens = addTokens(l.tokens, *r.Usage)
+	return r.Usage, true
+}
+
+// tokensDone adds the usage of the agent's answer to one of the session's prompts to its tokens (#224). With d.mu held.
+func tokensDone(l *live, m acp.Message) {
+	if u, _ := answerUsage(l, m); u != nil {
+		l.tokens = addTokens(l.tokens, *u)
+	}
 }
 
 // addTokens is sum with one turn's usage u added, as new values: a snapshot taken before keeps what it holds. A field
