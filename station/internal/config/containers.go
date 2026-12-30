@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -48,10 +47,8 @@ func (c Config) checkContainers() error {
 	if c.Approve {
 		return errors.New("containers: a station set to approve serves its sessions' messages itself, which one in a container can't reach")
 	}
-	if u, err := url.Parse(c.URL); err == nil && c.URL != "" {
-		if ip := net.ParseIP(u.Hostname()); u.Hostname() == "localhost" || ip != nil && ip.IsLoopback() {
-			return fmt.Errorf("containers: a session in a container can't reach Spanwire at %s, this machine's own address", c.URL)
-		}
+	if u, err := url.Parse(c.URL); err == nil && loopback(u.Hostname()) {
+		return fmt.Errorf("containers: a session in a container can't reach Spanwire at %s, this machine's own address", c.URL)
 	}
 	return nil
 }

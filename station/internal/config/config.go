@@ -447,7 +447,7 @@ func CheckURL(raw string, allowHTTP bool) error {
 	case "http":
 		host := u.Hostname()
 		ip := net.ParseIP(host)
-		if host == "localhost" || (ip != nil && ip.IsLoopback()) {
+		if loopback(host) {
 			return nil
 		}
 		if !allowHTTP {
@@ -512,8 +512,13 @@ func (c Config) Unencrypted() bool {
 	if err != nil || u.Scheme != "http" {
 		return false
 	}
-	ip := net.ParseIP(u.Hostname())
-	return u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback())
+	return !loopback(u.Hostname())
+}
+
+// loopback says whether host is this machine itself.
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 // Load reads the configuration file and fills defaults.

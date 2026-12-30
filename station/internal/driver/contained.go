@@ -36,10 +36,12 @@ func (d *Driver) checkContained(ctx context.Context, a wire.StartArgs) error {
 		return errContainedRemote
 	}
 	if !a.Selection.IsAll() && a.Selection.Choice != wire.SelectNone && len(a.Selection.Connectors)+len(a.Selection.Plugins) > 0 {
-		return fmt.Errorf("%w: a session in a container has none of this machine's connectors and plugins", agent.ErrRefused)
+		return errContainedSelection
 	}
 	return d.o.Containers.Ready(ctx)
 }
+
+var errContainedSelection = fmt.Errorf("%w: a session in a container has none of this machine's connectors and plugins", agent.ErrRefused)
 
 var errContainedRemote = fmt.Errorf("%w: Remote Control needs a full Claude login; a session in a container has only a token for the model", agent.ErrRefused)
 

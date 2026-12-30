@@ -1,6 +1,7 @@
 name: Audit
 
-# Known vulnerabilities in what is shipped: the Go modules and standard library the code on main uses, and the binary of the newest
+# Known vulnerabilities in what is shipped: the Go modules and standard library the code on main uses, the npm packages
+# of the image driven sessions run in (ADR 0065), and the binary of the newest
 # release. A scheduled run, because an advisory appears without a commit. A red run means: upgrade the module or Go, or release again
 # so the binary is rebuilt with the fixed version. Dependabot security updates (.github/dependabot.yml) open the pull request for a
 # fixed module as soon as an advisory is known; this run is the net for what they miss, the Go standard library above all.
@@ -31,6 +32,16 @@ jobs:
         env:
           GOTOOLCHAIN: auto
       - run: govulncheck ./...
+
+  # The image is built on each machine from this lockfile, so a fix reaches people with the next release.
+  image:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: station/internal/container/image
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm audit --omit=dev --audit-level=high --package-lock-only
 
   # The binary people run, built with the Go version of its release day. The linux/amd64 one stands for all four: they are
   # built from the same commit with the same Go.

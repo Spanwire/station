@@ -117,7 +117,7 @@ func (d *Driver) Reload(ctx context.Context, sessionID string, sel *wire.Selecti
 		return fmt.Errorf("%w: the session is working on a turn or waits on a request; reload it once it is idle", agent.ErrRefused)
 	}
 	if sel != nil && e.Container != nil && !sel.IsAll() {
-		return fmt.Errorf("%w: a session in a container has none of this machine's connectors and plugins to choose from", agent.ErrRefused)
+		return errContainedSelection
 	}
 	if sel != nil {
 		if _, err := d.toolSettings(e.Agent, e.Folder, sel, true); err != nil {
