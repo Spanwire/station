@@ -291,7 +291,7 @@ func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 
 // newLive is a session with a process, not followed yet.
 func (d *Driver) newLive(e agent.Entry, a agent.Agent, sess agent.Session) *live {
-	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, kind: agent.ToolOf(e.Agent), sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), images: e.Images, prompts: map[string]agent.PromptParams{}, requests: map[string]*openRequest{}, setModes: map[string]string{},
+	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, kind: agent.ToolOf(e.Agent), sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), images: e.Images, prompts: map[string]agent.PromptParams{}, requests: map[string]*openRequest{}, setModes: map[string]string{}, retried: map[string]bool{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now(), active: d.o.Now()}
 	for _, id := range e.Prompts { // open when the station stopped; what the agent answered meanwhile comes with its lines
 		l.prompts[id], l.status = agent.PromptParams{}, "working"

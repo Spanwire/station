@@ -229,6 +229,10 @@ type live struct {
 	requests  map[string]*openRequest       // open agent requests by id
 	setModes  map[string]string             // Spanwire's set_mode requests waiting for the agent's answer: the mode, by id
 	subs      map[string]wire.Subagent      // running subagents
+	// restarting is set while the process is started again because the agent lost the session; retried are the prompts
+	// sent again that way, which aren't sent a third time (lost.go).
+	restarting bool
+	retried    map[string]bool
 	// compacting is the id of the compaction step the agent has open, "" for none (compaction.go).
 	compacting string
 	usage      *wire.Usage
