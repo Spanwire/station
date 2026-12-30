@@ -324,6 +324,47 @@ func TestBuild_Driven(t *testing.T) {
 	}
 }
 
+// A driven session keeps the first request the driver put in its registry where no transcript says one (an agent
+// other than Claude Code's); a transcript's first request wins where there is one (#214).
+func TestBuild_DrivenFirstRequest(t *testing.T) {
+	home := t.TempDir()
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	copyFixture(t, "question.jsonl", claude.TranscriptPath(home, "/home/you/projects", idInteractive))
+	fake := &runtest.Fake{Replies: map[string]runtest.Reply{
+		"claude agents --json --all": {Out: `[]`},
+		"ps -A -o pid= -o ppid=":     {Out: "1 0\n"},
+		"tmux list-panes -a -F #{session_name}\t#{session_created}\t#{pane_pid}\t#{pane_current_command}": {Out: ""},
+	}}
+	driven := func(id, cwd string) wire.Session {
+		return wire.Session{SessionID: id, ShortID: wire.Str(id[:8]), Name: "x", Kind: "driven", Cwd: cwd,
+			StartedAt: "2026-12-03T08:00:00.000Z", Status: "idle", StatusSince: "2026-12-03T08:00:10.000Z", Clones: []wire.Clone{},
+			FirstRequest: wire.Str("kept by the driver"),
+			Driven:       &wire.Driven{Agent: "opencode", Runner: "acp", Mode: "work", Requests: []wire.Request{}}}
+	}
+	b := &Builder{
+		Station: wire.Station{DoneAfterMinutes: 120},
+		Claude:  claude.CLI{Runner: fake, ConfigDir: home},
+		Runner:  fake,
+		Tmux:    tmux.Tmux{Runner: fake},
+		Now:     func() time.Time { return now },
+		Driven:  drivenSource{driven(idInteractive, "/home/you/projects"), driven(idStopped, "/srv")},
+	}
+	s := b.Build(context.Background(), true)
+	if len(s.Sessions) != 2 {
+		t.Fatalf("%+v", s)
+	}
+	byID := map[string]wire.Session{}
+	for _, x := range s.Sessions {
+		byID[x.SessionID] = x
+	}
+	if x := byID[idInteractive]; x.FirstRequest == nil || *x.FirstRequest != "Fix the login of the web app" {
+		t.Errorf("with a transcript: %v", x.FirstRequest)
+	}
+	if x := byID[idStopped]; x.FirstRequest == nil || *x.FirstRequest != "kept by the driver" {
+		t.Errorf("without a transcript: %v", x.FirstRequest)
+	}
+}
+
 // A driven session whose agent retries the model request (#142): while it retries, the reason says so; from the
 // third attempt the session needs its person, as a failed turn does.
 func TestBuild_DrivenRetry(t *testing.T) {

@@ -129,13 +129,25 @@ func (d *Driver) sendLive(ctx context.Context, sessionID string, l *live, m acp.
 		case agent.MethodPrompt:
 			var p agent.PromptParams
 			_ = json.Unmarshal(checked.Params, &p)
-			return d.submit(sessionID, l, checked, p)
+			if err := d.submit(sessionID, l, checked, p); err != nil {
+				return err
+			}
+			d.keepFirstRequest(sessionID, l.tool(), p)
+			return nil
 		case agent.MethodCancel:
 			return d.cancel(ctx, l, checked)
 		}
 	}
 	d.note(sessionID, l, checked)
-	return l.sess.Send(ctx, checked)
+	if err := l.sess.Send(ctx, checked); err != nil {
+		return err
+	}
+	if checked.Method == agent.MethodPrompt {
+		var p agent.PromptParams
+		_ = json.Unmarshal(checked.Params, &p)
+		d.keepFirstRequest(sessionID, l.tool(), p)
+	}
+	return nil
 }
 
 // answer passes the first answer to one of the agent's requests on, with the agent's own id; a later one is refused.
@@ -149,7 +161,7 @@ func (d *Driver) answer(ctx context.Context, sessionID string, l *live, checked 
 	}
 	delete(l.requests, acp.IDKey(checked.ID))
 	d.status(l)
-	release := r.line > 0 && !l.holds(r.line)
+	release := l.frees(r.line)
 	d.mu.Unlock()
 	if r.orig != nil {
 		checked.ID = r.orig // the agent's own id, without the generation
@@ -165,7 +177,7 @@ func (d *Driver) answer(ctx context.Context, sessionID string, l *live, checked 
 		if byApp(ctx) {
 			by = "app"
 		}
-		d.o.Answered(wire.Claimed{Type: wire.FrameClaimed, SessionID: sessionID, RequestID: requestID, By: by})
+		d.o.Answered(ctx, wire.Claimed{Type: wire.FrameClaimed, SessionID: sessionID, RequestID: requestID, By: by})
 	}
 	return nil
 }

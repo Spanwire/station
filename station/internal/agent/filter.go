@@ -40,6 +40,13 @@ const (
 	MethodElicitationComplete = "elicitation/complete"
 )
 
+// MethodWithdrawn is an internal signal between a runner and the driver, never on the hub's wire (ADR 0027): the
+// stream-json translator sends it when Claude Code answered an ask on its own — a tool result came back for the ask's
+// tool use, or the stream says control_cancel_request — so the driver withdraws the request Spanwire still waits on
+// (Spanwire/spanwire#646). Its params name the agent's own request id. The `_` prefix keeps it out of the filter's
+// relay lists (relayable, Outbound), and the driver takes it before relay.
+const MethodWithdrawn = "_station/withdrawn"
+
 // stationOnly are the methods only the station sends, at start and resume: never relayed.
 var stationOnly = []string{"initialize", "authenticate", "session/new", "session/load", "session/resume", "session/close", "session/delete"}
 

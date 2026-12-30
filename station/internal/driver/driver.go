@@ -23,6 +23,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent/waiting"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/connectors"
+	"github.com/Spanwire/station/station/internal/gitcred"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/speed"
 	"github.com/Spanwire/station/station/internal/wire"
@@ -122,6 +123,9 @@ type Options struct {
 	// read for its origin and branch, and a resumed one whose folder is gone is cloned again (ADR 0032).
 	Git string
 	Run run.Runner
+	// GitCredentials keeps the repository tokens of the sessions' tasks (protocol 19, ADR 0059); nil: the station
+	// takes none, and its agents say so.
+	GitCredentials *gitcred.Store
 	// WorkingCopies is the most that may be removed of what finished sessions leave (ADR 0048): wire.CopiesOff, CopiesKeep
 	// or CopiesClean; "" on a station that isn't connected.
 	WorkingCopies string
@@ -129,8 +133,8 @@ type Options struct {
 	// doesn't read; nil: nobody asks.
 	GitCall func(sessionID string, c claude.GitCall)
 	// Answered is told when an answer to one of the agent's requests was passed on, so the local door can say so to its
-	// apps; nil: nobody wants to know.
-	Answered func(wire.Claimed)
+	// apps; ctx is the answer's, which tells the door the app it came from. nil: nobody wants to know.
+	Answered func(context.Context, wire.Claimed)
 	Changed  func() // called when the snapshot would change
 	Log      *slog.Logger
 	Now      func() time.Time
@@ -324,7 +328,7 @@ func (d *Driver) offers(allowBypass bool, defaultMode string) []wire.DrivenAgent
 			continue
 		}
 		a := wire.DrivenAgent{ID: k.ID, Name: k.Name, Modes: offeredModes(k.Modes, allowBypass), DefaultMode: defaultModeOf(k.ID, defaultMode),
-			RemoteControl: k.RemoteControl, Connectors: k.Connectors}
+			RemoteControl: k.RemoteControl, Connectors: k.Connectors, RepositoryTokens: d.carriesTokens(k.ID)}
 		if k.StationModel {
 			a.Model = wire.Str(d.o.Models[k.ID])
 			if s, ok := d.speeds[agent.ToolOf(k.ID)]; ok {

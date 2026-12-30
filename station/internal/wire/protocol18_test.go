@@ -18,7 +18,7 @@ func TestProtocol18CleanUp(t *testing.T) {
 	if c == nil || len(c.Waiting) != 1 || len(c.Kept) != 1 || c.Kept[0].Why != StaysUnpushed || c.Last == nil || len(c.Last.Removed) != 2 {
 		t.Fatalf("clean up %+v", c)
 	}
-	if Protocol != 18 {
+	if Protocol < 18 {
 		t.Fatalf("protocol %d", Protocol)
 	}
 }

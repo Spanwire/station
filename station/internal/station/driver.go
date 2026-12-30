@@ -2,6 +2,7 @@ package station
 
 import (
 	"context"
+	"crypto/sha256"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/connectors"
 	"github.com/Spanwire/station/station/internal/driver"
+	"github.com/Spanwire/station/station/internal/gitcred"
 	"github.com/Spanwire/station/station/internal/hub"
 	"github.com/Spanwire/station/station/internal/proc"
 	"github.com/Spanwire/station/station/internal/run"
@@ -36,7 +38,7 @@ func SocketPath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "s
 // ap asks the person before a session's send or search leaves, on a station set to approve.
 // f is the configuration file the person changes the station's folders in (ADR 0025): a start outside them names
 // the command that adds one, and on a station set to approve, Touch ID may let it in.
-func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, claimed func(wire.Claimed), ap approval.Approver, f Folders, gitCall func(string, claude.GitCall), log *slog.Logger) *driver.Driver {
+func Driver(ctx context.Context, cfg config.Config, version string, client *hub.Client, changed func(), local driver.Poster, claimed func(context.Context, wire.Claimed), ap approval.Approver, f Folders, gitCall func(string, claude.GitCall), log *slog.Logger) *driver.Driver {
 	// A hand-approved folder is held where its links lead (#118); the administrator's folders stay as written, each
 	// only while its path has no link in it (ADR 0037).
 	roots := agent.NewRoots(cfg.Roots)
@@ -45,6 +47,8 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	sp := spawner(ctx, cfg, log)
 	rc, stopDir := runnerConfig(ctx, cfg, version, roots, ap, log)
+	creds := gitCredentials(ctx, cfg, log)
+	rc.GitEnv = driver.GitEnv(creds)
 	env := rc.Env
 	agents, chosen, reason := driver.Agents(rc, sp)
 	if chosen == driver.RunnerStreamJSON {
@@ -80,13 +84,49 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
 		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
-		Git:           cfg.Git, Run: run.Exec{}, WorkingCopies: cfg.CopiesLimit(), GitCall: gitCall, Answered: claimed,
+		Git:           cfg.Git, Run: run.Exec{}, WorkingCopies: cfg.CopiesLimit(), GitCall: gitCall, GitCredentials: creds,
+		Answered: claimed,
 	})
+	if creds != nil {
+		creds.SetPidOf(d.ProcessPid) // only a session's own process and what it runs get its token
+	}
 	if chosen == driver.RunnerInstalling {
 		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json
 		go installACP(ctx, d, rc, sp, log)
 	}
 	return d
+}
+
+// gitCredentials is where a connected station keeps its sessions' repository tokens and answers their git (protocol
+// 19, ADR 0059); nil on a station that doesn't connect, whose sessions have no tasks, or when it can't listen. Tokens
+// from before a restart are gone: Spanwire gives them again.
+func gitCredentials(ctx context.Context, cfg config.Config, log *slog.Logger) *gitcred.Store {
+	if cfg.Bound() != wire.Connected || cfg.Token == "" {
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		log.Warn("driven sessions: no repository tokens for tasks", "error", err)
+		return nil
+	}
+	// the handles' key comes from the station's token, so they hold over a restart and nobody without it can work one out
+	key := sha256.Sum256([]byte("spanwire station git-credential\x00" + cfg.Token))
+	s := gitcred.New(key[:], cfg.DataDir, exe)
+	s.Log = log
+	s.Clear()
+	ready := make(chan error, 1)
+	go func() {
+		err := s.Listen(ctx, log, ready)
+		if err != nil && ctx.Err() == nil {
+			log.Warn("driven sessions: repository tokens' socket ended", "error", err)
+		}
+		s.Clear()
+	}()
+	if err := <-ready; err != nil {
+		log.Warn("driven sessions: no repository tokens for tasks", "error", err)
+		return nil
+	}
+	return s
 }
 
 // runnerConfig is how driven sessions' processes run, and the folder the app-stop hook leaves its marks in ("" when

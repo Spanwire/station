@@ -20,7 +20,7 @@ type reported struct {
 	got []wire.Claimed
 }
 
-func (r *reported) take(c wire.Claimed) {
+func (r *reported) take(_ context.Context, c wire.Claimed) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.got = append(r.got, c)

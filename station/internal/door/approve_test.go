@@ -2,6 +2,7 @@ package door
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -128,7 +129,7 @@ func TestShowPendingAndSettled(t *testing.T) {
 	}
 }
 
-// An answered request reaches every app as claimed, and an ACP client as a notification.
+// A request the hub answered reaches every app as claimed, and an ACP client as a notification.
 func TestShowClaimed(t *testing.T) {
 	var c wire.Claimed
 	if err := json.Unmarshal(fixture(t, "claimed.json"), &c); err != nil {
@@ -138,12 +139,12 @@ func TestShowClaimed(t *testing.T) {
 	app := dial(t, path)
 	app.frame(t)
 	app.frame(t)
-	s.ShowClaimed(c)
+	s.ShowClaimed(context.Background(), c)
 	if f := app.frame(t); f["type"] != "claimed" || f["sessionId"] != c.SessionID || f["requestId"] != "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84:1:7" || f["by"] != "hub" {
 		t.Fatalf("claimed %v", f)
 	}
 	ac := dialACP(t, s)
-	s.ShowClaimed(c)
+	s.ShowClaimed(context.Background(), c)
 	m := ac.frame(t)
 	params, _ := m["params"].(map[string]any)
 	if m["method"] != ExtPrefix+"claimed" || m["id"] != nil || params["sessionId"] != c.SessionID || params["by"] != "hub" {
@@ -238,5 +239,37 @@ func TestJoinHandsOverAListPushedMeanwhile(t *testing.T) {
 	}
 	if got := (&Server{}).join(&conn{}, 0); got != nil {
 		t.Fatalf("nothing pushed, got %+v", got)
+	}
+}
+
+// claiming answers an app's request as the driver does when the app's answer is passed on: with that request's context.
+type claiming struct {
+	s *Server
+	c wire.Claimed
+}
+
+func (a *claiming) Do(ctx context.Context, _ wire.Command) wire.Result {
+	a.s.ShowClaimed(ctx, a.c)
+	return wire.OkNull()
+}
+
+// An app's own answer is claimed to the other apps only.
+func TestClaimedSkipsTheAnsweringApp(t *testing.T) {
+	a := &claiming{c: wire.Claimed{Type: wire.FrameClaimed, SessionID: s1, RequestID: json.RawMessage(`"r1"`), By: "app"}}
+	s, path := open(t, verdict{}, a, io.Discard)
+	a.s = s
+	answering, other := dial(t, path), dial(t, path)
+	for _, app := range []*client{answering, other} {
+		app.frame(t) // hello
+		app.frame(t) // sessions
+	}
+	if _, err := answering.c.Write([]byte(`{"type":"request","id":"a1","action":"acp","args":{}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if f := other.frame(t); f["type"] != "claimed" || f["by"] != "app" {
+		t.Fatalf("the other app got %v", f)
+	}
+	if f := answering.frame(t); f["type"] != "response" {
+		t.Fatalf("the answering app got %v", f)
 	}
 }

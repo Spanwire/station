@@ -2,6 +2,8 @@
 //
 //	station install --url <spanwire url> --start-dir <dir> [--name <name>] [--expect-org <org>] [--expect-handle <handle>]
 //	    [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h]
+//	    [--qwen-code-url <url> --qwen-code-model <model> [--qwen-code <command>]]
+//	    [--opencode-url <url> --opencode-model <model> [--opencode <command>] [--opencode-allow-command <command>]… [--opencode-images] [--opencode-web-search <id>]]
 //	station uninstall [--name <name>] [--keep-config]
 //	station status [--name <name>]
 //	station run [--name <name>] [--config <file>]
@@ -60,12 +62,17 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         [--claude <command>] [--claude-config-dir <folder>] [--done-after 2h] [--allow-http]
         [--root <folder>]... [--allow-bypass] [--no-slash-commands] [--runner acp|stream-json] [--node <command>]
         [--boundary connected|presence|local] [--approve] [--no-updates]
+        [--qwen-code-url <model server> --qwen-code-model <model> [--qwen-code <command>]]
+        [--opencode-url <model server> --opencode-model <model> [--opencode <command>] [--opencode-allow-command <command>]… [--opencode-images] [--opencode-web-search <id>]]
         save the configuration and run the station as a service, with a second service that holds
         its driven sessions; without STATION_TOKEN=sta_… (or --token - on stdin) it pairs: you approve its code in Spanwire
         with STATION_SET_UP_KEY=… (or --set-up-key - on stdin) and no token it sets itself up with a set-up key:
         Spanwire gives it its own station and token, with nobody at a page (--station-name for the name it gets there)
         installing again keeps the agents, the approved folders (without --root), the running driven sessions,
         every flag you don't give again, and at the same address the token (--token "" pairs anew)
+        an agent is set up when any of its flags is given, then its url and its model are both needed; the key of a
+        model server is never a flag nor printed, it comes from QWEN_CODE_API_KEY or STATION_OPENCODE_API_KEY, and
+        removing an agent stays with station agent <id> --off. Claude Code is always one of them.
   station uninstall [--name <name>] [--keep-config]
         stop and remove the service (and its configuration)
   station status [--name <name>]     the configuration (token cut short) and the service
@@ -179,6 +186,8 @@ func main() {
 		err = mcpCmd(os.Stdin, os.Stdout)
 	case appstop.Command: // the driven sessions' UserPromptSubmit hook (ADR 0022), not for people
 		err = appStopCmd(args, os.Stdin, os.Stdout)
+	case "git-credential": // git's credential helper in a driven session with a repository token (ADR 0059), not for people
+		err = gitCredentialCmd(args, os.Stdin, os.Stdout)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
@@ -242,6 +251,7 @@ func install(args []string, out io.Writer) error {
 	noUpdates := fs.Bool("no-updates", false, "refuse to update the station when Spanwire asks; by default whoever may change its settings there may have it run its package manager (Homebrew or apt), which brings the latest release")
 	name, cfgPath, resolve := instanceFlags(fs, "where to save the configuration")
 	want := expectFlags(fs)
+	agents := installAgentFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -312,6 +322,9 @@ func install(args []string, out io.Writer) error {
 		return err
 	}
 	if err := keepBefore(&cfg, *cfgPath, newStart, out); err != nil {
+		return err
+	}
+	if err := installAgents(&cfg, *name, agents, out); err != nil {
 		return err
 	}
 	if err := claudeSetup(&cfg, *claudeCmd, *claudeConfigDir, out); err != nil {

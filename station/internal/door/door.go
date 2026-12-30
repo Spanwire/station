@@ -172,6 +172,7 @@ func (s *Server) handle(ctx context.Context, uc *net.UnixConn) {
 		c.approves = true
 	}
 	defer s.leave(c)
+	ctx = context.WithValue(ctx, appKey{}, c)
 	sc, first, ok := s.firstLine(uc)
 	if !ok {
 		return
@@ -441,15 +442,27 @@ func (s *Server) ShowPending(p wire.Pending) { s.Broadcast(p) }
 // ShowSettled tells every app how a held one ended.
 func (s *Server) ShowSettled(x wire.Settled) { s.Broadcast(x) }
 
-// ShowClaimed tells every app that a request of the agent was answered.
-func (s *Server) ShowClaimed(x wire.Claimed) { s.Broadcast(x) }
+// appKey is the context's key of the app's connection a request came in on.
+type appKey struct{}
+
+// ShowClaimed tells the apps that a request of the agent was answered: all of them but the one whose answer ctx
+// carries, which knows.
+func (s *Server) ShowClaimed(ctx context.Context, x wire.Claimed) {
+	from, _ := ctx.Value(appKey{}).(*conn)
+	s.broadcast(x, from)
+}
 
 // Broadcast sends a frame to every app connected; one that doesn't take it in time is dropped.
-func (s *Server) Broadcast(frame any) {
+func (s *Server) Broadcast(frame any) { s.broadcast(frame, nil) }
+
+// broadcast is Broadcast to every app but skip.
+func (s *Server) broadcast(frame any, skip *conn) {
 	s.mu.Lock()
 	conns := make([]*conn, 0, len(s.conns))
 	for c := range s.conns {
-		conns = append(conns, c)
+		if c != skip {
+			conns = append(conns, c)
+		}
 	}
 	s.mu.Unlock()
 	for _, c := range conns {

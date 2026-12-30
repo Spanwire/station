@@ -333,7 +333,8 @@ func ofDriven(a claude.Agent, driven []wire.Session, procs proc.Table) bool {
 }
 
 // drivenSession adds what every session has to a driven session: its state, its first request and its clones.
-// A transcript Claude Code has not written yet is an empty one.
+// A transcript Claude Code has not written yet is an empty one. The transcript's first request is the session's when
+// it has one; where it hasn't, what the driver kept in the registry stays (#214).
 func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.Table, procsErr error, seen map[string]cachedTranscript,
 	now time.Time, doneAfter time.Duration, fail func(string, error)) wire.Session {
 	var missing []string
@@ -347,7 +348,9 @@ func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.
 		fail(wire.SourceTranscripts, err)
 		missing = append(missing, wire.SourceTranscripts+": "+err.Error())
 	} else {
-		s.FirstRequest = wire.Str(tr.FirstRequest)
+		if tr.FirstRequest != "" {
+			s.FirstRequest = wire.Str(tr.FirstRequest)
+		}
 		s.Activity = wire.Str(tr.Activity)
 		var serr error
 		if started, serr = b.tasks.Starts(path); serr != nil && !errors.Is(serr, os.ErrNotExist) {

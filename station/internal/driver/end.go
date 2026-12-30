@@ -44,6 +44,9 @@ func (d *Driver) ended(id string, l *live) {
 	}
 	l.rec.Close(false)
 	delete(d.live, id)
+	if d.o.GitCredentials != nil {
+		d.o.GitCredentials.Done(l.sess.ProcKey()) // its token goes with its process
+	}
 	reason := endReason(l)
 	d.closeCompaction(id, l)
 	left := d.leave(l)
