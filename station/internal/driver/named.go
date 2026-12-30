@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/config"
@@ -145,14 +144,11 @@ func (d *Driver) claimAgent(name string) (release func(), err error) {
 // resumingNow reports whether a resume of the session runs: it holds the session's resume lock until it is live.
 // A resume that starts later reads the entry again, so it finds the name given up.
 func (d *Driver) resumingNow(id string) bool {
-	mu, ok := d.resuming.Load(id)
-	if !ok {
-		return false
-	}
-	if !mu.(*sync.Mutex).TryLock() {
+	mu := d.resumeLock(id)
+	if !mu.TryLock() {
 		return true
 	}
-	mu.(*sync.Mutex).Unlock()
+	mu.Unlock()
 	return false
 }
 

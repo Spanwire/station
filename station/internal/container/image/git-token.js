@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/local/bin/node
 // Git's credential helper in a session's container, and how the station hands it a task's repository token (ADR 0065).
 //
 //	git-token set      the station: a token as JSON on stdin, in place of the task's earlier one

@@ -30,6 +30,13 @@ type SessionFile struct {
 	Entrypoint        string `json:"entrypoint"` // how it was started: "cli" from a terminal or --bg, "sdk-ts" and the like from a program
 }
 
+// A session file is a few hundred bytes, and a container runs a handful of claudes: the session writes both, so the
+// station reads no more than this of them.
+const (
+	maxSessionFile = 64 << 10
+	maxContained   = 100
+)
+
 // SDK says a program started it through the Agent SDK, as a station drives its sessions, rather than claude in a terminal or --bg.
 func (s SessionFile) SDK() bool { return strings.HasPrefix(s.Entrypoint, "sdk-") }
 
@@ -70,7 +77,7 @@ func ReadSessionFile(dir string, pid int) (SessionFile, error) {
 		return s, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, maxSessionFile))
 	if err != nil {
 		return s, err
 	}
@@ -104,13 +111,14 @@ func RunningAs(dir string, procs proc.Table, pid int) (s SessionFile, ok bool) {
 // volume's SessionsDir. The container's process ids say nothing on the machine, so it is the program's (the ACP
 // adapter's) first Claude Code since the container started; one the session itself runs came later.
 func RunningInContainer(dir string, since time.Time) (s SessionFile, ok bool) {
-	for _, n := range confined.Glob(dir, "*.json") {
+	files := confined.Glob(dir, "*.json")
+	for _, n := range files[:min(len(files), maxContained)] {
 		p, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(n), ".json"))
 		if err != nil {
 			continue
 		}
 		f, err := ReadSessionFile(dir, p)
-		if err != nil || f.SessionID == "" || !f.SDK() || f.StartedAt().Before(since) {
+		if err != nil || !ValidSessionID(f.SessionID) || !f.SDK() || f.StartedAt().Before(since) {
 			continue
 		}
 		if !ok || f.StartedAt().Before(s.StartedAt()) {

@@ -44,7 +44,7 @@ And within the chosen one:
 
 **The end.** Stopping a session removes the container and keeps the volume, and a prompt resumes it. Removing the session destroys the volume. When it holds uncommitted files, unpushed commits or stashes, the station refuses first and names them, as it does for a worktree, and removes it only with the value of that refusal. The check runs Git in a container without network or login, because a repository's settings can name programs. A check that fails is said and can be confirmed too. ACP's `session/delete` can't confirm, so it answers an error in that case; Spanwire uses the command `remove`.
 
-**What the station reads.** Claude Code's transcripts and session files in the volume, for history, `/clear` and the session's state. It opens them through `internal/confined`: never through a link out of the volume, only regular files, of at most 256 MB. After `/clear` both sessions have one volume, only one of them runs at a time, and the last one's removal destroys it.
+**What the station reads.** Claude Code's transcripts and session files in the volume, for history, `/clear` and the session's state. It opens them through `internal/confined`: never through a link out of the volume, only regular files, of at most 256 MB. After `/clear` both sessions have one volume, only one of them runs at a time, and the last one's removal destroys it. The file that names the session after a `/clear` is the session's own to write, so an id that Claude Code on the machine knows is refused.
 
 No change of the wire was needed.
 

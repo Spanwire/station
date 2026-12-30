@@ -151,11 +151,10 @@ func (d *Driver) Remove(ctx context.Context, sessionID, discard string) (*wire.R
 		return nil, err
 	}
 	if e, ok := d.entry(sessionID); ok && e.Container != nil {
-		if refused, err := d.destroy(ctx, e, discard); refused != nil || err != nil {
+		if refused, err := d.removeContained(ctx, sessionID, discard); refused != nil || err != nil {
 			return refused, err
 		}
-	}
-	if err := d.o.Registry.Delete(sessionID); err != nil {
+	} else if err := d.o.Registry.Delete(sessionID); err != nil {
 		return nil, err
 	}
 	if d.o.GitCredentials != nil {

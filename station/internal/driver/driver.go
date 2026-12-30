@@ -106,6 +106,9 @@ type Options struct {
 	// Claude Code works on a turn; a zero Running when it can't tell. /clear changes the session (split, ADR 0015,
 	// 0016). Nil: the station never looks.
 	RunningAs func(ctx context.Context, pid int) Running
+	// OnMachine says whether the machine's own Claude Code has a session of this id; nil: nobody knows. A session in a
+	// container names the one it goes on as, and may not name one of those.
+	OnMachine func(sessionID string) bool
 	// ClaudeVersion says which Claude Code version this machine's driven sessions run; a new session with Remote
 	// Control is refused below claude.MinRemoteControl (ADR 0019). Nil: the station never checks.
 	ClaudeVersion func(ctx context.Context) (string, error)
@@ -178,7 +181,7 @@ type Driver struct {
 	ready      chan struct{}                 // the runner was chosen (UseRunner): take over the sessions that waited for it
 	listed     map[string]bool               // sessions a snapshot that reached Spanwire listed (AwaitListing)
 	queued     int64                         // the count of queued entries
-	resuming   sync.Map                      // session id → *sync.Mutex: one resume at a time per session
+	resuming   sync.Map                      // session id or container → *sync.Mutex (resumeLock)
 	speeds     map[string]*speedByAgent      // one Meter and Waits per agent, by agent.ToolOf (ADR 0055, 0056)
 	// compactions are the ids the finished compactions had live, by session (compaction.go)
 	compactions map[string]map[compactFacts]string

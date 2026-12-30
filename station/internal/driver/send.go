@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"sync"
 
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
@@ -71,9 +70,9 @@ func (d *Driver) sendStopped(ctx context.Context, e agent.Entry, m acp.Message) 
 // meanwhile, which then takes it. It holds the resume's lock, so a resume reads the entry either before the setting
 // is kept and is live here, or after it.
 func (d *Driver) keepOrLive(sessionID string, checked acp.Message) (*live, bool, error) {
-	mu, _ := d.resuming.LoadOrStore(sessionID, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	mu := d.resumeLock(sessionID)
+	mu.Lock()
+	defer mu.Unlock()
 	d.mu.Lock()
 	l := d.live[sessionID]
 	d.mu.Unlock()
@@ -225,19 +224,25 @@ func (p pending) Lookup(id json.RawMessage) (acp.Message, bool) {
 // resumeOnce resumes a stopped session unless another call did meanwhile: two prompts at once start one process
 // and ask one token.
 func (d *Driver) resumeOnce(ctx context.Context, e agent.Entry) (*live, error) {
-	mu, _ := d.resuming.LoadOrStore(e.SessionID, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	mu := d.resumeLock(e.SessionID)
+	mu.Lock()
+	defer mu.Unlock()
 	d.mu.Lock()
-	l := d.live[e.SessionID]
+	running := d.live[e.SessionID]
 	d.mu.Unlock()
-	if l != nil {
-		return l, nil
+	if running != nil {
+		return running, nil
 	}
 	if fresh, ok := d.entry(e.SessionID); ok {
 		e = fresh
+	} else if e.Container != nil { // removed meanwhile, with its volume
+		return nil, ErrUnknown
 	}
-	return d.resume(ctx, e)
+	l, err := d.resume(ctx, e)
+	if err != nil && e.Container != nil && !d.containerRuns(e.Container.Name) {
+		d.endContainer(&live{container: e.Container}) // of a process that didn't get far
+	}
+	return l, err
 }
 
 // resume starts a stopped session's process again with a fresh token, and sends the prompt it was working on when

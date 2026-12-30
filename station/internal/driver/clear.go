@@ -86,6 +86,10 @@ func (d *Driver) split(ctx context.Context, id string) (done bool, err error) {
 	if r.Busy || !ok || !agent.ValidSessionID(now) || now == id || d.Has(now) {
 		return false, nil
 	}
+	if e.Container != nil && d.o.OnMachine != nil && d.o.OnMachine(now) {
+		d.o.Log.Error("driven session: its container names a session of this machine's as the one it goes on as", "session", id, "named", now)
+		return false, nil
+	}
 	if name == "" || name == e.Name {
 		name = nextName(e.Name, now)
 	}

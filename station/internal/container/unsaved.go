@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Spanwire/station/station/internal/agent"
@@ -30,15 +31,18 @@ var digestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // no network and no login, since Git runs what a repository's configuration names. A check that fails says so in place
 // of what would be lost: the person decides either way. The value to confirm with changes with the work.
 func (p *Podman) Unsaved(ctx context.Context, c agent.Container) *wire.RemoveRefused {
-	if _, err := p.podman(ctx, CallTimeout, nil, "volume", "exists", c.Name); err != nil {
-		var e *run.Error
-		if errors.As(err, &e) && strings.TrimSpace(e.Stderr) == "" { // it says no by its exit status alone
-			return nil
-		}
+	volumes, err := p.podman(ctx, CallTimeout, nil, "volume", "ls", "--quiet", "--filter", "label="+label)
+	if err != nil {
 		return unchecked(c, err)
+	}
+	if !slices.Contains(strings.Fields(string(volumes)), c.Name) { // gone already
+		return nil
 	}
 	out, err := p.podman(ctx, PrepareTimeout, nil, p.args(c.Name, "--network=none", nil, "/opt/spanwire/unsaved.js")...)
 	if err != nil {
+		if end := p.End(context.WithoutCancel(ctx), c); end != nil { // a check that hangs outlives its podman
+			p.Log.Error("driven session: removing the container that checked its volume", "container", c.Name, "error", run.Output(end))
+		}
 		return unchecked(c, err)
 	}
 	var u unsaved

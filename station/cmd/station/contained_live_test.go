@@ -287,8 +287,13 @@ func TestLiveContainedStation(t *testing.T) {
 	}
 	t.Logf("started %s in %s", s.SessionID, time.Since(at).Round(10*time.Millisecond))
 	hub.ask(t, s.SessionID, "The code word is heron. Say ok.")
+	entries, err := (&agent.Registry{Path: filepath.Join(data, "sessions.json")}).Load()
+	if err != nil || len(entries) != 1 || entries[0].Container == nil {
+		t.Fatalf("%+v, %v", entries, err)
+	}
+	box := entries[0].Container.Name
 	left := func() string {
-		out, _ := exec.Command(podman, "ps", "--quiet", "--no-trunc", "--filter", "label=app.spanwire.session").Output()
+		out, _ := exec.Command(podman, "ps", "--quiet", "--no-trunc", "--filter", "name="+box).Output()
 		return strings.TrimSpace(string(out))
 	}
 	first := left()
@@ -329,7 +334,7 @@ func TestLiveContainedStation(t *testing.T) {
 	if r := hub.do(t, "remove", wire.RemoveArgs{SessionID: s.SessionID, DiscardUnpushed: refused.DiscardUnpushed}, &removed); !r.OK || !removed.Removed {
 		t.Fatalf("%+v %+v", r, removed)
 	}
-	if out, _ := exec.Command(podman, "volume", "ls", "--quiet", "--filter", "label=app.spanwire.session").Output(); len(out) != 0 || left() != "" {
+	if out, _ := exec.Command(podman, "volume", "ls", "--quiet", "--filter", "name="+box).Output(); len(out) != 0 || left() != "" {
 		t.Errorf("left: volumes %q, containers %q", out, left())
 	}
 }

@@ -16,5 +16,8 @@ RUN install -d -o node -g node /session /session/project /session/claude /sessio
 USER node
 ENV HOME=/session/home CLAUDE_CONFIG_DIR=/session/claude \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 \
-    PATH=/session/home/.local/bin:/opt/spanwire/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    NPM_CONFIG_PREFIX=/session/home/.local \
+    PATH=/opt/spanwire/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/session/home/.local/bin
+# Nothing the session installs stands in for the programs the adapter, the token helper and the check of its work run.
+ENTRYPOINT []
 WORKDIR /session/project

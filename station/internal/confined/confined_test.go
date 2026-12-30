@@ -38,9 +38,9 @@ func read(p string) (string, error) {
 // A session can put a link anywhere in its volume; none leads the station to a file outside it.
 func TestALinkLeadsNowhereOutsideTheVolume(t *testing.T) {
 	root, outside := volume(t)
-	real := filepath.Join(root, "claude", "real.jsonl")
-	_ = os.WriteFile(real, []byte("mine"), 0o600)
-	links := map[string]string{"absolute": outside, "relative": "../../../secret", "inside": "real.jsonl"}
+	target := filepath.Join(root, "claude", "target.jsonl")
+	_ = os.WriteFile(target, []byte("mine"), 0o600)
+	links := map[string]string{"absolute": outside, "relative": "../../../secret", "inside": "target.jsonl"}
 	for name, to := range links {
 		if err := os.Symlink(to, filepath.Join(root, "claude", name)); err != nil {
 			t.Fatal(err)
@@ -55,7 +55,7 @@ func TestALinkLeadsNowhereOutsideTheVolume(t *testing.T) {
 			t.Errorf("%s was looked at", p)
 		}
 	}
-	for _, p := range []string{"claude/real.jsonl", "claude/inside"} {
+	for _, p := range []string{"claude/target.jsonl", "claude/inside"} {
 		if got, err := read(filepath.Join(root, p)); err != nil || got != "mine" {
 			t.Errorf("%s: %q, %v", p, got, err)
 		}
@@ -63,7 +63,7 @@ func TestALinkLeadsNowhereOutsideTheVolume(t *testing.T) {
 	if found := Glob(filepath.Join(root, "folder"), "*"); len(found) != 0 {
 		t.Errorf("a folder outside the volume was listed: %v", found)
 	}
-	if found := Glob(filepath.Join(root, "claude"), "*.jsonl"); !slices.Equal(found, []string{real}) {
+	if found := Glob(filepath.Join(root, "claude"), "*.jsonl"); !slices.Equal(found, []string{target}) {
 		t.Errorf("listed %v", found)
 	}
 }

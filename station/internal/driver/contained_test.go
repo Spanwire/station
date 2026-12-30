@@ -18,6 +18,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
 	"github.com/Spanwire/station/station/internal/agent/fakeagent"
 	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/container"
 	"github.com/Spanwire/station/station/internal/gitcred"
 	"github.com/Spanwire/station/station/internal/run"
@@ -27,12 +28,13 @@ import (
 
 // boxes is a fake Podman: its calls answer as the real one's, and `podman run` of a session is the fake agent.
 type boxes struct {
-	mu      sync.Mutex
-	calls   []string
-	stdin   []string
-	unsaved string // what the check for unsaved work answers
-	fail    string // the calls that begin so fail
-	volumes string
+	mu       sync.Mutex
+	calls    []string
+	stdin    []string
+	unsaved  string // what the check for unsaved work answers
+	fail     string // the calls that begin so fail
+	volumes  string
+	checking func() // runs while a volume is checked
 }
 
 func (b *boxes) reply(c run.Cmd) (runtest.Reply, bool) {
@@ -64,7 +66,18 @@ func (b *boxes) reply(c run.Cmd) (runtest.Reply, bool) {
 		data := filepath.Join(b.volumes, name, "_data")
 		_ = os.MkdirAll(filepath.Join(data, "claude", "sessions"), 0o755)
 		return runtest.Reply{Out: data}, true
+	case strings.HasPrefix(args, "volume ls"):
+		entries, _ := os.ReadDir(b.volumes)
+		names := ""
+		for _, e := range entries {
+			names += e.Name() + "\n"
+		}
+		return runtest.Reply{Out: names}, true
 	case strings.HasSuffix(args, "unsaved.js"):
+		if b.checking != nil {
+			go b.checking()
+			time.Sleep(200 * time.Millisecond)
+		}
 		return runtest.Reply{Out: b.unsaved}, true
 	}
 	return runtest.Reply{}, true
@@ -312,6 +325,79 @@ func TestContainedClearSeenLater(t *testing.T) {
 	waitFor(t, "the split", func() bool { return f.entryOf(t, id).ContinuedAs == next })
 	if name := f.entryOf(t, next).Name; strings.HasPrefix(name, "project") {
 		t.Errorf("it goes on as %s, after the container's folder", name)
+	}
+}
+
+// A container can't name a session of the machine's as the one it goes on as.
+func TestContainedClearIntoTheMachine(t *testing.T) {
+	asked := make(chan string, 9)
+	f, _ := setupContained(t, fakeagent.Script{}, func(o *Options) {
+		o.OnMachine = func(id string) bool { asked <- id; return true }
+	})
+	id := f.start(t, "")
+	const theirs = "a4be1c07-52d8-4f39-8e6b-19c7d0a3f5b2"
+	data, _ := json.Marshal(claude.SessionFile{SessionID: theirs, Status: "idle", Entrypoint: "sdk-ts", StartedAtMs: time.Now().UnixMilli()})
+	_ = os.WriteFile(filepath.Join(f.entryOf(t, id).Container.ClaudeDir(), "sessions", "7.json"), data, 0o600)
+	f.send(t, id, prompt(id, "sw-1", "/clear"))
+	if got := <-asked; got != theirs {
+		t.Errorf("asked for %s", got)
+	}
+	f.d.continueCleared(id)
+	if f.d.Has(theirs) || !f.d.Runs(id) {
+		t.Error("the session goes on as one of the machine's")
+	}
+}
+
+// A prompt that comes while a session's work is checked for its removal waits, and finds the session gone: it neither
+// loses its container under a turn nor leaves an empty volume.
+func TestContainedPromptDuringRemoval(t *testing.T) {
+	f, b := setupContained(t, fakeagent.Script{})
+	id := f.start(t, "hello")
+	waitFor(t, "the echo", f.post.has("echo: hello"))
+	sent := make(chan error, 1)
+	b.set(func() {
+		b.checking = func() {
+			raw, _ := prompt(id, "sw-2", "more").Marshal()
+			sent <- f.d.Send(context.Background(), id, raw)
+		}
+	})
+	if refused, err := f.d.Remove(context.Background(), id, ""); refused != nil || err != nil {
+		t.Fatalf("%+v, %v", refused, err)
+	}
+	if err := <-sent; err == nil || f.d.Runs(id) || f.d.Has(id) {
+		t.Errorf("the prompt was taken: %v", err)
+	}
+}
+
+type spawned struct {
+	agent.Spawner
+	spec agent.ProcSpec
+}
+
+func (s *spawned) Spawn(_ context.Context, p agent.ProcSpec) (agent.Proc, error) {
+	s.spec = p
+	return nil, errors.New("not started")
+}
+
+// The sessions' runner starts the adapter of the image, in the session's container, with the Claude token in the
+// environment and in no argument.
+func TestContainerAgent(t *testing.T) {
+	const token = "sk-ant-oat01-notarealtokennotarealtoken"
+	p := &container.Podman{Command: "/usr/bin/podman", DataDir: t.TempDir()}
+	if err := container.WriteToken(p.DataDir, token); err != nil {
+		t.Fatal(err)
+	}
+	sp := &spawned{}
+	box := &agent.Container{Name: "spanwire-session-" + strings.Repeat("ab", 16)}
+	if _, err := ContainerAgent(RunnerConfig{Version: "1"}, p, sp).Start(context.Background(), agent.StartSpec{Mode: "default", Container: box}); err == nil {
+		t.Fatal("started without a process")
+	}
+	argv := strings.Join(sp.spec.Argv, " ")
+	if !strings.HasPrefix(argv, "/usr/bin/podman run ") || !strings.Contains(argv, "--name "+box.Name+" ") || !strings.HasSuffix(argv, container.Image()+" claude-agent-acp") || strings.Contains(argv, token) {
+		t.Errorf("run as %s", argv)
+	}
+	if !slices.Contains(sp.spec.Env, container.TokenEnv+"="+token) || !slices.Contains(sp.spec.Env, config.SessionEnv+"=1") {
+		t.Error("the environment lacks the token, or doesn't say that it is a session")
 	}
 }
 

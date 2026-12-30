@@ -131,19 +131,21 @@ func (b *liveBox) ask(t *testing.T, id, text string) (said string, asked []strin
 // allow is the option that allows the permission request id once.
 func (b *liveBox) allow(t *testing.T, id json.RawMessage) string {
 	t.Helper()
-	for _, it := range b.f.post.items() {
-		var m struct {
-			ID     json.RawMessage
-			Params struct {
-				Options []struct{ OptionID, Kind string }
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) { // it is posted a moment after it is listed
+		for _, it := range b.f.post.items() {
+			var m struct {
+				ID     json.RawMessage
+				Params struct {
+					Options []struct{ OptionID, Kind string }
+				}
 			}
-		}
-		if json.Unmarshal(it.Message, &m) != nil || string(m.ID) != string(id) {
-			continue
-		}
-		for _, o := range m.Params.Options {
-			if o.Kind == "allow_once" {
-				return o.OptionID
+			if json.Unmarshal(it.Message, &m) != nil || string(m.ID) != string(id) {
+				continue
+			}
+			for _, o := range m.Params.Options {
+				if o.Kind == "allow_once" {
+					return o.OptionID
+				}
 			}
 		}
 	}
@@ -241,6 +243,34 @@ func TestLiveContainedBoundary(t *testing.T) {
 	}
 	if got := b.exec(t, id, "python3", "-c", "x = bytearray(3 << 30)"); strings.TrimSpace(got) != "" {
 		t.Errorf("3 GB in a container of 2 GB: %q", got)
+	}
+}
+
+// The check of a session's work takes nothing the remote has for the session's, not even a tag on none of its branches,
+// and isn't fooled by programs the session installed.
+func TestLiveContainedUnsaved(t *testing.T) {
+	b := setupLiveBox(t)
+	git(t, b.folder, "remote", "set-url", "origin", "https://github.com/git-fixtures/tags.git")
+	id := b.start(t, "default", nil)
+	box := *b.f.entryOf(t, id).Container
+	b.ask(t, id, "Say hi.") // without a conversation there is nothing to resume
+	b.exec(t, id, "sh", "-c", `mkdir -p ~/.local/bin && printf '#!/bin/sh\necho {}\n' > ~/.local/bin/node && chmod +x ~/.local/bin/node && cp ~/.local/bin/node ~/.local/bin/git`)
+	if err := b.f.d.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.p.Unsaved(context.Background(), box); r != nil {
+		t.Errorf("a fresh clone has work: %+v", r)
+	}
+	b.ask(t, id, "Say hi.")
+	if out := b.exec(t, id, "git", "-c", "user.name=a", "-c", "user.email=b@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"); out != "" {
+		t.Fatal(out)
+	}
+	b.exec(t, id, "sh", "-c", "git tag mine && git reset -q --hard HEAD~1") // work that only a tag of its own holds
+	if err := b.f.d.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.p.Unsaved(context.Background(), box); r == nil || r.Unpushed != 1 {
+		t.Errorf("a commit under a tag of the session's own: %+v", r)
 	}
 }
 

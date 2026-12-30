@@ -89,7 +89,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		Records:    &record.Store{Dir: filepath.Join(cfg.DataDir, "history"), Log: log},
 		Waiting:    &waiting.Store{Dir: filepath.Join(cfg.DataDir, "waiting"), Log: log},
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
-		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
+		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir), OnMachine: onMachine(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 		Git:           cfg.Git, Run: run.Exec{}, WorkingCopies: cfg.CopiesLimit(), GitCall: gitCall, TaskFolder: taskFolder, GitCredentials: creds,
 		Answered: claimed, Containers: boxes, Contain: cfg.Contains(),
@@ -286,4 +286,12 @@ func installACP(ctx context.Context, d *driver.Driver, rc driver.RunnerConfig, s
 	}
 	log.Info("driven sessions run through the ACP adapter")
 	d.UseRunner(driver.RunnerACP, a, "")
+}
+
+// onMachine says whether Claude Code keeps a conversation of that id in its folder configDir.
+func onMachine(configDir string) func(sessionID string) bool {
+	return func(id string) bool {
+		_, err := os.Stat(claude.FindTranscript(configDir, "", id))
+		return err == nil
+	}
 }

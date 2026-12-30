@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/local/bin/node
 // Says what would be lost with a session's volume, as JSON: files no commit holds, commits no remote has, stashes, and
 // what they are, as a digest that changes with them (ADR 0065). It runs in a container of its own, without a network and
 // without a login, since the repositories are the session's and Git runs what their configuration names.
@@ -12,11 +12,12 @@ const digest = crypto.createHash("sha256");
 const found = { dirty: 0, unpushed: 0, stashes: 0, repositories: [] };
 const seen = new Set(); // repositories whose commits were counted, once for all their worktrees
 
-function git(dir, ...args) {
+const git = (dir, ...args) => gitWith("", dir, ...args);
+function gitWith(input, dir, ...args) {
   return execFileSync("git", ["-C", dir, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], {
     encoding: "utf8",
     maxBuffer: 256 << 20,
-    stdio: ["ignore", "pipe", "pipe"],
+    input,
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
   });
 }
@@ -39,7 +40,9 @@ function repository(dir) {
   if (!seen.has(common)) {
     seen.add(common);
     const heads = lines(git(dir, "worktree", "list", "--porcelain")).filter((l) => /^HEAD [0-9a-f]*[1-9a-f]/.test(l)).map((l) => l.slice(5));
-    const commits = lines(git(dir, "rev-list", ...heads, "--branches", "--tags", "--not", "--remotes"));
+    const known = path.join(common, "spanwire-cloned"); // the tags the clone brought
+    const cloned = fs.existsSync(known) ? lines(fs.readFileSync(known, "utf8")).filter((l) => /^[0-9a-f]{40,64}$/.test(l)) : [];
+    const commits = lines(gitWith(cloned.map((c) => `^${c}\n`).join(""), dir, "rev-list", "--ignore-missing", "--stdin", ...heads, "--branches", "--tags", "--not", "--remotes"));
     const stash = lines(git(dir, "stash", "list", "--format=%H"));
     digest.update([...commits, "", ...stash].join("\n"));
     unpushed = commits.length;

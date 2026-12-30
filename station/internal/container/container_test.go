@@ -225,6 +225,9 @@ func TestUnsaved(t *testing.T) {
 	digest := strings.Repeat("0f", 32)
 	answer := func(out string) func(string) (runtest.Reply, bool) {
 		return func(args string) (runtest.Reply, bool) {
+			if strings.HasPrefix(args, "volume ls") {
+				return runtest.Reply{Out: c.Name + "\n"}, true
+			}
 			return runtest.Reply{Out: out}, strings.HasPrefix(args, "run")
 		}
 	}
@@ -245,16 +248,24 @@ func TestUnsaved(t *testing.T) {
 			t.Errorf("%q: %+v", out, r)
 		}
 	}
-	exists := func(stderr string) func(string) (runtest.Reply, bool) {
-		return func(args string) (runtest.Reply, bool) {
-			return runtest.Reply{Fail: true, Stderr: stderr}, strings.HasPrefix(args, "volume exists")
-		}
+	list := func(r runtest.Reply) func(string) (runtest.Reply, bool) {
+		return func(args string) (runtest.Reply, bool) { return r, strings.HasPrefix(args, "volume ls") }
 	}
-	if r := newPodman(t, exists("")).Unsaved(context.Background(), c); r != nil {
+	if r := newPodman(t, list(runtest.Reply{Out: "spanwire-session-other\n"})).Unsaved(context.Background(), c); r != nil {
 		t.Errorf("a volume that is gone holds nothing, but %+v", r)
 	}
-	if r := newPodman(t, exists("no runtime")).Unsaved(context.Background(), c); r == nil {
+	// a podman that was killed says nothing at all
+	if r := newPodman(t, list(runtest.Reply{Fail: true})).Unsaved(context.Background(), c); r == nil {
 		t.Error("Podman failed, and the session counts as empty")
+	}
+	hung := newPodman(t, func(args string) (runtest.Reply, bool) {
+		if strings.HasPrefix(args, "volume ls") {
+			return runtest.Reply{Out: c.Name}, true
+		}
+		return runtest.Reply{Fail: true}, strings.HasPrefix(args, "run")
+	})
+	if r := hung.Unsaved(context.Background(), c); r == nil || len(hung.calls("rm --force")) != 1 {
+		t.Errorf("%+v; a check that failed leaves its container: %v", r, hung.calls(""))
 	}
 }
 

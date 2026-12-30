@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -91,27 +93,62 @@ func (d *Driver) resumable(ctx context.Context, e agent.Entry) error {
 	if d.o.Containers == nil {
 		return errNoContainers
 	}
+	if d.containerRuns(e.Container.Name) {
+		return fmt.Errorf("%w: the session it went on as after /clear runs in its container; stop that one first", agent.ErrRefused)
+	}
+	return d.o.Containers.Ready(ctx)
+}
+
+// containerRuns says whether a session runs in the container of that name.
+func (d *Driver) containerRuns(name string) bool {
 	d.mu.Lock()
-	for id, l := range d.live {
-		if id != e.SessionID && l.container != nil && l.container.Name == e.Container.Name {
-			d.mu.Unlock()
-			return fmt.Errorf("%w: the session it went on as after /clear runs in its container; stop that one first", agent.ErrRefused)
+	defer d.mu.Unlock()
+	for _, l := range d.live {
+		if l.container != nil && l.container.Name == name {
+			return true
 		}
 	}
-	d.mu.Unlock()
-	return d.o.Containers.Ready(ctx)
+	return false
 }
 
 var errNoContainers = fmt.Errorf("%w: this session runs in a container, which this station isn't set up for any more (station containers on, on its machine)", agent.ErrRefused)
 
 // endContainer removes the container of a session that ended, whose volume stays.
 func (d *Driver) endContainer(l *live) {
-	if l.container == nil {
+	if l.container == nil || d.o.Containers == nil {
 		return
 	}
 	if err := d.o.Containers.End(context.Background(), *l.container); err != nil {
 		d.o.Log.Error("driven session: removing its container; the next start replaces it", "container", l.container.Name, "error", run.Output(err))
 	}
+}
+
+// resumeLock is held while the session id is resumed, or its container destroyed: one at a time. Sessions with one
+// container have one lock, since after a /clear two have.
+func (d *Driver) resumeLock(id string) *sync.Mutex {
+	if e, ok := d.entry(id); ok && e.Container != nil {
+		id = e.Container.Name
+	}
+	mu, _ := d.resuming.LoadOrStore(id, &sync.Mutex{})
+	return mu.(*sync.Mutex)
+}
+
+// removeContained destroys the container of the stopped session id and forgets the session, while nothing can resume it.
+func (d *Driver) removeContained(ctx context.Context, id, discard string) (*wire.RemoveRefused, error) {
+	mu := d.resumeLock(id)
+	mu.Lock()
+	defer mu.Unlock()
+	e, ok := d.entry(id)
+	if !ok {
+		return nil, nil
+	}
+	if d.Runs(id) {
+		return nil, fmt.Errorf("%w: the session got a prompt meanwhile and runs again; stop it first", agent.ErrRefused)
+	}
+	if refused, err := d.destroy(ctx, e, discard); refused != nil || err != nil {
+		return refused, err
+	}
+	return nil, d.o.Registry.Delete(id)
 }
 
 // destroy destroys a removed session's container and volume, unless a session it went on as, or from, still has them.
@@ -152,7 +189,7 @@ func (d *Driver) containerRunningAs(l *live) Running {
 		return Running{}
 	}
 	r := Running{SessionID: f.SessionID, Name: f.Name, Busy: f.Busy()}
-	if f.NameSource == "derived" { // of /session/project, which every container has
+	if f.NameSource == "derived" || !claude.ValidName(f.Name) { // of /session/project, which every container has, or no name
 		r.Name = ""
 	}
 	if info, err := confined.Stat(claude.TranscriptPath(l.container.ClaudeDir(), agent.ContainerProject, f.SessionID)); err == nil {
@@ -171,7 +208,18 @@ func (d *Driver) watchContained(l *live) {
 		return
 	}
 	defer fw.Close()
-	if err := fw.Add(claude.SessionsDir(l.container.ClaudeDir())); err != nil {
+	dir := claude.SessionsDir(l.container.ClaudeDir())
+	root, err := filepath.EvalSymlinks(l.container.Data)
+	if err == nil {
+		var target string
+		if target, err = filepath.EvalSymlinks(dir); err == nil && target != filepath.Join(root, strings.TrimPrefix(dir, l.container.Data)) {
+			err = errors.New("it is a link")
+		}
+	}
+	if err == nil {
+		err = fw.Add(dir)
+	}
+	if err != nil {
 		d.o.Log.Warn("driven session: watching its container's session files", "session", l.id, "error", err)
 		return
 	}
