@@ -39,7 +39,7 @@ var (
 )
 
 // label marks the station's images and volumes.
-const label = "dev.spanwire.session"
+const label = "app.spanwire.session"
 
 // Podman runs the sessions' containers.
 type Podman struct {

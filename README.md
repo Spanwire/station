@@ -19,6 +19,8 @@ A machine with a set-up key from Spanwire sets itself up with nobody at a page: 
 
 A set-up tool such as Ansible sets a station's folders and its agents on a local model (OpenCode, Qwen Code), without a person to confirm, in a file only root can write: see the end of `station --help` and [ADR 0037](docs/adr/0037-a-set-up-tool-manages-a-station-with-a-file-only-root-writes.md).
 
+On Linux, `station containers on` runs every new driven session in a container of its own, with rootless Podman and none of the machine's files: [ADR 0065](docs/adr/0065-driven-sessions-run-in-containers-of-their-own.md).
+
 From your own computer, `spanwire station add <ssh host> --start-dir '~/work'` adds a station to another machine over your SSH: it shows what it will run there and asks ([ADR 0051](docs/adr/0051-station-add-installs-a-station-on-another-machine-over-ssh.md)).
 
 For many machines there is an Ansible role: [ansible/](ansible/README.md).

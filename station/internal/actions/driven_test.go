@@ -556,6 +556,15 @@ func TestRemoveDrivenRefusedForItsWork(t *testing.T) {
 	if !r.OK || !sameJSON(string(resultOf(t, r)), `{"removed":false,"reason":"2 unpushed commits","discardUnpushed":"ab12@spanwire-session-1","worktree":null,"unpushed":2,"dirty":0}`) {
 		t.Fatalf("%s", resultJSON(t, r))
 	}
+	// session/delete can't ask, so it says no rather than answer that the session is gone
+	out := decoded(t, a.ACP(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","id":"sw-1","method":"session/delete","params":{"sessionId":"`+drivenID+`"}}`)))
+	if !refusedWith(out, "2 unpushed commits") {
+		t.Fatalf("%v", out)
+	}
+	d.discard = nil
+	if r = do(`{"sessionId":"` + drivenID + `"}`); !r.OK {
+		t.Fatal(r.Error)
+	}
 	if r = do(`{"sessionId":"` + drivenID + `","discardUnpushed":"ab12@spanwire-session-1"}`); !r.OK || !sameJSON(string(resultOf(t, r)), `{"removed":true}`) || len(d.discard) != 2 {
 		t.Fatalf("%s, %v", resultJSON(t, r), d.discard)
 	}

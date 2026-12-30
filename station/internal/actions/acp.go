@@ -252,7 +252,11 @@ func (a *Actions) sessionEnd(ctx context.Context, m acp.Message, sessionID strin
 	if m.Method == MethodClose {
 		err = a.stop(ctx, sessionID)
 	} else {
-		_, err = a.remove(ctx, wire.RemoveArgs{SessionID: sessionID})
+		var r any
+		r, err = a.remove(ctx, wire.RemoveArgs{SessionID: sessionID})
+		if no, ok := r.(wire.RemoveRefused); ok { // ACP has no way to confirm it; the command remove has (ADR 0065)
+			err = errors.New(no.Reason)
+		}
 	}
 	if err != nil {
 		return nil, err
