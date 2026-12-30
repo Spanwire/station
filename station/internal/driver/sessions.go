@@ -240,7 +240,7 @@ func liveSession(s *wire.Session, l *live, pids map[string]int) {
 	dr := s.Driven
 	s.Status, s.StatusSince, s.Pid = l.status, stamp(l.since), pids[l.sess.ProcKey()]
 	dr.Mode, dr.Model, dr.Usage, dr.LastSeq = l.mode, l.model, l.usage, l.seq
-	dr.Retry = l.retry
+	dr.Retry, dr.Tokens = l.retry, l.tokens
 	if m := l.sess.Modes(); len(m) > 0 {
 		dr.Modes = modes(m)
 	}

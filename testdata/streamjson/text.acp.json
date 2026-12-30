@@ -52,7 +52,14 @@
     "jsonrpc": "2.0",
     "id": "sw-1",
     "result": {
-      "stopReason": "end_turn"
+      "stopReason": "end_turn",
+      "usage": {
+        "cachedReadTokens": 16163,
+        "cachedWriteTokens": 17803,
+        "inputTokens": 2,
+        "outputTokens": 755,
+        "totalTokens": 34723
+      }
     }
   },
   {
@@ -97,7 +104,14 @@
     "jsonrpc": "2.0",
     "id": "sw-2",
     "result": {
-      "stopReason": "end_turn"
+      "stopReason": "end_turn",
+      "usage": {
+        "cachedReadTokens": 16654,
+        "cachedWriteTokens": 104900,
+        "inputTokens": 2,
+        "outputTokens": 11,
+        "totalTokens": 121567
+      }
     }
   },
   {
@@ -142,7 +156,14 @@
     "jsonrpc": "2.0",
     "id": "sw-3",
     "result": {
-      "stopReason": "end_turn"
+      "stopReason": "end_turn",
+      "usage": {
+        "cachedReadTokens": 34742,
+        "cachedWriteTokens": 86869,
+        "inputTokens": 2,
+        "outputTokens": 11,
+        "totalTokens": 121624
+      }
     }
   }
 ]

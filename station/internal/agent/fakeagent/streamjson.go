@@ -70,6 +70,11 @@ func (sj streamer) user(content string) {
 		sj.emit(ask("perm-1", "toolu_1"))
 		sj.emit(map[string]any{"type": "control_cancel_request", "request_id": "perm-1"})
 		sj.reply("cancelled")
+	case "spend": // a turn that says what it spent, as Claude Code's result does
+		sj.emit(map[string]any{"type": "assistant", "session_id": sj.session, "parent_tool_use_id": nil, "message": map[string]any{"role": "assistant", "content": []any{map[string]string{"type": "text", "text": "spent"}}}})
+		sj.emit(map[string]any{"type": "result", "subtype": "success", "stop_reason": "end_turn", "session_id": sj.session,
+			"usage":      map[string]int{"input_tokens": 120, "cache_creation_input_tokens": 3000, "cache_read_input_tokens": 45000, "output_tokens": 800},
+			"modelUsage": map[string]any{"claude-test": map[string]int{"contextWindow": 200000}}})
 	default:
 		sj.reply("echo: " + content)
 	}

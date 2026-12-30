@@ -450,13 +450,15 @@ type Session struct {
 // Driven is what the snapshot says of a driven session (Kind "driven"), beyond what every session has.
 // Its Status is "idle", "working", "waiting" (a request is open) or "stopped".
 type Driven struct {
-	Agent         string     `json:"agent"`  // AgentClaudeCode or AgentQwenCode (protocol 13)
-	Runner        string     `json:"runner"` // "acp" or "stream-json"
-	Model         *string    `json:"model"`
-	Mode          string     `json:"mode"`
-	Modes         []Mode     `json:"modes"`
-	Requests      []Request  `json:"requests"` // open permission requests and questions
-	Usage         *Usage     `json:"usage"`
+	Agent    string    `json:"agent"`  // AgentClaudeCode or AgentQwenCode (protocol 13)
+	Runner   string    `json:"runner"` // "acp" or "stream-json"
+	Model    *string   `json:"model"`
+	Mode     string    `json:"mode"`
+	Modes    []Mode    `json:"modes"`
+	Requests []Request `json:"requests"` // open permission requests and questions
+	Usage    *Usage    `json:"usage"`
+	// Tokens: what the session's agent spent, summed over its turns (#224); nil, and left out, while it reported none.
+	Tokens        *Tokens    `json:"tokens,omitempty"`
 	Subagents     []Subagent `json:"subagents"`
 	LastSeq       int64      `json:"lastSeq,omitempty"` // the last seq posted: the local door's only, the hub numbers itself (protocol 12)
 	StoppedReason string     `json:"stoppedReason"`
@@ -500,6 +502,17 @@ type Request struct {
 type Usage struct {
 	Used int64 `json:"used"`
 	Size int64 `json:"size"`
+}
+
+// Tokens are a driven session's tokens, summed over the turns its agent answered since the station started its
+// process (#224): the usage of each prompt's answer, which comes when the turn ends. A field the agent never reported
+// is nil and left out, never 0; after a restart the sums start again from nothing. Input excludes Cached; Cached is
+// cache reads plus cache writes; Thought is the reasoning an agent reports apart from Output.
+type Tokens struct {
+	Input   *int64 `json:"input,omitempty"`
+	Output  *int64 `json:"output,omitempty"`
+	Cached  *int64 `json:"cached,omitempty"`
+	Thought *int64 `json:"thought,omitempty"`
 }
 
 // Retry is a model request the agent retries while it works (#142): Attempt which try it is of the same request,

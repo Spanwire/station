@@ -161,6 +161,11 @@
         "used": 53000,
         "size": 200000
       },
+      "tokens": {
+        "input": 18200,
+        "output": 9400,
+        "cached": 412000
+      },
       "subagents": [
         {
           "id": "3e9a5d71-0c2b-4f8e-a6d4-b19c7e2f5a03",

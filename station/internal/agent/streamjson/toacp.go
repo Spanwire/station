@@ -212,17 +212,23 @@ func (t *Translator) said(s, id string) []acp.Message {
 }
 
 // result ends a turn: the context's use, then the answer to every prompt Claude Code took (a prompt sent mid-turn
-// joins it, prototype finding 1).
+// joins it, prototype finding 1). The first answer carries the turn's tokens, as ACP's usage (#224); the others
+// none, so the turn counts once.
 func (t *Translator) result(l line) []acp.Message {
 	var msgs []acp.Message
 	if u := usageOf(l); u != nil {
 		msgs = append(msgs, t.update("", u))
 	}
 	reason := stopReason(l)
+	spent := tokensOf(l)
 	kept := t.prompts[:0]
 	for _, p := range t.prompts {
 		if p.consumed {
-			r, _ := json.Marshal(map[string]string{"stopReason": reason})
+			answer := map[string]any{"stopReason": reason}
+			if spent != nil {
+				answer["usage"], spent = spent, nil
+			}
+			r, _ := json.Marshal(answer)
 			msgs = append(msgs, acp.Response(p.id, r))
 		} else {
 			kept = append(kept, p)
@@ -251,6 +257,18 @@ func usageOf(l line) map[string]any {
 	}
 	used := l.Usage.InputTokens + l.Usage.CacheCreation + l.Usage.CacheRead + l.Usage.OutputTokens
 	return map[string]any{"sessionUpdate": "usage_update", "used": used, "size": size}
+}
+
+// tokensOf is the turn's tokens a result says, as ACP's usage of a prompt's answer, nil when it says none (#224).
+// Claude Code's usage is the turn's own, of its main loop: input_tokens excludes the cache's, which it reports as
+// reads and creations; it reports no thinking apart from its output.
+func tokensOf(l line) map[string]int64 {
+	if l.Usage == nil {
+		return nil
+	}
+	u := l.Usage
+	return map[string]int64{"inputTokens": u.InputTokens, "outputTokens": u.OutputTokens, "cachedReadTokens": u.CacheRead,
+		"cachedWriteTokens": u.CacheCreation, "totalTokens": u.InputTokens + u.OutputTokens + u.CacheRead + u.CacheCreation}
 }
 
 // stopReason is ACP's stop reason for how a turn ended.
