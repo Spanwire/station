@@ -23,6 +23,8 @@ type StartSpec struct {
 	// Settings are the session's own flag settings, on top of the station's (its selection, ADR 0020); nil none.
 	Settings map[string]any
 	Task     bool // the session is a task's, in a folder the station made for it (ADR 0063)
+	// Container, when set, is where the session runs (ADR 0065), in place of Folder.
+	Container *Container
 }
 
 // ResumeSpec continues a session whose process ended: its folder, mode and Remote Control as they were.
@@ -37,6 +39,7 @@ type ResumeSpec struct {
 	AgentName      string
 	Settings       map[string]any // as StartSpec's
 	Task           bool           // as StartSpec's
+	Container      *Container     // as StartSpec's
 }
 
 // Agent runs driven sessions of one tool and speaks ACP to the station, whatever it speaks underneath.

@@ -60,7 +60,7 @@ func CheckClear(ctx context.Context, cfg config.Config, version string, out io.W
 		// stop and forget every session the check started, the one a /clear made included
 		for _, s := range d.Sessions(context.Background()) {
 			_ = d.Stop(context.Background(), s.SessionID)
-			_ = d.Remove(context.Background(), s.SessionID)
+			_, _ = d.Remove(context.Background(), s.SessionID, "")
 		}
 		cancel()
 		<-running

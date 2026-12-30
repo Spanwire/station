@@ -38,6 +38,12 @@ func (d *Driver) halt(id string, l *live) {
 func (d *Driver) ended(id string, l *live) {
 	defer close(l.gone)
 	d.mu.Lock()
+	current := d.live[id] == l
+	d.mu.Unlock()
+	if current {
+		d.endContainer(l) // while l is the live one: nothing resumes the session into a container about to be removed
+	}
+	d.mu.Lock()
 	if d.live[id] != l {
 		d.mu.Unlock()
 		return
@@ -58,7 +64,7 @@ func (d *Driver) ended(id string, l *live) {
 	d.mu.Unlock()
 	var origin, branch string
 	var isCheckout bool
-	if e, ok := d.entry(id); ok {
+	if e, ok := d.entry(id); ok && e.Container == nil {
 		origin, branch, isCheckout = d.checkout(e.Folder)
 	}
 	stoppedAt := d.o.Now().UTC()

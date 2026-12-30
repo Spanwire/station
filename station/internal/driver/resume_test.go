@@ -56,7 +56,7 @@ func TestStopKeepsAndRemoveForgets(t *testing.T) {
 	if s := f.session(t, id); s.Status != "stopped" {
 		t.Fatalf("%s", s.Status)
 	}
-	if err := f.d.Remove(context.Background(), id); err != nil {
+	if _, err := f.d.Remove(context.Background(), id, ""); err != nil {
 		t.Fatal(err)
 	}
 	if f.d.Has(id) {

@@ -23,6 +23,7 @@ import (
 	"github.com/Spanwire/station/station/internal/agent/waiting"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/connectors"
+	"github.com/Spanwire/station/station/internal/container"
 	"github.com/Spanwire/station/station/internal/gitcred"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/speed"
@@ -129,6 +130,10 @@ type Options struct {
 	// WorkingCopies is the most that may be removed of what finished sessions leave (ADR 0048): wire.CopiesOff, CopiesKeep
 	// or CopiesClean; "" on a station that isn't connected.
 	WorkingCopies string
+	// Containers runs the sessions that began in a container (ADR 0065), and with Contain every new one, which then is
+	// Claude Code only; nil: the station runs none.
+	Containers *container.Podman
+	Contain    bool
 	// GitCall is told of each command that may have made a working copy, of a session whose agent's transcript the station
 	// doesn't read; nil: nobody asks.
 	GitCall func(sessionID string, c claude.GitCall)
@@ -193,6 +198,9 @@ func (d *Driver) runningAs(ctx context.Context, l *live, key string) Running {
 	if d.o.RunningAs == nil || l == nil || l.other {
 		return Running{}
 	}
+	if l.container != nil {
+		return d.containerRunningAs(l)
+	}
 	return d.o.RunningAs(ctx, d.pids(ctx)[key])
 }
 
@@ -216,11 +224,13 @@ type live struct {
 	sess      agent.Session
 	rec       *record.Session // its history, where the station keeps it (ADR 0041); nil elsewhere
 	agent     agent.Agent
-	seq       int64 // the last seq given
-	posted    int64 // the last seq Spanwire took
-	lineSeq   int64 // the last process line handled whole
-	replayTo  int64 // lines up to here came before the station took the process over: pinned, relayed already
-	gen       int64 // the process's generation: the prefix of the agent's request ids
+	container *agent.Container                  // where it runs, nil on the machine (ADR 0065)
+	tokensOf  map[string]wire.SessionRepository // the repositories its container has tokens for, by task
+	seq       int64                             // the last seq given
+	posted    int64                             // the last seq Spanwire took
+	lineSeq   int64                             // the last process line handled whole
+	replayTo  int64                             // lines up to here came before the station took the process over: pinned, relayed already
+	gen       int64                             // the process's generation: the prefix of the agent's request ids
 	ring      []wire.ACPItem
 	ringBytes int                           // of the ring's messages
 	images    bool                          // the agent takes images in a prompt
@@ -322,8 +332,12 @@ func (d *Driver) Station() *wire.DrivenStation {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	set, lim := d.current(), d.limits()
+	runner, why := d.o.Runner, d.o.RunnerReason
+	if d.o.Contain {
+		runner, why, set.DefaultRemoteControl = RunnerACP, "", false
+	}
 	return &wire.DrivenStation{Connectors: offer.Connectors, Plugins: offer.Plugins, AllowBypass: set.AllowBypass, AllowSlashCommands: set.AllowSlashCommands, DefaultMode: set.DefaultMode,
-		StopIdleAfterMinutes: set.StopIdleAfterMinutes, DefaultRemoteControl: set.DefaultRemoteControl, Runner: d.o.Runner, RunnerReason: d.o.RunnerReason, Roots: set.Roots,
+		StopIdleAfterMinutes: set.StopIdleAfterMinutes, DefaultRemoteControl: set.DefaultRemoteControl, Runner: runner, RunnerReason: why, Roots: set.Roots,
 		Limits: &wire.StationLimits{AllowBypass: lim.AllowBypass, AllowSlashCommands: lim.AllowSlashCommands, Roots: lim.Roots, WorkingCopies: lim.WorkingCopies}, WorkingCopies: set.WorkingCopies, Agents: d.offers(set.AllowBypass, set.DefaultMode)}
 }
 
@@ -332,11 +346,11 @@ func (d *Driver) Station() *wire.DrivenStation {
 func (d *Driver) offers(allowBypass bool, defaultMode string) []wire.DrivenAgent {
 	var out []wire.DrivenAgent
 	for _, k := range agent.Kinds() {
-		if _, ok := d.o.Agents[k.ID]; !ok && k.ID != agent.ClaudeCode {
+		if _, ok := d.o.Agents[k.ID]; k.ID != agent.ClaudeCode && (!ok || d.o.Contain) {
 			continue
 		}
 		a := wire.DrivenAgent{ID: k.ID, Name: k.Name, Modes: offeredModes(k.Modes, allowBypass), DefaultMode: defaultModeOf(k.ID, defaultMode),
-			RemoteControl: k.RemoteControl, Connectors: k.Connectors, RepositoryTokens: d.carriesTokens(k.ID)}
+			RemoteControl: k.RemoteControl && !d.o.Contain, Connectors: k.Connectors && !d.o.Contain, RepositoryTokens: d.carriesTokens(k.ID)}
 		if k.StationModel {
 			a.Model = wire.Str(d.o.Models[k.ID])
 			if s, ok := d.speeds[agent.ToolOf(k.ID)]; ok {
@@ -415,7 +429,7 @@ func (d *Driver) offered(tool string) bool {
 	if agent.ToolOf(tool) == agent.ClaudeCode {
 		return true
 	}
-	if _, known := agent.LookupKind(tool); !known {
+	if _, known := agent.LookupKind(tool); !known || d.o.Contain {
 		return false
 	}
 	d.mu.Lock()
@@ -427,6 +441,9 @@ func (d *Driver) offered(tool string) bool {
 // runnerOf is the runner a session of the registry runs with: its agent's for another agent than Claude Code, else
 // by the runner it started with.
 func (d *Driver) runnerOf(e agent.Entry) (agent.Agent, error) {
+	if e.Container != nil {
+		return d.runnerFor(RunnerContainer)
+	}
 	if tool := agent.ToolOf(e.Agent); tool != agent.ClaudeCode {
 		d.mu.Lock()
 		a, ok := d.o.Agents[tool]

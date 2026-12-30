@@ -247,14 +247,7 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, gone := os.Lstat(e.Folder)
-	if err := d.recreateFolder(ctx, e); err != nil {
-		return nil, err
-	}
-	if e.Task && errors.Is(gone, fs.ErrNotExist) && d.o.TaskFolder != nil {
-		d.o.TaskFolder(e.SessionID, e.Folder) // made again: to go again (ADR 0063)
-	}
-	settings, err := d.toolSettings(e.Agent, e.Folder, e.Selection, false)
+	settings, err := d.place(ctx, &e)
 	if err != nil {
 		return nil, err
 	}
@@ -263,13 +256,15 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 		return nil, err
 	}
 	sess, err := runner.Resume(ctx, agent.ResumeSpec{SessionID: e.SessionID, AgentSessionID: e.AgentSessionID, Folder: e.Folder, Mode: e.Mode, Model: e.Model, MCP: mcp, RemoteControl: e.RemoteControl,
-		AgentName: e.AgentName, Settings: settings, Task: e.Task})
+		AgentName: e.AgentName, Settings: settings, Task: e.Task, Container: e.Container})
 	if err != nil {
 		return nil, err
 	}
 	again := d.takeUnanswered(e.SessionID)
 	posted := e.Seq
+	box := e.Container
 	e, err = d.o.Registry.Update(e.SessionID, func(e *agent.Entry) {
+		e.Container = box
 		e.Stopped, e.StoppedReason, e.StoppedAt, e.ProcKey, e.LineSeq, e.Prompts = false, "", nil, sess.ProcKey(), 0, nil
 		e.ContinuesFrom = "" // Spanwire moved the agent over with this token
 		e.Gen = max(e.Gen, 1) + 1
@@ -292,6 +287,25 @@ func (d *Driver) resume(ctx context.Context, e agent.Entry) (*live, error) {
 	}
 	d.o.Changed()
 	return l, nil
+}
+
+// place readies where the stopped session e runs, its container or its folder, which is made again when it is gone, and
+// returns the flag settings its process gets there.
+func (d *Driver) place(ctx context.Context, e *agent.Entry) (map[string]any, error) {
+	if e.Container != nil {
+		c := *e.Container
+		c.Started = d.o.Now().UTC()
+		e.Container = &c
+		return nil, d.resumable(ctx, *e)
+	}
+	_, gone := os.Lstat(e.Folder)
+	if err := d.recreateFolder(ctx, *e); err != nil {
+		return nil, err
+	}
+	if e.Task && errors.Is(gone, fs.ErrNotExist) && d.o.TaskFolder != nil {
+		d.o.TaskFolder(e.SessionID, e.Folder) // made again: to go again (ADR 0063)
+	}
+	return d.toolSettings(e.Agent, e.Folder, e.Selection, false)
 }
 
 // freshToken gets a session token for a resume from Spanwire, nil without a token source; its MCP address is held

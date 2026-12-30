@@ -1,0 +1,9 @@
+{
+  "name": "spanwire-session",
+  "description": "What a driven session's container runs: the ACP adapter with the Claude Code it brings (ADR 0065)",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.115.0"
+  }
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/agent/record"
+	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -31,7 +32,9 @@ func (d *Driver) History(ctx context.Context, a wire.HistoryArgs) (wire.HistoryP
 		seq = &n
 	}
 	history := d.o.History
-	if tool := agent.ToolOf(e.Agent); d.recorded(tool) {
+	if tool := agent.ToolOf(e.Agent); e.Container != nil {
+		history = streamjson.ContainerHistory(*e.Container)
+	} else if d.recorded(tool) {
 		d.writeRecords()
 		history = d.o.Records.History
 	} else if tool != agent.ClaudeCode {
@@ -113,6 +116,9 @@ func (d *Driver) Reload(ctx context.Context, sessionID string, sel *wire.Selecti
 	if l != nil && d.busyNow(ctx, l) {
 		return fmt.Errorf("%w: the session is working on a turn or waits on a request; reload it once it is idle", agent.ErrRefused)
 	}
+	if sel != nil && e.Container != nil && !sel.IsAll() {
+		return fmt.Errorf("%w: a session in a container has none of this machine's connectors and plugins to choose from", agent.ErrRefused)
+	}
 	if sel != nil {
 		if _, err := d.toolSettings(e.Agent, e.Folder, sel, true); err != nil {
 			return err
@@ -138,13 +144,19 @@ func (d *Driver) Reload(ctx context.Context, sessionID string, sel *wire.Selecti
 	return err
 }
 
-// Remove stops the session and forgets it.
-func (d *Driver) Remove(ctx context.Context, sessionID string) error {
+// Remove stops the session and forgets it. One in a container goes with all its files, so it is refused, and stays
+// stopped, while it holds work that is nowhere else, unless discard is the value such a refusal gave (ADR 0065).
+func (d *Driver) Remove(ctx context.Context, sessionID, discard string) (*wire.RemoveRefused, error) {
 	if err := d.Stop(ctx, sessionID); err != nil && !errors.Is(err, ErrUnknown) {
-		return err
+		return nil, err
+	}
+	if e, ok := d.entry(sessionID); ok && e.Container != nil {
+		if refused, err := d.destroy(ctx, e, discard); refused != nil || err != nil {
+			return refused, err
+		}
 	}
 	if err := d.o.Registry.Delete(sessionID); err != nil {
-		return err
+		return nil, err
 	}
 	if d.o.GitCredentials != nil {
 		d.o.GitCredentials.Unlock(sessionID) // no process of it runs again
@@ -157,7 +169,7 @@ func (d *Driver) Remove(ctx context.Context, sessionID string) error {
 	}
 	d.o.Waiting.Clear(sessionID)
 	d.o.Changed()
-	return nil
+	return nil, nil
 }
 
 // Sessions says how each driven session stands, for the snapshot; state, first request and clones are the

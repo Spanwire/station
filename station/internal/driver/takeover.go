@@ -16,6 +16,9 @@ func (d *Driver) TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder
 	if d.Has(a.SessionID) {
 		return wire.StartResult{}, fmt.Errorf("%w: %s is a driven session already", agent.ErrRefused, name)
 	}
+	if d.o.Contain {
+		return wire.StartResult{}, fmt.Errorf("%w: new sessions run in containers on this station, and %s began on the machine; go on with it in its terminal", agent.ErrRefused, name)
+	}
 	set, filter := d.current(), d.filterNow()
 	mode := a.Mode
 	if mode == "" {

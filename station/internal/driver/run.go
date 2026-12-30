@@ -26,7 +26,10 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err != nil {
 		return wire.StartResult{}, err
 	}
-	if a.Task != "" {
+	if err := d.checkContained(ctx, a); err != nil {
+		return wire.StartResult{}, err
+	}
+	if a.Task != "" && !d.o.Contain {
 		if folder, err = d.taskFolder(folder); err != nil {
 			return wire.StartResult{}, err
 		}
@@ -40,9 +43,11 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 	if err := d.checkRemoteControl(ctx, a.RemoteControl); err != nil {
 		return wire.StartResult{}, err
 	}
-	settings, err := d.toolSettings(a.Tool, folder, a.Selection, true)
-	if err != nil {
-		return wire.StartResult{}, err
+	var settings map[string]any
+	if !d.o.Contain {
+		if settings, err = d.toolSettings(a.Tool, folder, a.Selection, true); err != nil {
+			return wire.StartResult{}, err
+		}
 	}
 	tool := agent.ToolOf(a.Tool)
 	runner, err := d.startRunner(tool)
@@ -54,22 +59,31 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 		return wire.StartResult{}, err
 	}
 	defer release()
+	box, err := d.contain(ctx, folder, a.Task != "")
+	if err != nil {
+		return wire.StartResult{}, err
+	}
+	defer func() {
+		if !registered {
+			d.uncontain(ctx, box)
+		}
+	}()
 	sess, err := runner.Start(ctx, agent.StartSpec{Name: a.Name, Folder: folder, Mode: mode, Model: a.Model, Prompt: a.Prompt, MCP: a.MCP, RemoteControl: a.RemoteControl,
-		AgentName: named.name, Settings: settings, Task: a.Task != ""})
+		AgentName: named.name, Settings: settings, Task: a.Task != "", Container: box})
 	if err != nil {
 		return wire.StartResult{}, err
 	}
 	dir, _ := agent.CheckFolder(folder, d.roots.Get())
 	e := agent.Entry{SessionID: sess.ID(), AgentSessionID: agentSessionID(sess), Name: a.Name, Folder: dir, Agent: tool, Runner: runner.Name(), Mode: mode, Model: a.Model,
 		Created: d.o.Now().UTC(), RemoteControl: a.RemoteControl, Modes: sess.Modes(), Images: agent.TakesImages(sess), ProcKey: sess.ProcKey(), Gen: 1,
-		AgentName: named.name, Key: named.key, AgentReason: named.reason, Selection: kept(a.Selection), Task: a.Task != ""}
+		AgentName: named.name, Key: named.key, AgentReason: named.reason, Selection: kept(a.Selection), Task: a.Task != "", Container: box}
 	e.FirstRequest = firstRequest(tool, agent.TextPrompt(e.SessionID, a.Prompt))
 	if err := d.o.Registry.Put(e); err != nil {
 		_ = sess.Close(ctx)
 		return wire.StartResult{}, err
 	}
 	registered = true
-	if a.Task != "" && d.o.TaskFolder != nil {
+	if a.Task != "" && box == nil && d.o.TaskFolder != nil {
 		d.o.TaskFolder(e.SessionID, dir)
 	}
 	l := d.adopt(e, runner, sess)
@@ -256,6 +270,9 @@ func (d *Driver) startRunner(tool string) (agent.Agent, error) {
 	if tool != agent.ClaudeCode {
 		return d.runnerOf(agent.Entry{Agent: tool})
 	}
+	if d.o.Contain {
+		return d.runnerFor(RunnerContainer)
+	}
 	d.mu.Lock()
 	name := d.o.Runner
 	d.mu.Unlock()
@@ -291,7 +308,7 @@ func (d *Driver) adopt(e agent.Entry, a agent.Agent, sess agent.Session) *live {
 
 // newLive is a session with a process, not followed yet.
 func (d *Driver) newLive(e agent.Entry, a agent.Agent, sess agent.Session) *live {
-	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, kind: agent.ToolOf(e.Agent), sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), images: e.Images, prompts: map[string]agent.PromptParams{}, requests: map[string]*openRequest{}, setModes: map[string]string{}, retried: map[string]bool{},
+	l := &live{id: e.SessionID, other: agent.ToolOf(e.Agent) != agent.ClaudeCode, kind: agent.ToolOf(e.Agent), container: e.Container, sess: sess, agent: a, seq: e.Seq, posted: e.Seq, lineSeq: e.LineSeq, replayTo: e.LineSeq, gen: max(e.Gen, 1), images: e.Images, prompts: map[string]agent.PromptParams{}, requests: map[string]*openRequest{}, setModes: map[string]string{}, retried: map[string]bool{},
 		subs: map[string]wire.Subagent{}, gone: make(chan struct{}), mode: e.Mode, model: e.Model, status: "idle", since: d.o.Now(), active: d.o.Now()}
 	for _, id := range e.Prompts { // open when the station stopped; what the agent answered meanwhile comes with its lines
 		l.prompts[id], l.status = agent.PromptParams{}, "working"
@@ -426,7 +443,7 @@ func (d *Driver) recoverable(e agent.Entry) bool {
 	_, running := d.live[e.SessionID]
 	d.mu.Unlock()
 	// Claude Code's ACP ones are taken over once the adapter is ready
-	return !running && (e.Runner != RunnerACP || agent.ToolOf(e.Agent) != agent.ClaudeCode || !d.installing())
+	return !running && (e.Container != nil || e.Runner != RunnerACP || agent.ToolOf(e.Agent) != agent.ClaudeCode || !d.installing())
 }
 
 // reattach attaches to the session's process if the supervisor still holds it, or else resumes the session; a

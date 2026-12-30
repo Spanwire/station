@@ -3,12 +3,13 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/confined"
 	"github.com/Spanwire/station/station/internal/proc"
 )
 
@@ -63,7 +64,12 @@ func (s SessionFile) TmuxSession() string {
 // A missing or half-written file is an error; the caller reports the session's source as failed.
 func ReadSessionFile(dir string, pid int) (SessionFile, error) {
 	var s SessionFile
-	data, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(pid)+".json"))
+	f, err := confined.Open(filepath.Join(dir, strconv.Itoa(pid)+".json"))
+	if err != nil {
+		return s, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return s, err
 	}
@@ -91,4 +97,24 @@ func RunningAs(dir string, procs proc.Table, pid int) (s SessionFile, ok bool) {
 		}
 	}
 	return SessionFile{}, false
+}
+
+// RunningInContainer is the session file of the Claude Code a container of its own runs (ADR 0065), in dir, its
+// volume's SessionsDir. The container's process ids say nothing on the machine, so it is the program's (the ACP
+// adapter's) first Claude Code since the container started; one the session itself runs came later.
+func RunningInContainer(dir string, since time.Time) (s SessionFile, ok bool) {
+	for _, n := range confined.Glob(dir, "*.json") {
+		p, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(n), ".json"))
+		if err != nil {
+			continue
+		}
+		f, err := ReadSessionFile(dir, p)
+		if err != nil || f.SessionID == "" || !f.SDK() || f.StartedAt().Before(since) {
+			continue
+		}
+		if !ok || f.StartedAt().Before(s.StartedAt()) {
+			s, ok = f, true
+		}
+	}
+	return s, ok
 }

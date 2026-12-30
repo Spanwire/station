@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/Spanwire/station/station/internal/confined"
 )
 
 // TaskStart is a `bin/task start <repo> <slug>` the session or one of its subagents ran.
@@ -46,8 +47,7 @@ type scanned struct {
 // Starts lists the tasks started in the transcript at path and in its subagents' transcripts (<path without .jsonl>/subagents/*.jsonl).
 func (s *TaskScanner) Starts(path string) ([]TaskStart, error) {
 	paths := []string{path}
-	sub, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "*.jsonl"))
-	paths = append(paths, sub...)
+	paths = append(paths, confined.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents"), "*.jsonl")...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.files == nil {
@@ -82,7 +82,7 @@ func (s *TaskScanner) Forget(path string) {
 
 // scan reads the complete lines added since the last scan.
 func (st *scanned) scan(path string) error {
-	f, err := os.Open(path)
+	f, err := confined.Open(path)
 	if err != nil {
 		return err
 	}

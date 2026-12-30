@@ -8,6 +8,7 @@
 //	station status [--name <name>]
 //	station run [--name <name>] [--config <file>]
 //	station snapshot [--name <name>] [--config <file>] [--start-dir <dir>]
+//	station containers on | off | status [--name <name>] [--config <file>]
 //	station folder add [<path>] | remove <path> | list [--name <name>] [--config <file>]
 //	station list [--json]
 //	station version
@@ -115,6 +116,17 @@ const usage = `station connects this machine's Claude Code sessions to Spanwire.
         after it opened an image, and Spanwire offers none to send; --images says that the model and its
         server take images. Web search is off, because it sends the agent's words to an outside service;
         --web-search <id> (e.g. exa) names the provider it searches through
+  station containers on [--memory 8g] [--new-token] [--name <name>] [--config <file>]
+  station containers off [--name <name>] [--config <file>]
+  station containers status [--name <name>] [--config <file>]
+        run new driven sessions in containers of their own, with rootless Podman 5 or newer (Linux, and a station
+        that doesn't run as root), from the station's next start. on asks for the token of your own
+        claude setup-token (or reads it from CLAUDE_CODE_OAUTH_TOKEN), keeps it in the station's data folder, and builds
+        the sessions' image. A session works in its own clone of its folder's repository and sees none of this
+        machine's files; it can read that token. Results leave it through Git. It has no Remote Control, connectors or
+        plugins, and only Claude Code runs there. Removing the session destroys the container and everything in it;
+        when that holds work that is nowhere else, Spanwire asks first. When Podman can't start a container, no session
+        starts. After off, new sessions run on the machine again; those that began in a container stay in theirs
   station add <ssh host> [--name <name>] [--start-dir <folder>] [--root <folder>]… [--boundary connected|presence|local]
         [--url <spanwire url>] [--allow-http]
         add a station to another machine with your own ssh: it looks at the machine, shows what it will run there
@@ -176,6 +188,8 @@ func main() {
 		err = folderCmd(args, os.Stdout)
 	case "agent":
 		err = agentCmd(args, os.Stdout)
+	case "containers":
+		err = containersCmd(args, os.Stdin, os.Stdout)
 	case "list":
 		err = listCmd(args, os.Stdout)
 	case "check":
@@ -394,7 +408,7 @@ func keepBefore(cfg *config.Config, cfgPath string, newStart bool, out io.Writer
 		return nil
 	}
 	cfg.QwenCode, cfg.OpenCode, cfg.KeepPlugins, cfg.StopIdleAfterMinutes, cfg.Tasks = old.QwenCode, old.OpenCode, old.KeepPlugins, old.StopIdleAfterMinutes, old.Tasks
-	cfg.WakeOnLAN, cfg.WorkingCopies = old.WakeOnLAN, old.WorkingCopies
+	cfg.WakeOnLAN, cfg.WorkingCopies, cfg.Containers = old.WakeOnLAN, old.WorkingCopies, old.Containers
 	if len(cfg.Roots) > 0 {
 		return nil
 	}

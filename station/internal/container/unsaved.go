@@ -1,0 +1,95 @@
+package container
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/station/station/internal/wire"
+)
+
+// unsaved is what image/unsaved.js answers.
+type unsaved struct {
+	Dirty        int      `json:"dirty"`
+	Unpushed     int      `json:"unpushed"`
+	Stashes      int      `json:"stashes"`
+	Repositories []string `json:"repositories"`
+	Digest       string   `json:"digest"`
+}
+
+var digestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Unsaved says what would be lost with c's volume, nil for nothing. The check runs in a container over the volume, with
+// no network and no login, since Git runs what a repository's configuration names. A check that fails says so in place
+// of what would be lost: the person decides either way. The value to confirm with changes with the work.
+func (p *Podman) Unsaved(ctx context.Context, c agent.Container) *wire.RemoveRefused {
+	if _, err := p.podman(ctx, CallTimeout, nil, "volume", "exists", c.Name); err != nil {
+		var e *run.Error
+		if errors.As(err, &e) && strings.TrimSpace(e.Stderr) == "" { // it says no by its exit status alone
+			return nil
+		}
+		return unchecked(c, err)
+	}
+	out, err := p.podman(ctx, PrepareTimeout, nil, p.args(c.Name, nil, []string{"--network=none"}, "/opt/spanwire/unsaved.js")...)
+	if err != nil {
+		return unchecked(c, err)
+	}
+	var u unsaved
+	if err := json.Unmarshal(out, &u); err != nil || !digestRe.MatchString(u.Digest) || u.Dirty < 0 || u.Unpushed < 0 || u.Stashes < 0 {
+		return unchecked(c, errors.New("the check's answer can't be read"))
+	}
+	if u.Dirty+u.Unpushed+u.Stashes == 0 {
+		return nil
+	}
+	return &wire.RemoveRefused{Reason: u.reason(), DiscardUnpushed: u.Digest + "@" + c.Name, Unpushed: u.Unpushed, Dirty: u.Dirty}
+}
+
+// unchecked is the refusal for a volume nobody could look into.
+func unchecked(c agent.Container, err error) *wire.RemoveRefused {
+	why := agent.TruncateRunes(agent.Redact(run.Output(err)), 300)
+	sum := sha256.Sum256([]byte("unchecked " + c.Name))
+	return &wire.RemoveRefused{Reason: "The station couldn't check what this session has that is on no remote (" + why + "). Removing it deletes its container's files for good.",
+		DiscardUnpushed: hex.EncodeToString(sum[:]) + "@" + c.Name}
+}
+
+// reason says what would be lost, for the person.
+func (u unsaved) reason() string {
+	var parts []string
+	for _, n := range []struct {
+		n    int
+		what string
+	}{{u.Dirty, "uncommitted file"}, {u.Unpushed, "unpushed commit"}, {u.Stashes, "stashed change"}} {
+		switch {
+		case n.n == 1:
+			parts = append(parts, "1 "+n.what)
+		case n.n > 1:
+			parts = append(parts, fmt.Sprintf("%d %ss", n.n, n.what))
+		}
+	}
+	where := ""
+	if n := len(u.Repositories); n > 0 {
+		names := u.Repositories[:min(n, 3)]
+		for i, name := range names {
+			names[i] = agent.TruncateRunes(strings.Map(printable, name), 60)
+		}
+		where = " in " + strings.Join(names, ", ")
+		if n > 3 {
+			where += fmt.Sprintf(" and %d more", n-3)
+		}
+	}
+	return "This session has " + strings.Join(parts, ", ") + where + ". They exist nowhere else: removing it deletes them for good."
+}
+
+func printable(r rune) rune {
+	if r < ' ' || r == 0x7f {
+		return -1
+	}
+	return r
+}

@@ -9,11 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/clones"
+	"github.com/Spanwire/station/station/internal/confined"
 	"github.com/Spanwire/station/station/internal/proc"
 	"github.com/Spanwire/station/station/internal/room"
 	"github.com/Spanwire/station/station/internal/run"
@@ -68,6 +71,18 @@ type Copies interface {
 type DrivenSource interface {
 	Sessions(ctx context.Context) []wire.Session
 	Station() *wire.DrivenStation
+}
+
+// containers says where a driven session runs that runs in a container (ADR 0065), nil on the machine. The driver has it.
+type containers interface {
+	Container(sessionID string) *agent.Container
+}
+
+func (b *Builder) containerOf(sessionID string) *agent.Container {
+	if c, ok := b.Driven.(containers); ok {
+		return c.Container(sessionID)
+	}
+	return nil
 }
 
 type cachedTranscript struct {
@@ -204,8 +219,13 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 			Clones:       found,
 		})
 	}
+	contained := map[string]bool{}
 	for _, d := range driven {
-		paths[d.SessionID] = claude.FindTranscript(b.Claude.ConfigDir, d.Cwd, d.SessionID)
+		if b.containerOf(d.SessionID) != nil {
+			contained[d.SessionID] = true
+		} else {
+			paths[d.SessionID] = claude.FindTranscript(b.Claude.ConfigDir, d.Cwd, d.SessionID)
+		}
 		sessions = append(sessions, b.drivenSession(ctx, d, procs, procsErr, seen, now, doneAfter, fail))
 	}
 	for path := range b.transcripts {
@@ -219,7 +239,8 @@ func (b *Builder) Build(ctx context.Context, fresh bool) wire.Snapshot {
 		for id, path := range paths {
 			b.Copies.Note(id, b.tasks.GitCalls(path))
 		}
-		b.Copies.Saw(sessions, b.agentsErr == nil && procsErr == nil)
+		onMachine := slices.DeleteFunc(slices.Clone(sessions), func(s wire.Session) bool { return contained[s.SessionID] }) // the others' copies are in their volumes
+		b.Copies.Saw(onMachine, b.agentsErr == nil && procsErr == nil)
 		station.CleanUp = b.Copies.Report()
 	}
 
@@ -338,7 +359,13 @@ func ofDriven(a claude.Agent, driven []wire.Session, procs proc.Table) bool {
 func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.Table, procsErr error, seen map[string]cachedTranscript,
 	now time.Time, doneAfter time.Duration, fail func(string, error)) wire.Session {
 	var missing []string
-	path := claude.FindTranscript(b.Claude.ConfigDir, s.Cwd, s.SessionID)
+	box := b.containerOf(s.SessionID)
+	path := ""
+	if box != nil {
+		path = claude.TranscriptPath(box.ClaudeDir(), agent.ContainerProject, s.SessionID)
+	} else {
+		path = claude.FindTranscript(b.Claude.ConfigDir, s.Cwd, s.SessionID)
+	}
 	tr, err := b.transcript(path, seen)
 	if errors.Is(err, os.ErrNotExist) {
 		tr, err = claude.Transcript{}, nil
@@ -358,7 +385,7 @@ func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.
 		}
 		s.Title = wire.Str(b.tasks.Title(path))
 	}
-	if procsErr == nil && s.Pid > 0 {
+	if procsErr == nil && s.Pid > 0 && box == nil { // its paths mean nothing on the machine
 		found, _ := b.Clones.Find(ctx, clones.SessionRef{Pid: s.Pid, Cwd: s.Cwd, Started: started, Procs: procs})
 		if found != nil {
 			s.Clones = found
@@ -369,7 +396,7 @@ func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.
 	if err == nil {
 		trp = &tr
 		if procsErr == nil && s.Pid > 0 {
-			if sf, ok := claude.RunningAs(claude.SessionsDir(b.Claude.ConfigDir), procs, s.Pid); ok {
+			if sf, ok := b.runningAs(box, procs, s.Pid); ok {
 				jobs = b.tasks.Jobs(path, sf.StartedAt(), now)
 				// Claude Code goes on by itself once its background work ended: no prompt runs, only its file says so (#196).
 				if s.Status == "idle" && sf.Status == "busy" {
@@ -380,6 +407,14 @@ func (b *Builder) drivenSession(ctx context.Context, s wire.Session, procs proc.
 	}
 	s.State, s.StateReason = drivenState(s, trp, jobs, missing, now, doneAfter)
 	return s
+}
+
+// runningAs is the session file of a driven session's Claude Code, on the machine or in its container.
+func (b *Builder) runningAs(box *agent.Container, procs proc.Table, pid int) (claude.SessionFile, bool) {
+	if box != nil {
+		return claude.RunningInContainer(claude.SessionsDir(box.ClaudeDir()), box.Started)
+	}
+	return claude.RunningAs(claude.SessionsDir(b.Claude.ConfigDir), procs, pid)
 }
 
 // retryNeedsPersonAt is the attempt at which a session whose agent retries the model request needs its person, as a
@@ -415,7 +450,7 @@ func drivenState(s wire.Session, tr *claude.Transcript, jobs []claude.Job, missi
 
 // transcript reads a transcript again only when its size or modification time changed.
 func (b *Builder) transcript(path string, seen map[string]cachedTranscript) (claude.Transcript, error) {
-	info, err := os.Stat(path)
+	info, err := confined.Stat(path)
 	if err != nil {
 		return claude.Transcript{}, err
 	}

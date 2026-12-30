@@ -49,6 +49,9 @@ func (d *Driver) SetRemoteControl(ctx context.Context, a wire.RemoteControlParam
 	if e, _ := d.entry(a.SessionID); a.RemoteControl && agent.ToolOf(e.Agent) != agent.ClaudeCode {
 		return wire.RemoteControlResult{}, fmt.Errorf("%w: Remote Control is Claude Code's; this session runs %s", agent.ErrRefused, e.Agent)
 	}
+	if e, _ := d.entry(a.SessionID); a.RemoteControl && e.Container != nil {
+		return wire.RemoteControlResult{}, errContainedRemote
+	}
 	if err := d.checkRemoteControl(ctx, a.RemoteControl); err != nil {
 		return wire.RemoteControlResult{}, err
 	}

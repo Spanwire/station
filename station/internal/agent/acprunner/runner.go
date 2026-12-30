@@ -53,6 +53,9 @@ type Config struct {
 	// GitEnv, when set, adds to a session's environment what lets git in it ask the station for the task's repository
 	// token (ADR 0059), by the key its process has; nil for an agent that can't carry one.
 	GitEnv func(key string, env []string) ([]string, error)
+	// Contain, on a runner whose sessions run in containers (ADR 0065), gives the program and environment that run the
+	// command with env in the session's container; Command and Env are then the container's. Nil: on the machine.
+	Contain func(c agent.Container, command, env []string) (argv, environ []string, err error)
 }
 
 // Relayed is a session's place in the relay: Bind names its session once the adapter gave the id, so what it holds
@@ -155,8 +158,14 @@ func (r *runner) env(ctx context.Context, d delivery, task bool) []string {
 }
 
 // check refuses what a start or resume must not do, before anything is spawned.
-func (r *runner) check(folder, mode string, mcp *wire.SessionMCP) (string, error) {
-	dir, err := agent.CheckFolder(folder, agent.RootsNow(r.cfg.LiveRoots, r.cfg.Roots))
+func (r *runner) check(folder string, c *agent.Container, mode string, mcp *wire.SessionMCP) (string, error) {
+	dir, err := agent.ContainerProject, error(nil)
+	switch {
+	case (c != nil) != (r.cfg.Contain != nil):
+		return "", errors.New("a session runs where it began: in its container or on the machine")
+	case c == nil:
+		dir, err = agent.CheckFolder(folder, agent.RootsNow(r.cfg.LiveRoots, r.cfg.Roots))
+	}
 	if err != nil {
 		return "", err
 	}
@@ -181,13 +190,13 @@ func mode(m string) string {
 
 func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session, error) {
 	spec.Mode = mode(spec.Mode)
-	dir, err := r.check(spec.Folder, spec.Mode, spec.MCP)
+	dir, err := r.check(spec.Folder, spec.Container, spec.Mode, spec.MCP)
 	if err != nil {
 		return nil, err
 	}
 	d := r.deliveryFor(ctx, spec.MCP)
 	servers, rel := r.servers(spec.AgentName, spec.MCP, &d)
-	return r.launch(ctx, "new-"+randomHex(8), "", dir, r.env(ctx, d, spec.Task), rel, func(s *session) error {
+	return r.launch(ctx, "new-"+randomHex(8), "", dir, spec.Container, r.env(ctx, d, spec.Task), rel, func(s *session) error {
 		var res struct {
 			SessionID     string         `json:"sessionId"`
 			Modes         *modeState     `json:"modes"`
@@ -213,7 +222,7 @@ func (r *runner) Start(ctx context.Context, spec agent.StartSpec) (agent.Session
 // launch starts the adapter under key, initializes it and opens the session with handshake; a session that fails
 // to open is closed again. rel is bound to the session's id once it opened, and released once the session has ended,
 // or failed to start.
-func (r *runner) launch(ctx context.Context, key, id, dir string, env []string, rel Relayed, handshake func(*session) error) (agent.Session, error) {
+func (r *runner) launch(ctx context.Context, key, id, dir string, c *agent.Container, env []string, rel Relayed, handshake func(*session) error) (agent.Session, error) {
 	if r.cfg.GitEnv != nil {
 		var err error
 		if env, err = r.cfg.GitEnv(key, env); err != nil {
@@ -221,7 +230,16 @@ func (r *runner) launch(ctx context.Context, key, id, dir string, env []string, 
 			return nil, err
 		}
 	}
-	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: r.cfg.Command, Dir: dir, Env: env})
+	argv := r.cfg.Command
+	if c != nil {
+		var err error
+		if argv, env, err = r.cfg.Contain(*c, argv, env); err != nil {
+			rel.release()
+			return nil, err
+		}
+		dir = "/" // dir is the container's
+	}
+	proc, err := r.sp.Spawn(ctx, agent.ProcSpec{Key: key, Argv: argv, Dir: dir, Env: env})
 	if err != nil {
 		rel.release()
 		return nil, err
@@ -244,13 +262,13 @@ func (r *runner) Resume(ctx context.Context, spec agent.ResumeSpec) (agent.Sessi
 	if !agent.ValidSessionID(spec.SessionID) || (spec.AgentSessionID != "" && !agent.ValidAgentSessionID(spec.AgentSessionID)) {
 		return nil, fmt.Errorf("%q is not a session id", spec.SessionID)
 	}
-	dir, err := r.check(spec.Folder, spec.Mode, spec.MCP)
+	dir, err := r.check(spec.Folder, spec.Container, spec.Mode, spec.MCP)
 	if err != nil {
 		return nil, err
 	}
 	d := r.deliveryFor(ctx, spec.MCP)
 	servers, rel := r.servers(spec.AgentName, spec.MCP, &d)
-	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, r.env(ctx, d, spec.Task), rel, func(s *session) error {
+	return r.launch(ctx, spec.SessionID, spec.SessionID, dir, spec.Container, r.env(ctx, d, spec.Task), rel, func(s *session) error {
 		var res struct {
 			Modes         *modeState     `json:"modes"`
 			ConfigOptions []configOption `json:"configOptions"`
