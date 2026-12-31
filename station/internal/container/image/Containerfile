@@ -1,6 +1,6 @@
 # The image a driven session's container runs (ADR 0065): Claude Code, its ACP adapter and Git. The station builds it
 # with rootless Podman and tags it with a digest of this folder, so a change here is a new image.
-FROM docker.io/library/node:22-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298
+FROM docker.io/library/node:25-trixie-slim@sha256:aabbe39553d15ede8a97cc60c9e1a97034ff772afcf696ea42b94e7f5f2ec71b
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl file git jq less make patch procps python3 unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
