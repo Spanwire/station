@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The settings Spanwire configures with the settings command (ADR 0012) live within the limits the machine's
@@ -175,9 +175,9 @@ func settled(cur wire.StationSettings, a wire.SettingsArgs, lim wire.StationSett
 		}
 	}
 	add(setFlag(&next.AllowSlashCommands, a.AllowSlashCommands, lim.AllowSlashCommands,
-		"allowSlashCommands: the machine's owner turned slash commands off on this station (station install --no-slash-commands)"))
+		"allowSlashCommands: the machine's owner turned slash commands off on this station (spanwire install --no-slash-commands)"))
 	add(setFlag(&next.AllowBypass, a.AllowBypass, lim.AllowBypass,
-		"allowBypass: the machine's owner does not allow "+agent.BypassMode+" on this station (station install --allow-bypass)"))
+		"allowBypass: the machine's owner does not allow "+agent.BypassMode+" on this station (spanwire install --allow-bypass)"))
 	add(setRoots(&next, a.Roots, lim.Roots))
 	add(setDefaultMode(&next, a.DefaultMode))
 	add(setIdle(&next, a.StopIdleAfterMinutes))
@@ -304,7 +304,7 @@ func (d *Driver) saveSettings(s wire.StationSettings) error {
 }
 
 // SetRoots changes the machine owner's roots while the station runs: the person added or removed a folder on the
-// machine (station folder add, ADR 0025). A folder new to the roots is added to Spanwire's settings too, which may
+// machine (spanwire folder add, ADR 0025). A folder new to the roots is added to Spanwire's settings too, which may
 // have narrowed them: adding it on the machine is the person's say that sessions may start there. A folder gone
 // from them leaves the settings as well (within). New starts hold to them at once; running sessions go on.
 func (d *Driver) SetRoots(roots []string) {

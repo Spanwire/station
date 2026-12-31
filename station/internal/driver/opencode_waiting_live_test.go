@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // slowModel is a model server that answers every request with "ok", slowly, and keeps the requests. The test needs no
@@ -66,8 +66,8 @@ func TestLiveOpenCodeWaiting(t *testing.T) {
 	model := &slowModel{}
 	srv := httptest.NewServer(model)
 	defer srv.Close()
-	t.Setenv("STATION_LIVE_QWEN_URL", srv.URL+"/v1")
-	t.Setenv("STATION_LIVE_QWEN_MODEL", "slow")
+	t.Setenv("SPANWIRE_LIVE_QWEN_URL", srv.URL+"/v1")
+	t.Setenv("SPANWIRE_LIVE_QWEN_MODEL", "slow")
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	mcp := newFakeMCP()
 	defer mcp.close()

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="

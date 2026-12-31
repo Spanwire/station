@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/appstop"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/appstop"
 )
 
 // endsSession reports whether the message is a request to prompt the session id with only /exit, /quit or /stop.

@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 func startIn(d *Driver, folder string) (wire.StartResult, error) {
@@ -36,11 +36,11 @@ func TestStartOutsideNamesFolderAdd(t *testing.T) {
 	f := setup(t, fakeagent.Script{}, false)
 	other := newFolder(t)
 	_, err := startIn(f.d, other)
-	if !errors.Is(err, agent.ErrOutside) || !strings.Contains(err.Error(), "Only the person at this machine can allow it, there, with `station folder add '"+other+"'`, which asks them to confirm") {
+	if !errors.Is(err, agent.ErrOutside) || !strings.Contains(err.Error(), "Only the person at this machine can allow it, there, with `spanwire folder add '"+other+"'`, which asks them to confirm") {
 		t.Fatalf("refusal %v", err)
 	}
-	g := setup(t, fakeagent.Script{}, false, func(o *Options) { o.AddFolder = "station folder add --name work" })
-	if _, err := startIn(g.d, other); err == nil || !strings.Contains(err.Error(), "`station folder add --name work '"+other+"'`") {
+	g := setup(t, fakeagent.Script{}, false, func(o *Options) { o.AddFolder = "spanwire folder add --name work" })
+	if _, err := startIn(g.d, other); err == nil || !strings.Contains(err.Error(), "`spanwire folder add --name work '"+other+"'`") {
 		t.Fatalf("named station's refusal %v", err)
 	}
 }
@@ -119,7 +119,7 @@ func TestOutsideFolderApproval(t *testing.T) {
 	}{
 		{"yes", answer{ok: true}, true, ""},
 		{"no", answer{}, false, "refused a session in"},
-		{"nobody", answer{err: errors.New("nobody can approve it now")}, false, "station folder add"},
+		{"nobody", answer{err: errors.New("nobody can approve it now")}, false, "spanwire folder add"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			other := newFolder(t)
@@ -207,7 +207,7 @@ func TestStartWithoutFolders(t *testing.T) {
 	f := setup(t, fakeagent.Script{}, false)
 	f.d.SetRoots(nil)
 	_, err := f.d.Start(context.Background(), wire.StartArgs{Prompt: "hi", Name: "x", DrivenStart: &wire.DrivenStart{Driven: true}})
-	if !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), "no approved folders") || !strings.Contains(err.Error(), "station folder add") {
+	if !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), "no approved folders") || !strings.Contains(err.Error(), "spanwire folder add") {
 		t.Fatalf("%v", err)
 	}
 }

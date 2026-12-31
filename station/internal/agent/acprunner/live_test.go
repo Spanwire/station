@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/run"
 )
 
 // TestLiveAdapter starts the real adapter with the real Claude Code and one short prompt. It costs model usage and
@@ -22,7 +22,7 @@ import (
 //
 //	go test -c -tags live -o /tmp/live ./internal/agent/acprunner && /tmp/live -test.run Live -test.v
 //
-// STATION_LIVE_ADAPTER_DIR reuses an adapter install; STATION_LIVE_LOG writes every message to a file.
+// SPANWIRE_LIVE_ADAPTER_DIR reuses an adapter install; SPANWIRE_LIVE_LOG writes every message to a file.
 func TestLiveAdapter(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -32,7 +32,7 @@ func TestLiveAdapter(t *testing.T) {
 	if err != nil {
 		t.Skip("no claude")
 	}
-	dir := os.Getenv("STATION_LIVE_ADAPTER_DIR")
+	dir := os.Getenv("SPANWIRE_LIVE_ADAPTER_DIR")
 	if dir == "" {
 		dir = t.TempDir()
 	}
@@ -50,7 +50,7 @@ func TestLiveAdapter(t *testing.T) {
 	}
 	defer s.Close(context.Background())
 	var log *os.File
-	if p := os.Getenv("STATION_LIVE_LOG"); p != "" {
+	if p := os.Getenv("SPANWIRE_LIVE_LOG"); p != "" {
 		log, _ = os.Create(filepath.Clean(p))
 		defer log.Close()
 	}

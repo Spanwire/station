@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // SetQwenCode sets Qwen Code in the configuration file at path, or removes it with nil (ADR 0035), changing no other

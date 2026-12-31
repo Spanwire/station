@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/run/runtest"
-	"github.com/Spanwire/station/station/internal/tmux"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/tmux"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 func write(t *testing.T, path, data string) {

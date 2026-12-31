@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // checkRemoteControl refuses Remote Control for a new driven session when this machine's Claude Code is older than

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run"
 )
 
 // Reply is what a faked command returns.

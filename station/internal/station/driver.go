@@ -9,24 +9,24 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/acprunner"
-	"github.com/Spanwire/station/station/internal/agent/record"
-	"github.com/Spanwire/station/station/internal/agent/streamjson"
-	"github.com/Spanwire/station/station/internal/agent/waiting"
-	"github.com/Spanwire/station/station/internal/approval"
-	"github.com/Spanwire/station/station/internal/appstop"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/connectors"
-	"github.com/Spanwire/station/station/internal/container"
-	"github.com/Spanwire/station/station/internal/driver"
-	"github.com/Spanwire/station/station/internal/gitcred"
-	"github.com/Spanwire/station/station/internal/hub"
-	"github.com/Spanwire/station/station/internal/proc"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/supervisor"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/acprunner"
+	"github.com/Spanwire/cli/station/internal/agent/record"
+	"github.com/Spanwire/cli/station/internal/agent/streamjson"
+	"github.com/Spanwire/cli/station/internal/agent/waiting"
+	"github.com/Spanwire/cli/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/appstop"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/connectors"
+	"github.com/Spanwire/cli/station/internal/container"
+	"github.com/Spanwire/cli/station/internal/driver"
+	"github.com/Spanwire/cli/station/internal/gitcred"
+	"github.com/Spanwire/cli/station/internal/hub"
+	"github.com/Spanwire/cli/station/internal/proc"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/supervisor"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // SocketPath is where the supervisor of the station's driven sessions answers.
@@ -126,7 +126,7 @@ func gitCredentials(ctx context.Context, cfg config.Config, log *slog.Logger) *g
 		return nil
 	}
 	// the handles' key comes from the station's token, so they hold over a restart and nobody without it can work one out
-	key := sha256.Sum256([]byte("spanwire station git-credential\x00" + cfg.Token))
+	key := sha256.Sum256([]byte("spanwire git-credential\x00" + cfg.Token))
 	s := gitcred.New(key[:], cfg.DataDir, exe)
 	s.Log = log
 	s.Clear()
@@ -148,7 +148,7 @@ func gitCredentials(ctx context.Context, cfg config.Config, log *slog.Logger) *g
 // runnerConfig is how driven sessions' processes run, and the folder the app-stop hook leaves its marks in ("" when
 // the hook can't be installed).
 func runnerConfig(ctx context.Context, cfg config.Config, version string, roots *agent.Roots, ap approval.Approver, log *slog.Logger) (driver.RunnerConfig, string) {
-	env := append([]string{config.SessionEnv + "=1"}, cfg.ClaudeEnv()...) // every session's: station folder add refuses there
+	env := append([]string{config.SessionEnv + "=1"}, cfg.ClaudeEnv()...) // every session's: spanwire folder add refuses there
 	if cfg.Path != "" {
 		env = append(env, "PATH="+cfg.Path)
 	}
@@ -191,8 +191,8 @@ func runnerConfig(ctx context.Context, cfg config.Config, version string, roots 
 // Qwen Code from the configuration and checks that it runs and is new enough (driver.CheckQwen, ADR 0035). It writes
 // nothing: systemSettings is the station's own settings file, which only the station writes (driver.WriteQwenSettings)
 // and passes here so that the check reads the station's settings and not the person's; a person's own command, such
-// as `station agent list`, passes "" and writes nothing (Spanwire #101).
-// The station logs a reason it does not offer one, and `station agent list` shows the same.
+// as `spanwire agent list`, passes "" and writes nothing (Spanwire #101).
+// The station logs a reason it does not offer one, and `spanwire agent list` shows the same.
 func OfferQwen(ctx context.Context, cfg config.Config, q config.QwenCode, systemSettings string, r run.Runner) (*driver.Qwen, error) {
 	qc := &driver.Qwen{Command: q.Command, BaseURL: q.BaseURL, Model: q.Model, APIKey: q.APIKey, Env: otherAgentEnv(cfg), SystemSettings: systemSettings}
 	if err := driver.CheckQwen(ctx, r, *qc); err != nil {
@@ -269,7 +269,7 @@ func spawner(ctx context.Context, cfg config.Config, log *slog.Logger) agent.Spa
 		log.Info("driven sessions are held by the supervisor", "socket", socket)
 	} else {
 		log.Warn("no supervisor answers yet; driven sessions started before it does end when the station stops", "socket", socket,
-			"fix", "station status shows whether the service spanwire-station-sessions runs; station install again installs it (the token from the config with --token -)")
+			"fix", "spanwire status shows whether the service spanwire-sessions runs; spanwire install again installs it (the token from the config with --token -)")
 	}
 	return supervisor.OrDirect(socket, log)
 }

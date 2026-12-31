@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // TakeOver goes on with a terminal session as a driven one (protocol 5, ADR 0014). It holds the take-over to the

@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // A session's locks: the repositories its git reaches only with a task's token, from its first token until Spanwire

@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/actions"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/actions"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // fixture reads a frame of Spanwire's local-door wire, as one line.

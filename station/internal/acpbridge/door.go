@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Doors are this machine's stations' local doors (station ADR 0017): which there are, and a connection to one.

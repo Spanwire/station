@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/config"
 )
 
 // defaultHTTP follows no redirect: the token goes only to the URL the station was installed with,

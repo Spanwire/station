@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // wake_peer hands exactly the MAC address and the broadcast address on, beside any other command and without a snapshot.

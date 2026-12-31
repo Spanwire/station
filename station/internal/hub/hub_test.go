@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 const token = "sta_secret_token_value"

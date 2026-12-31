@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
 )
 
 // An image goes to Claude Code as its own image block, beside the text.

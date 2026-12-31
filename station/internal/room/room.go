@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 const (

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/renew"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/renew"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // closing closes the gate in the background and says when it closed.

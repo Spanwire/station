@@ -8,9 +8,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
 )
 
 // imagePrompt is a prompt of a text and an image whose data is n letters long.

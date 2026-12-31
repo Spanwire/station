@@ -2,7 +2,7 @@ package wire
 
 import "fmt"
 
-// Pairing (Spanwire #398, Spanwire ADR 0080) is how `station install` without STATION_TOKEN gets its token, in the
+// Pairing (Spanwire #398, Spanwire ADR 0080) is how `spanwire install` without SPANWIRE_STATION_TOKEN gets its token, in the
 // shape of OAuth's device authorization grant (RFC 8628). They are the only requests the wire serves without a
 // token: they carry ProtocolHeader, and neither Authorization nor BoundaryHeader.
 const (

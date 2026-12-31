@@ -3,7 +3,7 @@ package streamjson
 import (
 	"encoding/json"
 
-	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/acp"
 )
 
 // attachment is what Claude Code adds to a transcript beside the messages. A queued_command is a prompt that came while

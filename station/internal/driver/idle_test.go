@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // clock is a fake Now that moves only when told.

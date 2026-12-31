@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/copies"
-	"github.com/Spanwire/station/station/internal/driver"
-	"github.com/Spanwire/station/station/internal/hub"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/copies"
+	"github.com/Spanwire/cli/station/internal/driver"
+	"github.com/Spanwire/cli/station/internal/hub"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 const stopped = "d1228030-0bba-43b2-b263-4ed5e947cc88"

@@ -21,9 +21,9 @@ func TestExec_PassesArgumentsUnchanged(t *testing.T) {
 }
 
 func TestExec_AddsEnv(t *testing.T) {
-	t.Setenv("STATION_TEST_KEEP", "kept")
-	t.Setenv("STATION_TEST_SET", "old")
-	out, err := Exec{}.Run(context.Background(), Cmd{Name: "sh", Args: []string{"-c", `printf '%s %s' "$STATION_TEST_KEEP" "$STATION_TEST_SET"`}, Env: []string{"STATION_TEST_SET=new"}})
+	t.Setenv("SPANWIRE_TEST_KEEP", "kept")
+	t.Setenv("SPANWIRE_TEST_SET", "old")
+	out, err := Exec{}.Run(context.Background(), Cmd{Name: "sh", Args: []string{"-c", `printf '%s %s' "$SPANWIRE_TEST_KEEP" "$SPANWIRE_TEST_SET"`}, Env: []string{"SPANWIRE_TEST_SET=new"}})
 	if err != nil {
 		t.Fatal(err)
 	}

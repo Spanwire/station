@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // update takes no argument at all: no version, address, name or command can come with it (#112).

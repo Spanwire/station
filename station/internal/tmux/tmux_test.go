@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/proc"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/run/runtest"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/proc"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Real shape from this machine: three sessions with Claude, one idle shell; plus a shell running a playbook and a split session.

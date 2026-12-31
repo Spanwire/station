@@ -17,20 +17,20 @@ shopt -s nullglob
 packages=("$debs"/*.deb)
 [ ${#packages[@]} -gt 0 ] || { echo "no .deb files in $debs" >&2; exit 1; }
 
-pool=$repo/pool/$component/s/spanwire-station
+pool=$repo/pool/$component/s/spanwire
 mkdir -p "$pool"
 cp "${packages[@]}" "$pool/"
 
 # Prune: every version but the newest $keep leaves pool/ for all architectures, before the index is made from it.
 versions=()
-for deb in "$pool"/spanwire-station_*.deb; do
-  name=${deb##*/spanwire-station_}
+for deb in "$pool"/spanwire_*.deb; do
+  name=${deb##*/spanwire_}
   versions+=("${name%_*.deb}")
 done
 mapfile -t old < <(printf '%s\n' "${versions[@]}" | sort -uV | head -n -"$keep")
 for version in "${old[@]}"; do
-  echo "pruning spanwire-station $version"
-  rm -f "$pool/spanwire-station_${version}_"*.deb
+  echo "pruning spanwire $version"
+  rm -f "$pool/spanwire_${version}_"*.deb
 done
 
 cd "$repo"

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run/runtest"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 const secret = "sk-ant-oat01-secret"
@@ -50,11 +50,11 @@ func TestReadSendsTheTokenOnlyToAnthropicAndReturnsTheNumbers(t *testing.T) {
 	dir := t.TempDir()
 	credentials(t, dir, secret)
 	s, got := anthropic(t, 200, answer)
-	u, err := Reader{ConfigDir: dir, URL: s.URL, UserAgent: "spanwire-station/test", Now: func() time.Time { return at }}.Read(context.Background())
+	u, err := Reader{ConfigDir: dir, URL: s.URL, UserAgent: "spanwire/test", Now: func() time.Time { return at }}.Read(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Get("Authorization") != "Bearer "+secret || got.Get("anthropic-beta") != Beta || got.Get("User-Agent") != "spanwire-station/test" {
+	if got.Get("Authorization") != "Bearer "+secret || got.Get("anthropic-beta") != Beta || got.Get("User-Agent") != "spanwire/test" {
 		t.Fatalf("headers %v", got)
 	}
 	five, seven := "2026-12-05T12:00:00.123Z", "2026-12-09T08:00:00.000Z"

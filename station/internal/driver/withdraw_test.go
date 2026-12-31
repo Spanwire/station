@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/agent/streamjson"
-	"github.com/Spanwire/station/station/internal/supervisor"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/agent/streamjson"
+	"github.com/Spanwire/cli/station/internal/supervisor"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // An ask answered outside Spanwire — the tool's result coming back, or Claude Code cancelling the request — is

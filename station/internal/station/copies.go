@@ -4,11 +4,11 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/copies"
-	"github.com/Spanwire/station/station/internal/driver"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/copies"
+	"github.com/Spanwire/cli/station/internal/driver"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // keepCopies follows the working copies the sessions make and clears away what finished ones leave, as Spanwire's

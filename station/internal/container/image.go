@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run"
 )
 
 // BuildTimeout bounds building the image: it downloads about 300 MB.

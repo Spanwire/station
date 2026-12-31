@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
 )
 
 // count is how often the agents' processes got a line that holds text.

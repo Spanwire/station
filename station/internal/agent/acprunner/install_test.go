@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
 )
 
 func TestEnsureSkipsInstalledVersion(t *testing.T) {

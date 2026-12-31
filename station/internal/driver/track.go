@@ -5,10 +5,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/speed"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/speed"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // track keeps what the snapshot says about the session up to date. With d.mu held.

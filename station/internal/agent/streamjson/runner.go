@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/connectors"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/connectors"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Config is how the runner starts Claude Code.
@@ -19,7 +19,7 @@ type Config struct {
 	Claude string   // the claude command
 	Env    []string // more environment: CLAUDE_CONFIG_DIR, PATH
 	Roots  []string
-	// LiveRoots, when set, are the roots as they hold now (station folder add, ADR 0025), in place of Roots.
+	// LiveRoots, when set, are the roots as they hold now (spanwire folder add, ADR 0025), in place of Roots.
 	LiveRoots   *agent.Roots
 	AllowBypass bool
 	Settings    map[string]any // Claude Code settings every session gets on top of its own (--settings; ADR 0022)

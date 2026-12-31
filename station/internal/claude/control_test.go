@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
 )
 
 const sid = "c35300f3-125f-4105-93de-be286ed3e26d"

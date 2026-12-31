@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Spanwire/station/station/internal/folders"
+	"github.com/Spanwire/cli/station/internal/folders"
 )
 
 // ErrNotFolder and ErrOutside say why CheckFolder refused a folder that exists: it is a file, or it lies outside
@@ -74,7 +74,7 @@ func ResolveFolders(list []string) []string {
 	return out
 }
 
-// Roots are the station's folders as they hold now: the person adds and removes them on the machine (station folder
+// Roots are the station's folders as they hold now: the person adds and removes them on the machine (spanwire folder
 // add, ADR 0025) while the station runs. Safe for concurrent use.
 type Roots struct {
 	mu   sync.RWMutex

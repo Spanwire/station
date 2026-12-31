@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
-// The test binary is git's helper too: run as `<test> git-credential get`, it is `station git-credential get`.
+// The test binary is git's helper too: run as `<test> git-credential get`, it is `spanwire git-credential get`.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "git-credential" {
 		if len(os.Args) > 2 && os.Args[2] == "get" {

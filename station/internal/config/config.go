@@ -13,8 +13,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Config is the station's configuration file.
@@ -64,7 +64,7 @@ type Config struct {
 	// selection "none" (ADR 0020).
 	KeepPlugins []string `json:"keepPlugins,omitempty"`
 	// QwenCode, when set, offers Qwen Code as a second agent for driven sessions (ADR 0035). Set on this machine
-	// only (station agent qwen-code): no command from Spanwire sets or changes it,
+	// only (spanwire agent qwen-code): no command from Spanwire sets or changes it,
 	// since whoever sets the model server's address decides where the sessions' code is sent (V13).
 	QwenCode *QwenCode `json:"qwenCode,omitempty"`
 	// OpenCode, when set, offers OpenCode for driven sessions (ADR 0036), on this machine only, as QwenCode.
@@ -200,22 +200,22 @@ func (c Config) Redacted() Config {
 	return c
 }
 
-// SessionEnv is set in the environment of every session a station starts: station folder add refuses to run there
+// SessionEnv is set in the environment of every session a station starts: spanwire folder add refuses to run there
 // (ADR 0025). Defence in depth only, since a session can unset it.
 const SessionEnv = "SPANWIRE_STATION_SESSION"
 
 // DefaultDoneAfterMinutes is how long a session must be idle, with nothing open, to be done.
 const DefaultDoneAfterMinutes = 120
 
-// DefaultPath is /etc/spanwire-station/config.json for root, ~/.config/spanwire-station/config.json for anyone else.
+// DefaultPath is /etc/spanwire/config.json for root, ~/.config/spanwire/config.json for anyone else.
 func DefaultPath(root bool, home string) string { return PathFor(root, home, "") }
 
 // PathFor is the configuration file of the instance name: DefaultPath for the default instance (""),
 // <name>.json next to it for a named one.
 func PathFor(root bool, home, name string) string {
-	dir := filepath.Join(home, ".config", "spanwire-station")
+	dir := filepath.Join(home, ".config", "spanwire")
 	if root {
-		dir = "/etc/spanwire-station"
+		dir = "/etc/spanwire"
 	}
 	if name == "" {
 		return filepath.Join(dir, "config.json")
@@ -419,12 +419,12 @@ func LookPathIn(name, path string) string {
 	return ""
 }
 
-// DataDirFor is where a station keeps what it writes itself: /var/lib/spanwire-station[/<name>] as root,
-// ~/.local/share/spanwire-station[/<name>] otherwise.
+// DataDirFor is where a station keeps what it writes itself: /var/lib/spanwire[/<name>] as root,
+// ~/.local/share/spanwire[/<name>] otherwise.
 func DataDirFor(root bool, home, name string) string {
-	dir := filepath.Join(home, ".local", "share", "spanwire-station")
+	dir := filepath.Join(home, ".local", "share", "spanwire")
 	if root {
-		dir = "/var/lib/spanwire-station"
+		dir = "/var/lib/spanwire"
 	}
 	if name != "" {
 		dir = filepath.Join(dir, name)

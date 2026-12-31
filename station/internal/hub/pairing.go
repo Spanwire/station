@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // LimitedError is Spanwire answering 429: it takes no more pairings from here for now. RetryAfter is how long it
@@ -77,7 +77,7 @@ func (c *Client) pairing(ctx context.Context, path string, body, v any) error {
 		return err
 	}
 	req.Header.Set(wire.ProtocolHeader, strconv.Itoa(wire.Protocol))
-	req.Header.Set("User-Agent", "spanwire-station/"+c.Version)
+	req.Header.Set("User-Agent", "spanwire/"+c.Version)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.httpClient().Do(req)
 	if err != nil {

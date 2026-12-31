@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 var now = time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)

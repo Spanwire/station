@@ -17,7 +17,7 @@ const defaultInterval = time.Minute
 
 // Options is what a Watcher needs to watch the program file.
 type Options struct {
-	Path       string        // the station's program file: its name on PATH, e.g. /opt/homebrew/bin/station
+	Path       string        // the station's program file: its name on PATH, e.g. /opt/homebrew/bin/spanwire
 	Interval   time.Duration // how often to look at the file; 0 means once a minute
 	Log        *slog.Logger  // where to report; nil means slog.Default()
 	OldVersion string        // the version now running, for the log line

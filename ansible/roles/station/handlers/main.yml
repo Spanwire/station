@@ -1,4 +1,4 @@
-# Only the station's own service. spanwire-station-sessions[-<name>] holds the running sessions: restarting it would end them.
+# Only the station's own service. spanwire-sessions[-<name>] holds the running sessions: restarting it would end them.
 - name: Restart the station (systemd)
   ansible.builtin.systemd_service:
     name: "{{ __station_service }}"

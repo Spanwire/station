@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/acp"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden .acp.json files")

@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run"
 )
 
 // The process layer holds an agent's process and its raw lines, nothing more: no ACP, no filter. It is what the
-// supervisor (`station sessions`) keeps across station upgrades; Direct is the same in the station's own process.
+// supervisor (`spanwire sessions`) keeps across station upgrades; Direct is the same in the station's own process.
 
 // ProcSpec is a process to spawn under Key, the driven session's key (its session id, or a start's own key).
 type ProcSpec struct {

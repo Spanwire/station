@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // signedPeer stands for an app whose code signature the door checked.

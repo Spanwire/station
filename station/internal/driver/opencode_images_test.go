@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/acprunner"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/acprunner"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
 )
 
 // openCodeImages adds an OpenCode that says in initialize whether it takes images, with a model set to text only or not.

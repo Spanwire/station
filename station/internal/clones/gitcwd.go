@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // GitCwd is the session's working directory, when that is inside a git work tree.

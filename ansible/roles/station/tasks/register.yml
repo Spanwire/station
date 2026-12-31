@@ -1,6 +1,6 @@
-# `station install` saves the station's configuration with its token and sets up its two services. The token goes in on stdin: a command
+# `spanwire install` saves the station's configuration with its token and sets up its two services. The token goes in on stdin: a command
 # line shows in the process list. no_log hides the output with it, so a failure is told by a task of its own, without the token.
-# With a set-up key and no token, the key goes in on the environment as STATION_SET_UP_KEY and the station takes its name and its
+# With a set-up key and no token, the key goes in on the environment as SPANWIRE_SET_UP_KEY and the station takes its name and its
 # own token from Spanwire; nothing secret goes in on the command line either way.
 - name: Keep the user's services running without a login
   ansible.builtin.command:
@@ -18,7 +18,7 @@
       ['--url', station_url, '--start-dir', station_folders[0], '--claude', station_claude]
       + (['--station-name', station_spanwire_name] if __station_set_up else ['--token', '-'])) }}
     stdin: "{{ omit if __station_registered or __station_set_up else station_token }}"
-  environment: "{{ __station_environment | combine({'STATION_SET_UP_KEY': station_set_up_key} if __station_set_up else {}) }}"
+  environment: "{{ __station_environment | combine({'SPANWIRE_SET_UP_KEY': station_set_up_key} if __station_set_up else {}) }}"
   no_log: true
   register: __station_install
   changed_when: true

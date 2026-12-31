@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/acprunner"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/agent/waiting"
-	"github.com/Spanwire/station/station/internal/supervisor"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/acprunner"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/agent/waiting"
+	"github.com/Spanwire/cli/station/internal/supervisor"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // oneAtATime is an agent that refuses a second prompt (#152): "slow" works until it is cancelled, "work" for a moment.

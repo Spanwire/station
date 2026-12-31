@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-var spec = Spec{Executable: "/usr/local/bin/station", ConfigPath: "/etc/spanwire-station/config.json", Home: "/root", Path: "/root/.local/bin:/usr/bin"}
+var spec = Spec{Executable: "/usr/local/bin/spanwire", ConfigPath: "/etc/spanwire/config.json", Home: "/root", Path: "/root/.local/bin:/usr/bin"}
 
 func TestConfig(t *testing.T) {
 	cases := []struct {
@@ -27,7 +27,7 @@ func TestConfig(t *testing.T) {
 		if user, _ := cfg.Option["UserService"].(bool); user != c.user {
 			t.Errorf("%s root=%v: UserService %v", c.goos, c.root, user)
 		}
-		if cfg.Name != "spanwire-station" || cfg.Executable != spec.Executable {
+		if cfg.Name != "spanwire" || cfg.Executable != spec.Executable {
 			t.Errorf("%+v", cfg)
 		}
 		if !reflect.DeepEqual(cfg.Arguments, []string{"run", "--config", spec.ConfigPath}) {
@@ -89,10 +89,10 @@ func renderLaunchd(t *testing.T, tmpl string) string {
 	t.Helper()
 	r := strings.NewReplacer(
 		"{{if EnvVars}}", "", "{{range EnvVars}}{{.}}\n{{end}}", "\t\t<key>HOME</key>\n\t\t<string>/Users/m</string>\n",
-		"{{KeepAlive}}", "true", "{{RunAtLoad}}", "true", "{{Name | html}}", "spanwire-station",
-		"{{Path | html}}", "/opt/homebrew/bin/station", "{{range Arguments}}\t\t<string>{{. | html}}</string>\n{{end}}", "\t\t<string>run</string>\n",
-		"{{if StandardErrorPath}}", "", "{{StandardErrorPath | html}}", "/Users/m/Library/Logs/spanwire-station.err.log",
-		"{{if StandardOutPath}}", "", "{{StandardOutPath | html}}", "/Users/m/Library/Logs/spanwire-station.out.log",
+		"{{KeepAlive}}", "true", "{{RunAtLoad}}", "true", "{{Name | html}}", "spanwire",
+		"{{Path | html}}", "/opt/homebrew/bin/spanwire", "{{range Arguments}}\t\t<string>{{. | html}}</string>\n{{end}}", "\t\t<string>run</string>\n",
+		"{{if StandardErrorPath}}", "", "{{StandardErrorPath | html}}", "/Users/m/Library/Logs/spanwire.err.log",
+		"{{if StandardOutPath}}", "", "{{StandardOutPath | html}}", "/Users/m/Library/Logs/spanwire.out.log",
 		"{{end}}", "",
 	)
 	out := r.Replace(tmpl)
@@ -141,7 +141,7 @@ func TestLaunchdPlist(t *testing.T) {
 			depth--
 		}
 	}
-	if values["AbandonProcessGroup"] != "true:" || values["ExitTimeOut"] != "integer:150" || values["KeepAlive"] != "true:" || values["Label"] != "string:spanwire-station" {
+	if values["AbandonProcessGroup"] != "true:" || values["ExitTimeOut"] != "integer:150" || values["KeepAlive"] != "true:" || values["Label"] != "string:spanwire" {
 		t.Fatalf("keys %v, values %v", keys, values)
 	}
 	if _, ok := spec.configFor("linux").Option["LaunchdConfig"]; ok {
@@ -150,7 +150,7 @@ func TestLaunchdPlist(t *testing.T) {
 }
 
 func TestName(t *testing.T) {
-	if Name("") != "spanwire-station" || Name("work") != "spanwire-station-work" {
+	if Name("") != "spanwire" || Name("work") != "spanwire-work" {
 		t.Fatalf("%q %q", Name(""), Name("work"))
 	}
 }
@@ -159,10 +159,10 @@ func TestName(t *testing.T) {
 // the default instance stays exactly as before (TestConfig).
 func TestConfig_NamedInstance(t *testing.T) {
 	s := spec
-	s.Instance, s.ConfigPath = "work", "/Users/you/.config/spanwire-station/work.json"
+	s.Instance, s.ConfigPath = "work", "/Users/you/.config/spanwire/work.json"
 	for _, goos := range []string{"linux", "darwin"} {
 		cfg := s.configFor(goos)
-		if cfg.Name != "spanwire-station-work" || cfg.DisplayName != "Spanwire Station (work)" {
+		if cfg.Name != "spanwire-work" || cfg.DisplayName != "Spanwire Station (work)" {
 			t.Errorf("%s: %q %q", goos, cfg.Name, cfg.DisplayName)
 		}
 		if !reflect.DeepEqual(cfg.Arguments, []string{"run", "--name", "work", "--config", s.ConfigPath}) {
@@ -179,7 +179,7 @@ func TestServiceInstallsSecondUnit(t *testing.T) {
 	s.Sessions, s.Instance = true, "work"
 	c := s.configFor("linux")
 	unit, _ := c.Option["SystemdScript"].(string)
-	if c.Name != "spanwire-station-sessions-work" || SessionsName("") != "spanwire-station-sessions" || c.Arguments[0] != "sessions" {
+	if c.Name != "spanwire-sessions-work" || SessionsName("") != "spanwire-sessions" || c.Arguments[0] != "sessions" {
 		t.Fatalf("%s %v", c.Name, c.Arguments)
 	}
 	if strings.Contains(unit, "KillMode=process") || !strings.Contains(unit, "Restart=on-failure\n") {

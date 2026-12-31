@@ -40,7 +40,7 @@ func TestManagedPath(t *testing.T) {
 	if got := ManagedPath(0, "gpu"); got != filepath.Join(managed.dir, "0/gpu.json") {
 		t.Error(got)
 	}
-	if managedDir("darwin") != "/private/etc/spanwire-station-managed" || managedDir("linux") != "/etc/spanwire-station-managed" {
+	if managedDir("darwin") != "/private/etc/spanwire-managed" || managedDir("linux") != "/etc/spanwire-managed" {
 		t.Error("the folder")
 	}
 }

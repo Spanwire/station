@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/proc"
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/proc"
+	"github.com/Spanwire/cli/station/internal/run"
 )
 
 // What Claude Code 2.1.334 prints (ADR 0003, ADR 0006):

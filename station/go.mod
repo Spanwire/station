@@ -1,4 +1,4 @@
-module github.com/Spanwire/station/station
+module github.com/Spanwire/cli/station
 
 go 1.26.0
 

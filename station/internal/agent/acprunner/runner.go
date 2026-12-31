@@ -15,10 +15,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/connectors"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/connectors"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Config is how the runner starts the adapter.
@@ -32,7 +32,7 @@ type Config struct {
 	// task's (agent.StartSpec).
 	StartEnv func(ctx context.Context, task bool) []string
 	Roots    []string // folders a session may work in, or below
-	// LiveRoots, when set, are the roots as they hold now (station folder add, ADR 0025), in place of Roots.
+	// LiveRoots, when set, are the roots as they hold now (spanwire folder add, ADR 0025), in place of Roots.
 	LiveRoots   *agent.Roots
 	AllowBypass bool
 	Version     string         // the station's, in clientInfo

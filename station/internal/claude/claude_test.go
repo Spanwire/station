@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Spanwire/station/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
 )
 
 func TestTranscriptPath(t *testing.T) {

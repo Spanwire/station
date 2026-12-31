@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // fakeBuilder returns the snapshot it holds and records whether each build asked for a fresh list.

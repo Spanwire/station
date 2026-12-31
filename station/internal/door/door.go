@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/actions"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/actions"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Verifier decides whether the peer of a connection may use the door.

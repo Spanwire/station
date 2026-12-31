@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/claude"
 )
 
 // A load replays the person's images, the newest up to LoadImages; an older one is only named, so the conversation's

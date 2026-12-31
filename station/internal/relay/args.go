@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/approval"
 )
 
 // prepared is one tool call as it leaves: built only from typed arguments, so what the person approves (ask) and what the

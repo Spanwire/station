@@ -19,8 +19,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	stationdoor "github.com/Spanwire/station/station/internal/door"
-	"github.com/Spanwire/station/station/internal/wire"
+	stationdoor "github.com/Spanwire/cli/station/internal/door"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // fakeDoor is a station's real local door (internal/door, local protocol 4) over a stand-in for the station's actions: it answers each

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // A real OpenCode session's past reads from the station's record (ADR 0041): the person's words, a tool call with its

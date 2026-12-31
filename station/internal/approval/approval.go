@@ -47,7 +47,7 @@ type Request struct {
 	Station   string            // Widen: the station's name, "" for the default one
 }
 
-// Reason is the request as the person reads it, in full: the Touch ID dialog's text after "station is trying to".
+// Reason is the request as the person reads it, in full: the Touch ID dialog's text after "spanwire is trying to".
 func (r Request) Reason() string {
 	switch r.Kind {
 	case Send:

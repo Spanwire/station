@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 func TestSaveLoad(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "spanwire-station", "config.json")
+	path := filepath.Join(dir, "spanwire", "config.json")
 	in := Config{URL: "https://agents.example.org/", Token: "sta_abc", StartDir: "/home/you/projects"}
 	if err := Save(path, in); err != nil {
 		t.Fatal(err)
@@ -39,10 +39,10 @@ func TestSaveLoad(t *testing.T) {
 }
 
 func TestDefaultPath(t *testing.T) {
-	if DefaultPath(true, "/root") != "/etc/spanwire-station/config.json" {
+	if DefaultPath(true, "/root") != "/etc/spanwire/config.json" {
 		t.Fatal("root path")
 	}
-	if DefaultPath(false, "/Users/m") != "/Users/m/.config/spanwire-station/config.json" {
+	if DefaultPath(false, "/Users/m") != "/Users/m/.config/spanwire/config.json" {
 		t.Fatal("user path")
 	}
 }
@@ -52,10 +52,10 @@ func TestPathFor(t *testing.T) {
 		root       bool
 		name, want string
 	}{
-		{true, "", "/etc/spanwire-station/config.json"},
-		{true, "work", "/etc/spanwire-station/work.json"},
-		{false, "", "/Users/you/.config/spanwire-station/config.json"},
-		{false, "work", "/Users/you/.config/spanwire-station/work.json"},
+		{true, "", "/etc/spanwire/config.json"},
+		{true, "work", "/etc/spanwire/work.json"},
+		{false, "", "/Users/you/.config/spanwire/config.json"},
+		{false, "work", "/Users/you/.config/spanwire/work.json"},
 	} {
 		if got := PathFor(c.root, "/Users/you", c.name); got != c.want {
 			t.Errorf("root=%v %q: got %s, want %s", c.root, c.name, got, c.want)
@@ -268,7 +268,7 @@ func TestDrivenDefaultsAndValidation(t *testing.T) {
 	if off := (Config{StopIdleAfterMinutes: intp(0)}); off.StopIdleAfter() != 0 {
 		t.Fatal("0 is not off")
 	}
-	if got := DataDirFor(true, "/root", "work"); got != "/var/lib/spanwire-station/work" {
+	if got := DataDirFor(true, "/root", "work"); got != "/var/lib/spanwire/work" {
 		t.Fatal(got)
 	}
 }
@@ -298,10 +298,10 @@ func TestForInstance_ConfigFromBefore030(t *testing.T) {
 		name     string
 		wantData string
 	}{
-		{true, "", "/var/lib/spanwire-station"},
-		{true, "work", "/var/lib/spanwire-station/work"},
-		{false, "", "/root/.local/share/spanwire-station"},
-		{false, "work", "/root/.local/share/spanwire-station/work"},
+		{true, "", "/var/lib/spanwire"},
+		{true, "work", "/var/lib/spanwire/work"},
+		{false, "", "/root/.local/share/spanwire"},
+		{false, "work", "/root/.local/share/spanwire/work"},
 	} {
 		got := c.ForInstance(tc.root, tc.name)
 		if got.DataDir != tc.wantData || got.Node != node {

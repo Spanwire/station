@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/folders"
+	"github.com/Spanwire/cli/station/internal/folders"
 )
 
 // disk is a working copy as it is on disk: enough to tell it from another folder that takes its place later.

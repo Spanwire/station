@@ -5,7 +5,7 @@
     "protocolVersion": 1,
     "agentCapabilities": { "loadSession": true, "promptCapabilities": { "image": true }, "sessionCapabilities": { "list": {}, "resume": {}, "close": {} } },
     "authMethods": [],
-    "agentInfo": { "name": "spanwire-station", "title": "devbox", "version": "0.1.0" },
+    "agentInfo": { "name": "spanwire", "title": "devbox", "version": "0.1.0" },
     "_meta": {
       "spanwire.app/protocol": 4,
       "spanwire.app/name": "devbox",

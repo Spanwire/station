@@ -10,17 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/proc"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/run/runtest"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/proc"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 const taskList = `[
  {"task": "ansible-deploy", "repo": "example/ansible", "branch": "deploy", "dirty": 0, "unpushed": 0, "stashes": 0, "in_use_by": ["bash (151431)", "ssh (155300)"]},
  {"task": "webapp-fix-login", "repo": "example/webapp", "branch": "fix-login", "dirty": 2, "unpushed": 1, "stashes": 0, "in_use_by": []},
- {"task": "station-go", "repo": "Spanwire/station", "branch": "station", "dirty": 0, "unpushed": 0, "stashes": 1, "in_use_by": ["bash (999)"]}
+ {"task": "station-go", "repo": "Spanwire/cli", "branch": "station", "dirty": 0, "unpushed": 0, "stashes": 1, "in_use_by": ["bash (999)"]}
 ]`
 
 func TestBinTask_LinksByProcessAndByTranscript(t *testing.T) {
@@ -116,7 +116,7 @@ func TestGitCwd_RealRepository(t *testing.T) {
 
 func TestGithubRepo(t *testing.T) {
 	for url, want := range map[string]string{
-		"git@github.com:Spanwire/station.git":      "Spanwire/station",
+		"git@github.com:Spanwire/cli.git":          "Spanwire/cli",
 		"https://github.com/example/hq":            "example/hq",
 		"https://github.com/a/b.c.git":             "a/b.c",
 		"https://gitlab.com/someone/project.git":   "",

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/proc"
+	"github.com/Spanwire/cli/station/internal/proc"
 )
 
 // The session a driven process runs as is the one in the session file of that process or of one under it: the ACP

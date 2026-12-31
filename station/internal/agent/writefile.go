@@ -8,7 +8,7 @@ import (
 
 // WriteFile replaces the file at path in one step, so a reader never sees half of it: the data goes to a temporary
 // file in the same folder, with mode, and is renamed over path. The folder is made if missing, of mode 0700. A file
-// that was there keeps its owner and group (#157): sudo station folder add leaves the user's configuration the
+// that was there keeps its owner and group (#157): sudo spanwire folder add leaves the user's configuration the
 // user's. The data is on disk before the rename. When anything fails, the temporary file is removed and the old file
 // stays as it was.
 func WriteFile(path string, data []byte, mode os.FileMode) error {

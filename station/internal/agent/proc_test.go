@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
 )
 
 // The test binary doubles as the helper process: fakeagent.Main runs instead of the tests when its env says so.

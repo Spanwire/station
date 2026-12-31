@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // TokenEnv is the variable Claude Code reads the token of `claude setup-token` from.
@@ -42,7 +42,7 @@ func ReadToken(dataDir string) (string, error) {
 	p := TokenPath(dataDir)
 	info, err := os.Stat(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", errors.New("this station has no Claude token for sessions in containers: its owner sets one on the machine with `station containers on`")
+		return "", errors.New("this station has no Claude token for sessions in containers: its owner sets one on the machine with `spanwire containers on`")
 	}
 	if err != nil {
 		return "", err

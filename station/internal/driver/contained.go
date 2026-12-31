@@ -12,13 +12,13 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/confined"
-	"github.com/Spanwire/station/station/internal/container"
-	"github.com/Spanwire/station/station/internal/gitcred"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/confined"
+	"github.com/Spanwire/cli/station/internal/container"
+	"github.com/Spanwire/cli/station/internal/gitcred"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Sessions in containers of their own (ADR 0065). A session runs where it began: one in a container has an
@@ -111,7 +111,7 @@ func (d *Driver) containerRuns(name string) bool {
 	return false
 }
 
-var errNoContainers = fmt.Errorf("%w: this session runs in a container, which this station isn't set up for any more (station containers on, on its machine)", agent.ErrRefused)
+var errNoContainers = fmt.Errorf("%w: this session runs in a container, which this station isn't set up for any more (spanwire containers on, on its machine)", agent.ErrRefused)
 
 // endContainer removes the container of a session that ended, whose volume stays.
 func (d *Driver) endContainer(l *live) {

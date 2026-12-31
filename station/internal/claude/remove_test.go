@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
 )
 
 // rmOutput is what Claude Code 2.1.337's `claude rm` printed when it kept a session (testdata/rm-*.txt).

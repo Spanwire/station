@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Check refuses a selection that names what the offer doesn't have: the station decides, the hub only asks. Spanwire's

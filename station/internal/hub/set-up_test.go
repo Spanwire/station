@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // setUpHub answers one set-up call and records what it was asked with, so a test can check the headers and the body.
@@ -132,7 +132,7 @@ func TestSetUpRequest(t *testing.T) {
 	if h.gotBoundary != "" {
 		t.Errorf("a set-up call carries a boundary: %q", h.gotBoundary)
 	}
-	if !strings.HasPrefix(h.gotUserAgent, "spanwire-station/") {
+	if !strings.HasPrefix(h.gotUserAgent, "spanwire/") {
 		t.Errorf("user-agent = %q", h.gotUserAgent)
 	}
 	if h.gotBody.InstallSecret != "swinst_secret" || h.gotBody.StationName != "build-01" || h.gotBody.Name != "default" || h.gotBody.StartDir != "/home/you" {

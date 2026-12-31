@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // GH looks up pull requests with the gh command, remembering each answer per repository and branch for as long

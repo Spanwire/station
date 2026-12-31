@@ -88,7 +88,7 @@ func writeFile(t *testing.T, path, s string) {
 
 func TestReplacedByAnotherFile(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin", "station")
+	bin := filepath.Join(dir, "bin", "spanwire")
 	writeFile(t, bin, "old program")
 
 	rec := startWatch(t, Options{Path: bin, Interval: 10 * time.Millisecond, OldVersion: "1.2.3"})
@@ -104,9 +104,9 @@ func TestReplacedByAnotherFile(t *testing.T) {
 
 func TestSymlinkPointsElsewhere(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin", "station")
+	bin := filepath.Join(dir, "bin", "spanwire")
 	cellar := filepath.Join(dir, "Cellar")
-	one := filepath.Join(cellar, "station-1", "bin", "station")
+	one := filepath.Join(cellar, "spanwire-1", "bin", "spanwire")
 	writeFile(t, one, "program one")
 	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestSymlinkPointsElsewhere(t *testing.T) {
 	rec := startWatch(t, Options{Path: bin, Interval: 10 * time.Millisecond, OldVersion: "1.0.0"})
 
 	// An upgrade writes a new version elsewhere and repoints the link at it.
-	two := filepath.Join(cellar, "station-2", "bin", "station")
+	two := filepath.Join(cellar, "spanwire-2", "bin", "spanwire")
 	writeFile(t, two, "program two, a different length")
 	if err := os.Remove(bin); err != nil {
 		t.Fatal(err)
@@ -137,9 +137,9 @@ func TestHalfWrittenFileDoesNotCountYet(t *testing.T) {
 	// A file being written changes between looks, so the looks do not agree and it does not count until two
 	// in a row do. Done on the detector directly, where the looks are exact.
 	var d detector
-	first := stamp{path: "/bin/station", size: 100, mod: time.Unix(1000, 0)}
-	second := stamp{path: "/bin/station", size: 250, mod: time.Unix(1001, 0)}
-	third := stamp{path: "/bin/station", size: 400, mod: time.Unix(1002, 0)}
+	first := stamp{path: "/bin/spanwire", size: 100, mod: time.Unix(1000, 0)}
+	second := stamp{path: "/bin/spanwire", size: 250, mod: time.Unix(1001, 0)}
+	third := stamp{path: "/bin/spanwire", size: 400, mod: time.Unix(1002, 0)}
 
 	if d.update(first) {
 		t.Fatal("the first look fired")
@@ -157,7 +157,7 @@ func TestHalfWrittenFileDoesNotCountYet(t *testing.T) {
 
 func TestTouchedButUnchangedFileDoesNotCount(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin", "station")
+	bin := filepath.Join(dir, "bin", "spanwire")
 	writeFile(t, bin, "the program")
 
 	rec := startWatch(t, Options{Path: bin, Interval: 10 * time.Millisecond, OldVersion: "1.0.0"})
@@ -181,7 +181,7 @@ func TestTouchedButUnchangedFileDoesNotCount(t *testing.T) {
 
 func TestMissingFileDoesNotCount(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin", "station")
+	bin := filepath.Join(dir, "bin", "spanwire")
 	writeFile(t, bin, "the program")
 
 	rec := startWatch(t, Options{Path: bin, Interval: 10 * time.Millisecond, OldVersion: "1.0.0"})
@@ -200,7 +200,7 @@ func TestMissingFileDoesNotCount(t *testing.T) {
 
 func TestUnchangedDoesNotRestart(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin", "station")
+	bin := filepath.Join(dir, "bin", "spanwire")
 	writeFile(t, bin, "the program")
 
 	rec := startWatch(t, Options{Path: bin, Interval: 10 * time.Millisecond, OldVersion: "1.0.0"})

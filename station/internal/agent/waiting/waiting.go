@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // Prompt is a prompt the agent hasn't answered yet.

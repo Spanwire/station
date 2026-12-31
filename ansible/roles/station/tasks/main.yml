@@ -83,7 +83,7 @@
     that: __station_url | regex_replace('/+$', '') == station_url | regex_replace('/+$', '')
     fail_msg: >-
       This station is registered at {{ __station_url }}, not at {{ station_url }}. The role doesn't move a station:
-      remove it there with `station uninstall`, which ends its sessions, and run the role again with a token.
+      remove it there with `spanwire uninstall`, which ends its sessions, and run the role again with a token.
     quiet: true
   when: __station_registered and __station_url | length > 0
 

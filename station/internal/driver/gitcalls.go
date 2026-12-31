@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 
-	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/claude"
 )
 
 // gitCallUpdated follows the commands of another agent than Claude Code that may make a working copy (Spanwire #472),

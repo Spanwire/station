@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // SpanwireServer is Spanwire's own MCP server in a session (ADR 0011): never offered, never denied.

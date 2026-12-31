@@ -2,17 +2,17 @@
 # in Spanwire/homebrew-tap, and .deb packages. Linux and macOS, amd64 and arm64. Each archive gets an SBOM
 # (CycloneDX); the release workflow attests the provenance of everything in checksums.txt.
 version: 2
-project_name: station
+project_name: spanwire
 
 before:
   hooks:
     - sh -c "cd station && go mod download"
 
 builds:
-  - id: station
+  - id: spanwire
     dir: station
-    main: ./cmd/station
-    binary: station
+    main: ./cmd/spanwire
+    binary: spanwire
     env:
       - CGO_ENABLED=0
     goos: [linux, darwin]
@@ -22,8 +22,8 @@ builds:
     # (src-tauri/tauri.conf.json in Spanwire/native). Neither is secret; both change only together with the app (ADR 0057).
     ldflags:
       - -s -w -X main.version={{ .Version }}
-      - -X github.com/Spanwire/station/station/internal/door.TeamID=Z6DPG9H8FJ
-      - -X github.com/Spanwire/station/station/internal/door.AppID=app.spanwire.native
+      - -X github.com/Spanwire/cli/station/internal/door.TeamID=Z6DPG9H8FJ
+      - -X github.com/Spanwire/cli/station/internal/door.AppID=app.spanwire.native
     # Touch ID (internal/approval/touchid_darwin.go) needs cgo, so the macOS builds use it; they are built on macOS
     # (the release and CI's goreleaser job run there), Linux's stay static.
     overrides:
@@ -36,8 +36,8 @@ builds:
         env: [CGO_ENABLED=1, CGO_CFLAGS=-arch x86_64, CGO_LDFLAGS=-arch x86_64]
 
 archives:
-  - id: station
-    ids: [station]
+  - id: spanwire
+    ids: [spanwire]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
@@ -57,40 +57,33 @@ sboms:
 
 nfpms:
   - id: deb
-    ids: [station]
-    package_name: spanwire-station
+    ids: [spanwire]
+    package_name: spanwire
     file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Arch }}"
     formats: [deb]
     bindir: /usr/bin
     vendor: Spanwire
-    homepage: https://github.com/Spanwire/station
+    homepage: https://github.com/Spanwire/cli
     maintainer: Spanwire <support@spanwire.app>
     description: Lets Spanwire start, wake, watch and stop the Claude Code sessions on this machine.
     license: GPL-3.0-only
     section: utils
     contents:
       - src: LICENSE
-        dst: /usr/share/doc/spanwire-station/copyright
+        dst: /usr/share/doc/spanwire/copyright
         file_info:
           mode: 0644
       # An update must not end the running sessions (#123); the file does nothing where needrestart isn't installed.
       - src: packaging/needrestart.conf
-        dst: /etc/needrestart/conf.d/spanwire-station.conf
+        dst: /etc/needrestart/conf.d/spanwire.conf
         type: config
         file_info:
           mode: 0644
-      # ADR 0078's one CLI: the same binary answers as spanwire (spanwire acp, spanwire station …).
-      - src: /usr/bin/station
-        dst: /usr/bin/spanwire
-        type: symlink
 
 homebrew_casks:
-  - name: station
-    ids: [station]
-    binaries: [station]
-    # ADR 0078's one CLI: the same binary answers as spanwire too.
-    custom_block: |
-      binary "station", target: "spanwire"
+  - name: spanwire
+    ids: [spanwire]
+    binaries: [spanwire]
     repository:
       owner: Spanwire
       name: homebrew-tap
@@ -102,7 +95,7 @@ homebrew_casks:
     # Published only when the deploy key is set, and never for a prerelease (v1.2.3-rc.1).
     skip_upload: '{{ if and (index .Env "HOMEBREW_TAP_SSH_KEY") (not .Prerelease) }}false{{ else }}true{{ end }}'
     directory: Casks
-    homepage: https://github.com/Spanwire/station
+    homepage: https://github.com/Spanwire/cli
     description: Connects this machine's Claude Code sessions to Spanwire
     commit_author:
       name: spanwire-release
@@ -114,7 +107,7 @@ homebrew_casks:
         # it expands itself. xattr fails when there is no quarantine attribute (brew --no-quarantine).
         install_steps: |
           on_macos do
-            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ "{{" }}staged_path{{ "}}" }}/station"],
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ "{{" }}staged_path{{ "}}" }}/spanwire"],
                                   must_succeed: false, print_stderr: false
           end
 

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // A model server's wait is measured once a minute while a session of its agent works on a prompt, else every 5 minutes, and a

@@ -16,7 +16,7 @@ import (
 )
 
 // Registry holds the agents of the sessions the station started with a name, by a handle each session's
-// `station mcp` names; only in memory, as the tokens are (ADR 0011).
+// `spanwire mcp` names; only in memory, as the tokens are (ADR 0011).
 type Registry struct {
 	mu sync.Mutex
 	m  map[string]Agent
@@ -60,7 +60,7 @@ func (g *Registry) get(h string) (Agent, bool) {
 	return a, ok
 }
 
-// Environment of `station mcp`, the stdio server a relayed session runs: where the relay listens and the session's
+// Environment of `spanwire mcp`, the stdio server a relayed session runs: where the relay listens and the session's
 // handle (ADR 0024).
 const (
 	EnvSocket = "SPANWIRE_RELAY_SOCKET"

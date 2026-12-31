@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // script writes an executable shell script: the tests' brew, dpkg and apt-get, never the machine's own.
@@ -31,9 +31,9 @@ func brewed(t *testing.T, kind, name string) (link, prefix string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	program := script(t, filepath.Join(prefix, kind, name, "0.1.0", "station"), "")
+	program := script(t, filepath.Join(prefix, kind, name, "0.1.0", "spanwire"), "")
 	script(t, filepath.Join(prefix, "bin", "brew"), "")
-	link = filepath.Join(prefix, "bin", "station")
+	link = filepath.Join(prefix, "bin", "spanwire")
 	if err := os.Symlink(program, link); err != nil {
 		t.Fatal(err)
 	}
@@ -43,13 +43,13 @@ func brewed(t *testing.T, kind, name string) (link, prefix string) {
 // The package manager is known from where the program really lies, and from nothing else.
 func TestFindHomebrew(t *testing.T) {
 	for _, kind := range []string{"Cellar", "Caskroom"} {
-		link, prefix := brewed(t, kind, "station")
+		link, prefix := brewed(t, kind, "spanwire")
 		m := Find(context.Background(), link, System{GOOS: "darwin", Runner: run.Exec{}})
 		if m.By != wire.UpdatesHomebrew || m.Why != "" || len(m.steps) != 2 {
 			t.Fatalf("%s: %+v", kind, m)
 		}
 		brew := filepath.Join(prefix, "bin", "brew")
-		if got := m.steps[0].String() + "; " + m.steps[1].String(); got != brew+" update; "+brew+" upgrade spanwire/tap/station" {
+		if got := m.steps[0].String() + "; " + m.steps[1].String(); got != brew+" update; "+brew+" upgrade spanwire/tap/spanwire" {
 			t.Errorf("%s: %s", kind, got)
 		}
 		if env := strings.Join(m.steps[1].Env, " "); !strings.Contains(env, "HOMEBREW_NO_AUTO_UPDATE=1") || !strings.Contains(env, "HOMEBREW_NO_ASK=1") {
@@ -59,7 +59,7 @@ func TestFindHomebrew(t *testing.T) {
 }
 
 func TestFindHomebrewRefuses(t *testing.T) {
-	link, prefix := brewed(t, "Caskroom", "station")
+	link, prefix := brewed(t, "Caskroom", "spanwire")
 	if m := Find(context.Background(), link, System{GOOS: "darwin", Root: true, Runner: run.Exec{}}); m.By != wire.UpdatesNone || !strings.Contains(m.Why, "root") {
 		t.Errorf("as root: %+v", m)
 	}
@@ -81,16 +81,16 @@ func debian(t *testing.T, owner string) (System, string) {
 	dpkg := script(t, filepath.Join(dir, "dpkg"), `[ "$1" = -S ] || exit 2
 if [ -z "`+owner+`" ]; then echo "dpkg-query: no path found matching pattern $2" >&2; exit 1; fi
 echo "`+owner+`: $2"`)
-	return System{GOOS: "linux", Root: true, Runner: run.Exec{}, Dpkg: dpkg, AptGet: script(t, filepath.Join(dir, "apt-get"), "")}, script(t, filepath.Join(dir, "station"), "")
+	return System{GOOS: "linux", Root: true, Runner: run.Exec{}, Dpkg: dpkg, AptGet: script(t, filepath.Join(dir, "apt-get"), "")}, script(t, filepath.Join(dir, "spanwire"), "")
 }
 
 func TestFindApt(t *testing.T) {
-	sys, program := debian(t, "spanwire-station")
+	sys, program := debian(t, "spanwire")
 	m := Find(context.Background(), program, sys)
 	if m.By != wire.UpdatesApt || len(m.steps) != 2 {
 		t.Fatalf("%+v", m)
 	}
-	want := sys.AptGet + " update; " + sys.AptGet + " install --only-upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold spanwire-station"
+	want := sys.AptGet + " update; " + sys.AptGet + " install --only-upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold spanwire"
 	if got := m.steps[0].String() + "; " + m.steps[1].String(); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -103,18 +103,18 @@ func TestFindApt(t *testing.T) {
 }
 
 func TestFindAptRefuses(t *testing.T) {
-	sys, program := debian(t, "spanwire-station")
+	sys, program := debian(t, "spanwire")
 	sys.Root = false
 	if m := Find(context.Background(), program, sys); m.By != wire.UpdatesNone || !strings.Contains(m.Why, "root") {
 		t.Errorf("not root: %+v", m)
 	}
-	for _, owner := range []string{"", "spanwire-station-other", "coreutils"} {
+	for _, owner := range []string{"", "spanwire-other", "coreutils"} {
 		sys, program := debian(t, owner)
 		if m := Find(context.Background(), program, sys); m.By != wire.UpdatesNone || m.Why == "" {
 			t.Errorf("held by %q: %+v", owner, m)
 		}
 	}
-	sys, program = debian(t, "spanwire-station")
+	sys, program = debian(t, "spanwire")
 	sys.AptGet = filepath.Join(t.TempDir(), "none")
 	if m := Find(context.Background(), program, sys); m.By != wire.UpdatesNone {
 		t.Errorf("without apt-get: %+v", m)

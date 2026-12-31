@@ -10,16 +10,16 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/approval"
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/driver"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/driver"
 )
 
 // Folders is what the running station needs to follow its folders (roots) as the person changes them on the
 // machine (ADR 0025): its configuration file, which station folder add and remove change, its instance name, and
 // the approved folders in its data folder. A root in the configuration that no approved folder covers is not used:
-// it waits, logged, until the person runs station folder add. The station never asks on its own.
+// it waits, logged, until the person runs spanwire folder add. The station never asks on its own.
 type Folders struct {
 	Path    string // the configuration file; "" follows nothing
 	Name    string // the instance, "" for the default station
@@ -31,9 +31,9 @@ type Folders struct {
 // addCommand is the command that adds a folder to the station of instance name.
 func addCommand(name string) string {
 	if name == "" {
-		return "station folder add"
+		return "spanwire folder add"
 	}
-	return "station folder add --name " + name
+	return "spanwire folder add --name " + name
 }
 
 // RootsPoll is how often the station reads its configuration file again when no file event came: the safety net
@@ -60,7 +60,7 @@ func (f Folders) startRoots(roots []string, log *slog.Logger) []string {
 		log.Error("the station's folders: cannot read the approved folders; no folder is used until it is fixed", "error", err)
 		return nil
 	case !ok:
-		log.Error("the station's folders: no approved folders, so no session can start; the person at this machine runs station install again or "+addCommand(f.Name)+" <folder>",
+		log.Error("the station's folders: no approved folders, so no session can start; the person at this machine runs spanwire install again or "+addCommand(f.Name)+" <folder>",
 			"file", config.ApprovedPath(f.DataDir))
 		return nil
 	}
@@ -94,7 +94,7 @@ func (f Folders) follow(ctx context.Context, d *driver.Driver, log *slog.Logger)
 
 // reload reads the configuration again. A root it no longer has, or one inside an approved folder, holds at once:
 // narrowing never waits. A root no approved folder covers waits in the file, logged once, until the person runs
-// station folder add; the station never asks on its own, so nothing but the person picks the moment of a dialog. A
+// spanwire folder add; the station never asks on its own, so nothing but the person picks the moment of a dialog. A
 // file that can't be read or is not valid leaves the roots as they are.
 func (w *follower) reload(context.Context) {
 	cfg, err := config.Load(w.f.Path, w.f.Home)
@@ -125,7 +125,7 @@ func (w *follower) reload(context.Context) {
 }
 
 // run reloads whenever the configuration file or the approved folders change, every RootsPoll, and once at the start,
-// until ctx is done. It watches the files' folders: station folder add and remove replace the files, so a watch on a
+// until ctx is done. It watches the files' folders: spanwire folder add and remove replace the files, so a watch on a
 // file itself would end. An approval taken back changes only the approved folders, and narrows at once too.
 func (w *follower) run(ctx context.Context) {
 	var events <-chan fsnotify.Event

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // A batch Spanwire refuses for what it holds (400) is a permanent error: posting it again changes nothing.

@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/folders"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/folders"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // taskFolder is a folder the station made for a task's session to work in (ADR 0063). The working copies Git made in it

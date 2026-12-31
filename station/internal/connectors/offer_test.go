@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // secrets are what a server's configuration may hold and the offer must never carry.

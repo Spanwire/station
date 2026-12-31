@@ -4,7 +4,7 @@
 // The station starts every driven process whose agent can carry one with a few environment variables: a git config
 // include (GIT_CONFIG_COUNT, include.path) of a file that says nothing yet, the station's socket and the process's
 // handle. When Spanwire hands the session a task's token, the station writes that file, which holds no secret: for
-// the repository's host it empties git's credential helpers and extra headers and names `station git-credential`;
+// the repository's host it empties git's credential helpers and extra headers and names `spanwire git-credential`;
 // the repository's ssh addresses go over https, and git uses no ssh at all. git then asks the station over the
 // socket at each use, so a renewed token is taken over at once. The station answers only a process that descends
 // from the session's own, and with nothing but quit where it has no token: git then fails instead of using another
@@ -36,14 +36,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/proc"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/proc"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The environment of a driven process that can carry a token: the station's socket and the process's handle, which
-// `station git-credential` asks with.
+// `spanwire git-credential` asks with.
 const (
 	EnvSocket = "SPANWIRE_GIT_SOCKET"
 	EnvHandle = "SPANWIRE_GIT_HANDLE"
@@ -385,7 +385,7 @@ func quoteValue(v string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v) + `"`
 }
 
-// Ask is what `station git-credential get` asks the station: its handle, and the address git wants a login for.
+// Ask is what `spanwire git-credential get` asks the station: its handle, and the address git wants a login for.
 type Ask struct {
 	Handle   string `json:"handle"`
 	Protocol string `json:"protocol"`
@@ -502,7 +502,7 @@ func (s *Store) listen() (net.Listener, error) {
 	return l, nil
 }
 
-// Get is `station git-credential get`'s side: git's request on in (key=value lines), the station asked over the
+// Get is `spanwire git-credential get`'s side: git's request on in (key=value lines), the station asked over the
 // socket in the environment, git's answer on out. Without a token, or without the station, it says quit: git asks
 // nobody else and prompts nobody, so the repository's host gets no other login (ADR 0109).
 func Get(in io.Reader, out io.Writer, socket, handle string) error {

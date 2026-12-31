@@ -16,18 +16,18 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/record"
-	"github.com/Spanwire/station/station/internal/agent/streamjson"
-	"github.com/Spanwire/station/station/internal/agent/waiting"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/connectors"
-	"github.com/Spanwire/station/station/internal/container"
-	"github.com/Spanwire/station/station/internal/gitcred"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/speed"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/record"
+	"github.com/Spanwire/cli/station/internal/agent/streamjson"
+	"github.com/Spanwire/cli/station/internal/agent/waiting"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/connectors"
+	"github.com/Spanwire/cli/station/internal/container"
+	"github.com/Spanwire/cli/station/internal/gitcred"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/speed"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Poster posts batches to Spanwire.
@@ -70,10 +70,10 @@ type Options struct {
 	RunnerReason string // why it is not ACP
 	Roots        []string
 	// LiveRoots, when set, are the roots as they hold now, shared with the runners: SetRoots changes them while the
-	// station runs (station folder add, ADR 0025). Nil: the driver keeps Roots in a set of its own.
+	// station runs (spanwire folder add, ADR 0025). Nil: the driver keeps Roots in a set of its own.
 	LiveRoots *agent.Roots
 	// AddFolder is the command that adds a folder to this station's roots on its machine, named in the refusal of a
-	// start outside them: "station folder add" (with --name for a named station). Empty: that command.
+	// start outside them: "spanwire folder add" (with --name for a named station). Empty: that command.
 	AddFolder string
 	// ManagedFolders says that the machine's administrator sets the roots (ADR 0037): a refusal then names no command.
 	ManagedFolders bool
@@ -320,7 +320,7 @@ func New(o Options) *Driver {
 		o.Run = run.Exec{}
 	}
 	if o.AddFolder == "" {
-		o.AddFolder = "station folder add"
+		o.AddFolder = "spanwire folder add"
 	}
 	d := &Driver{o: o, roots: o.LiveRoots, live: map[string]*live{}, unanswered: map[string]agent.PromptParams{}, left: map[string][]*waiting.Prompt{}, speeds: map[string]*speedByAgent{}, compactions: map[string]map[compactFacts]string{},
 		next: o.Now().UnixMilli(), // its prompts' ids differ from those before a restart, which may still wait (ADR 0044)
@@ -452,7 +452,7 @@ func (d *Driver) runnerOf(e agent.Entry) (agent.Agent, error) {
 		a, ok := d.o.Agents[tool]
 		d.mu.Unlock()
 		if !ok {
-			return nil, fmt.Errorf("%w: %s is no longer set up on this station (station agent %s on its machine)", agent.ErrRefused, agent.KindOf(tool).Name, tool)
+			return nil, fmt.Errorf("%w: %s is no longer set up on this station (spanwire agent %s on its machine)", agent.ErrRefused, agent.KindOf(tool).Name, tool)
 		}
 		return a, nil
 	}

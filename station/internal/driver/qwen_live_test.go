@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/acprunner"
-	"github.com/Spanwire/station/station/internal/agent/streamjson"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/acprunner"
+	"github.com/Spanwire/cli/station/internal/agent/streamjson"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The Qwen Code checks (ADR 0035) run the real qwen against a real model server through the driver, as a station
@@ -29,10 +29,10 @@ import (
 // never in CI, and skip without them:
 //
 //	go test -c -tags live -o /tmp/live ./internal/driver
-//	STATION_LIVE_QWEN=/path/to/qwen /tmp/live -test.run LiveQwen -test.v
+//	SPANWIRE_LIVE_QWEN=/path/to/qwen /tmp/live -test.run LiveQwen -test.v
 //
-// STATION_LIVE_QWEN is qwen (else qwen on PATH); STATION_LIVE_QWEN_URL the model server (http://127.0.0.1:8090/v1);
-// STATION_LIVE_QWEN_MODEL its model (qwen4-35b-a3b). Qwen Code keeps its sessions under a HOME of the test's own.
+// SPANWIRE_LIVE_QWEN is qwen (else qwen on PATH); SPANWIRE_LIVE_QWEN_URL the model server (http://127.0.0.1:8090/v1);
+// SPANWIRE_LIVE_QWEN_MODEL its model (qwen4-35b-a3b). Qwen Code keeps its sessions under a HOME of the test's own.
 
 type liveQwen struct {
 	t      *testing.T
@@ -47,14 +47,14 @@ type liveQwen struct {
 
 func qwenLive(t *testing.T) (command, url, model string) {
 	t.Helper()
-	command = os.Getenv("STATION_LIVE_QWEN")
+	command = os.Getenv("SPANWIRE_LIVE_QWEN")
 	if command == "" {
 		var err error
 		if command, err = exec.LookPath("qwen"); err != nil {
-			t.Skip("no qwen (STATION_LIVE_QWEN)")
+			t.Skip("no qwen (SPANWIRE_LIVE_QWEN)")
 		}
 	}
-	url, model = os.Getenv("STATION_LIVE_QWEN_URL"), os.Getenv("STATION_LIVE_QWEN_MODEL")
+	url, model = os.Getenv("SPANWIRE_LIVE_QWEN_URL"), os.Getenv("SPANWIRE_LIVE_QWEN_MODEL")
 	if url == "" {
 		url = "http://127.0.0.1:8090/v1"
 	}

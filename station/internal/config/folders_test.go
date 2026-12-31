@@ -259,7 +259,7 @@ func TestAddRootWritesThroughALink(t *testing.T) {
 	}
 }
 
-// The file keeps its owner and group (as root, sudo station folder add; as anyone else, their own).
+// The file keeps its owner and group (as root, sudo spanwire folder add; as anyone else, their own).
 func TestReplaceKeepsOwner(t *testing.T) {
 	path, start := tempFolders(t, nil)
 	before, _ := os.Stat(path)

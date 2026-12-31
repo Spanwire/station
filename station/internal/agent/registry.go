@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Registry is the list of the station's driven sessions, a JSON file in its data directory (mode 0600). It holds
