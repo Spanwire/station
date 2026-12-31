@@ -1,5 +1,5 @@
-# The oldest station that knows every field of the administrator's file this role writes, and a set-up key: 0.23.0 is the first.
-__station_min_version: "0.23.0"
+# The oldest station that knows every field of the administrator's file this role writes, and a set-up key: 0.33.0 is the first.
+__station_min_version: "0.33.0"
 
 # Homebrew's folder: /usr/local on an Intel Mac.
 __station_brew: "{{ '/opt/homebrew' if ansible_facts.architecture == 'arm64' else '/usr/local' }}"
@@ -42,5 +42,6 @@ __station_managed: >-
   | combine({'tasks': station_tasks} if station_tasks is defined else {})
   | combine({'wakeOnLan': station_wake_on_lan | bool} if station_wake_on_lan is defined else {})
   | combine({'updates': station_updates | bool} if station_updates is defined else {})
-  | combine({'workingCopies': station_working_copies} if station_working_copies is defined else {}) }}
+  | combine({'workingCopies': station_working_copies} if station_working_copies is defined else {})
+  | combine({'containers': station_containers | bool} if station_containers is defined else {}) }}
 __station_managed_has_key: "{{ 'apiKey' in (station_opencode | default({})) or 'apiKey' in (station_qwen_code | default({})) }}"

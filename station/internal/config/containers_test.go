@@ -28,14 +28,14 @@ func TestContainers(t *testing.T) {
 		if tc.change != nil {
 			tc.change(&c)
 		}
-		if err := c.checkContainers(); (err == nil) != tc.ok {
+		if err := c.CheckContainers(); (err == nil) != tc.ok {
 			t.Errorf("%s: %v", name, err)
 		}
 		if c.Contains() == tc.c.Off {
 			t.Errorf("%s: contains %t", name, c.Contains())
 		}
 	}
-	if base.Contains() || base.checkContainers() != nil {
+	if base.Contains() || base.CheckContainers() != nil {
 		t.Error("containers without a setting")
 	}
 }

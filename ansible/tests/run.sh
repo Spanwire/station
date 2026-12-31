@@ -77,7 +77,7 @@ cat > "$work/set.json" << JSON
 {"station_url": "https://spanwire.invalid", "station_name": "builder", "station_token": "$token", "station_folders": ["$folder"],
  "station_opencode": {"command": "/usr/local/bin/opencode", "baseUrl": "http://127.0.0.1:8090/v1", "model": "m", "apiKey": "$key",
   "images": true, "webSearch": "exa"},
- "station_tasks": {"at_once": 1, "hours": "19:00-07:00"}, "station_updates": false, "station_working_copies": "keep"}
+ "station_tasks": {"at_once": 1, "hours": "19:00-07:00"}, "station_updates": false, "station_working_copies": "keep", "station_containers": false}
 JSON
 sed 's/"at_once": 1/"at_once": 2/' "$work/set.json" > "$work/changed.json"
 sed 's/19:00-07:00/25:00-07:00/' "$work/set.json" > "$work/refused.json"

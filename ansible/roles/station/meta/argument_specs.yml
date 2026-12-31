@@ -112,6 +112,11 @@ argument_specs:
         type: str
         choices: ["off", keep, clean]
         description: What may be removed of the working copies finished sessions left.
+      station_containers:
+        type: bool
+        description: >-
+          Whether new driven sessions run in containers of their own (rootless Podman 5 or newer, which must be there). The role passes
+          no Claude token.
       station_package_state:
         type: str
         choices: [present, latest]

@@ -31,6 +31,8 @@ type Managed struct {
 	Updates *bool `json:"updates"`
 	// WorkingCopies replaces the configuration's (ADR 0048).
 	WorkingCopies *string `json:"workingCopies"`
+	// Containers says whether new driven sessions run in containers (ADR 0065). The file carries no token for them.
+	Containers *bool `json:"containers"`
 }
 
 // managedFiles is where the administrator's files are: every folder from base down to a file, and the file, must be
@@ -159,6 +161,9 @@ func (c Config) WithManaged(a Managed) Config {
 	}
 	if a.WorkingCopies != nil {
 		c.WorkingCopies = *a.WorkingCopies
+	}
+	if a.Containers != nil {
+		c = c.withContainers(*a.Containers)
 	}
 	return c
 }

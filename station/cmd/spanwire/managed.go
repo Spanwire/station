@@ -21,7 +21,12 @@ var readManaged = func(name string) (config.Managed, string, error) {
 // administrator's file names. A file that can't be used leaves no folder, no tasks, no waking, no updating, no clearing
 // up and no agent but Claude Code: it may have been there to narrow what the configuration says.
 func withManaged(cfg config.Config, name string) (config.Config, error) {
-	a, _, err := readManaged(name)
+	a, path, err := readManaged(name)
+	if err == nil && a.Containers != nil && *a.Containers {
+		if bad := cfg.WithManaged(a).CheckContainers(); bad != nil {
+			err = fmt.Errorf("%s: %w", path, bad)
+		}
+	}
 	if err != nil {
 		cfg.QwenCode, cfg.OpenCode, cfg.Roots, cfg.ManagedFolders = nil, nil, nil, true
 		cfg.Tasks, cfg.WakeOnLAN, cfg.Updates = &config.Tasks{AtOnce: new(int)}, new(bool), new(bool)
@@ -57,12 +62,28 @@ func logManaged(name string, log *slog.Logger) {
 	if w := a.WorkingCopies; w != nil {
 		log.Info("what may be removed of finished sessions' working copies is set by the administrator's file", "file", path, "working_copies", *w)
 	}
+	if c := a.Containers; c != nil {
+		log.Info("running sessions in containers is set by the administrator's file", "file", path, "containers", *c)
+	}
 	if q := a.QwenCode; q != nil {
 		log.Info("Qwen Code is set by the administrator's file", "file", path, "command", q.Command, "server", q.BaseURL, "model", q.Model)
 	}
 	if o := a.OpenCode; o != nil {
 		log.Info("OpenCode is set by the administrator's file", "file", path, "command", o.Command, "server", o.BaseURL, "model", o.Model, "allow_commands", o.AllowCommands, "images", o.Images, "web_search", o.WebSearch)
 	}
+}
+
+// adminContainers refuses to switch containers against what the administrator's file says: the station would go on
+// doing what the file says.
+func adminContainers(name string, on bool) error {
+	a, path, err := readManaged(name)
+	if err != nil {
+		return err
+	}
+	if a.Containers != nil && *a.Containers != on {
+		return fmt.Errorf("containers are set by the administrator in %s: change it there, then restart the station", path)
+	}
+	return nil
 }
 
 // adminSets refuses spanwire agent for the agent id where the administrator's file sets it: the station would go on

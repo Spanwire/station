@@ -376,7 +376,7 @@ func (c Config) validateDriven() error {
 			return err
 		}
 	}
-	if err := c.checkContainers(); err != nil {
+	if err := c.CheckContainers(); err != nil {
 		return err
 	}
 	if c.QwenCode != nil {

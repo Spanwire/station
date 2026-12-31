@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 )
@@ -33,8 +34,28 @@ func (c Containers) Check() error {
 // Contains says whether new driven sessions run in containers.
 func (c Config) Contains() bool { return c.Containers != nil && !c.Containers.Off }
 
-// checkContainers refuses containers on a station whose sessions they would cut off.
-func (c Config) checkContainers() error {
+// withContainers is c with containers switched on or off, keeping the rest of what the machine set for them.
+func (c Config) withContainers(on bool) Config {
+	if !on && c.Containers == nil {
+		return c
+	}
+	var set Containers
+	if c.Containers != nil {
+		set = *c.Containers
+	}
+	set.Off = !on
+	if set.Podman == "" {
+		var err error
+		if set.Podman, err = exec.LookPath("podman"); err != nil {
+			set.Podman = "/usr/bin/podman" // not there: no session starts, rather than one outside a container
+		}
+	}
+	c.Containers = &set
+	return c
+}
+
+// CheckContainers refuses containers on a station whose sessions they would cut off.
+func (c Config) CheckContainers() error {
 	if c.Containers == nil {
 		return nil
 	}
