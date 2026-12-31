@@ -285,3 +285,22 @@ func (l *live) containerRepositories(now time.Time) []wire.SessionRepository {
 	slices.SortFunc(out, func(a, b wire.SessionRepository) int { return strings.Compare(a.Task, b.Task) })
 	return out
 }
+
+// StopContained stops every session that runs in a container, keeping its volume: what a station whose token Spanwire
+// revoked does, so none goes on with the owner's model login while nobody can see or steer it.
+func (d *Driver) StopContained(ctx context.Context) {
+	d.mu.Lock()
+	var ids []string
+	for id, l := range d.live {
+		if l.container != nil && !l.closing {
+			ids = append(ids, id)
+		}
+	}
+	d.mu.Unlock()
+	for _, id := range ids {
+		d.o.Log.Warn("driven session: stopped, since Spanwire revoked this station's token; its volume stays", "session", id)
+		if err := d.Stop(ctx, id); err != nil {
+			d.o.Log.Error("driven session: not stopped", "session", id, "error", err)
+		}
+	}
+}

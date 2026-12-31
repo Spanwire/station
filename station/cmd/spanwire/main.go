@@ -78,7 +78,8 @@ const usage = `spanwire connects this machine's Claude Code sessions to Spanwire
         model server is never a flag nor printed, it comes from QWEN_CODE_API_KEY or SPANWIRE_OPENCODE_API_KEY, and
         removing an agent stays with spanwire agent <id> --off. Claude Code is always one of them.
   spanwire uninstall [--name <name>] [--keep-config]
-        stop and remove the service (and its configuration)
+        stop and remove the service (and its configuration); volumes that sessions in containers left are named, with
+        what is on no remote, and removed once you confirm it
   spanwire status [--name <name>]     the configuration (token cut short) and the service
   spanwire run [--name <name>] [--config <file>]
         run in the foreground; what the service runs
@@ -598,6 +599,10 @@ func uninstall(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	cfg, err := loadInstance(*cfgPath, *name) // read before it goes: it says where the sessions' volumes are told
+	if err != nil {
+		cfg = config.Config{DataDir: config.DataDirFor(root(), home(), *name)}
+	}
 	if err := uninstallService(sp); err != nil {
 		return err
 	}
@@ -619,7 +624,7 @@ func uninstall(args []string, out io.Writer) error {
 			return err
 		}
 	}
-	return nil
+	return leftVolumes(context.Background(), cfg, out)
 }
 
 func status(args []string, out io.Writer) error {

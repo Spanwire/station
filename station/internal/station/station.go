@@ -128,6 +128,7 @@ func Run(ctx context.Context, cfg config.Config, cfgPath, name, version string, 
 		claimed = front.ShowClaimed
 	}
 	d = Driver(ctx, cfg, version, client, l.Nudge, local, claimed, ap, f, noted, taskFolder, log)
+	client.Revoked = func() { go d.StopContained(ctx) }
 	if keeper != nil {
 		go keeper.Run(ctx)
 	}
