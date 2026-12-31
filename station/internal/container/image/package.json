@@ -4,6 +4,6 @@
   "private": true,
   "license": "GPL-3.0-only",
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.115.0"
+    "@agentclientprotocol/claude-agent-acp": "0.118.1"
   }
 }
