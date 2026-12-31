@@ -81,7 +81,7 @@ func adminContainers(name string, on bool) error {
 		return err
 	}
 	if a.Containers != nil && *a.Containers != on {
-		return fmt.Errorf("containers are set by the administrator in %s: change it there, then restart the station", path)
+		return setByAdmin("containers are", path)
 	}
 	return nil
 }
@@ -94,7 +94,12 @@ func adminSets(name, id string) error {
 		return err
 	}
 	if id == "qwen-code" && a.QwenCode != nil || id == "opencode" && a.OpenCode != nil {
-		return fmt.Errorf("%s is set by the administrator in %s: change it there, then restart the station", id, path)
+		return setByAdmin(id+" is", path)
 	}
 	return nil
+}
+
+// setByAdmin is the refusal of a change to what the administrator's file at path sets; what names it, with its verb.
+func setByAdmin(what, path string) error {
+	return fmt.Errorf("%s set by the administrator in %s: change it there, then restart the station", what, path)
 }
