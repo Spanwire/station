@@ -123,9 +123,10 @@ const usage = `spanwire connects this machine's Claude Code sessions to Spanwire
   spanwire containers off [--name <name>] [--config <file>]
   spanwire containers status [--name <name>] [--config <file>]
         run new driven sessions in containers of their own, with rootless Podman 5 or newer (Linux, and a station
-        that doesn't run as root), from the station's next start. on asks for the token of your own
-        claude setup-token (or reads it from CLAUDE_CODE_OAUTH_TOKEN), keeps it in the station's data folder, and builds
-        the sessions' image. A session works in its own clone of its folder's repository and sees none of this
+        that doesn't run as root), from the station's next start. A session started in Spanwire runs on its starter's
+        own token from their account there, kept in memory only. For sessions started on this machine, on asks for
+        the token of your claude setup-token (or reads it from CLAUDE_CODE_OAUTH_TOKEN) and keeps it in the station's
+        data folder; you may leave it out. on builds the sessions' image. A session works in its own clone of its folder's repository and sees none of this
         machine's files; it can read that token. Results leave it through Git. It has no Remote Control, connectors or
         plugins, and only Claude Code runs there. Removing the session destroys the container and everything in it;
         when that holds work that is nowhere else, Spanwire asks first. When Podman can't start a container, no session

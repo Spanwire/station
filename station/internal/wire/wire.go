@@ -36,11 +36,14 @@ import "encoding/json"
 // Station.LastUpdate say whether it can, and how the last try went.
 // Protocol 18 adds what a finished session leaves on the machine (Spanwire #472, ADR 0048): the setting workingCopies
 // and its limit, Station.CleanUp, and the finished command, with which Spanwire says which sessions are finished.
+// Protocol 20 runs a session on its starter's own Claude token (Spanwire #721): DrivenAgent.UserToken says which do, and
+// MetaClaudeToken carries it.
+//
 // Protocol 19 adds a task's repository token (Spanwire #576, station #205, ADR 0059): DrivenAgent.RepositoryTokens says
 // which agents' sessions carry one, Session.Repositories which repositories a session's git has one for, by task (never the secret),
 // and the credential command gives it or takes it away. All optional: a hub that knows none of it sends no credential.
 const (
-	Protocol       = 19
+	Protocol       = 20
 	ProtocolHeader = "Station-Protocol"
 	BoundaryHeader = "Station-Boundary"
 )
@@ -358,6 +361,8 @@ type DrivenAgent struct {
 	Connectors    bool `json:"connectors"`
 	// RepositoryTokens: whether its driven sessions' git takes a task's repository token (protocol 19, ADR 0059).
 	RepositoryTokens bool `json:"repositoryTokens,omitempty"`
+	// UserToken: its sessions run on their starter\'s own Claude token (protocol 20), as those in containers do.
+	UserToken bool `json:"userToken,omitempty"`
 }
 
 // The agents a driven session can run (protocol 13).
@@ -613,6 +618,10 @@ type DrivenStart struct {
 	// Task is the task the session starts for, from session/new's MetaTask only (ADR 0063): the session works in a new
 	// folder of its own below the roots, not in Folder. "": no task's.
 	Task string `json:"-"`
+	// Spanwire marks a start that came from Spanwire, and ClaudeToken is its starter's own token there
+	// (MetaClaudeToken); in memory only.
+	Spanwire    bool   `json:"-"`
+	ClaudeToken string `json:"-"`
 }
 
 // IsDriven reports whether the start asks for a driven session.
@@ -908,6 +917,9 @@ const (
 	// MetaTask is session/new's task: the id of the task the session starts for; absent: no task's (ADR 0063). The
 	// session then works in a new folder of its own, which the station makes; the id is never part of its path.
 	MetaTask = "spanwire.app/task"
+	// MetaClaudeToken is the Claude token of the person who started the session, on session/new and every later
+	// request of it (protocol 20); it never goes on to an agent, a file or a log.
+	MetaClaudeToken = "spanwire.app/claudeToken"
 )
 
 // RefusedCode is the JSON-RPC error code of a message the station refuses; the error's message starts "refused: ".
@@ -948,6 +960,7 @@ type SessionNewParams struct {
 		Selection     *Selection `json:"spanwire.app/selection,omitempty"`
 		Agent         string     `json:"spanwire.app/agent,omitempty"`
 		Task          string     `json:"spanwire.app/task,omitempty"`
+		ClaudeToken   string     `json:"spanwire.app/claudeToken,omitempty"`
 	} `json:"_meta"`
 }
 

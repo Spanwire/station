@@ -55,6 +55,8 @@ type Podman struct {
 	state state
 	err   error         // why it isn't ready, in stateFailed
 	done  chan struct{} // closed when the preparing under way ended
+	// tokens are the Claude tokens of sessions' starters, by container (Spanwire #721): in memory only.
+	tokens map[string]string
 }
 
 // Host is the machine and the user the station runs as.
@@ -213,9 +215,9 @@ func (p *Podman) args(name, network string, env []string, command ...string) []s
 // Contain is how the ACP runner starts command with env in c's container (acprunner.Config.Contain), with the owner's
 // Claude token.
 func (p *Podman) Contain(c agent.Container, command, env []string) (argv, environ []string, err error) {
-	token, err := ReadToken(p.DataDir)
+	token, err := p.claudeToken(c)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", agent.ErrRefused, err)
+		return nil, nil, refused(err)
 	}
 	env = append(append([]string{}, env...), TokenEnv+"="+token)
 	names := make([]string, 0, len(env))
@@ -234,6 +236,7 @@ func (p *Podman) End(ctx context.Context, c agent.Container) error {
 
 // Destroy removes c's container and its volume, with everything the session kept.
 func (p *Podman) Destroy(ctx context.Context, c agent.Container) error {
+	p.Keep(c.Name, "")
 	if err := p.End(ctx, c); err != nil {
 		return err
 	}

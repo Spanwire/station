@@ -28,7 +28,11 @@ Chosen: "a file only root can write", because it is the only one that works for 
 ```json
 {
   "folders": ["/srv/work"],
-  "openCode": { "command": "/usr/local/bin/opencode", "baseUrl": "http://127.0.0.1:8090/v1", "model": "<model>" }
+  "openCode": {
+    "command": "/usr/local/bin/opencode",
+    "baseUrl": "http://127.0.0.1:8090/v1",
+    "model": "<model>"
+  }
 }
 ```
 

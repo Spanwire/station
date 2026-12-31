@@ -23,6 +23,6 @@ A station set up by Ansible could not run sessions in containers (ADR 0065): onl
 
 ## Consequences
 
-- Until spanwire#721 is built, someone still pastes a token on each machine with `spanwire containers on`, and sessions there don't start before that.
+- Sessions started on the machine itself still need a token pasted there; those started in Spanwire bring their starter's (ADR 0069).
 - The role doesn't install Podman; without it no session starts.
 - The role asks for station 0.33.0, also for those who don't set `station_containers`.

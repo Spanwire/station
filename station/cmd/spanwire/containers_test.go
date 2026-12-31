@@ -70,8 +70,8 @@ func containersOf(t *testing.T) *config.Containers {
 func TestContainersOnAndOff(t *testing.T) {
 	_, cfg, run := containersFixture(t, goodPodman)
 	agreeAgent(t, true, false)
-	if _, err := run("on"); err == nil || !strings.Contains(err.Error(), container.TokenEnv) || containersOf(t) != nil {
-		t.Fatalf("on without a token: %v", err)
+	if out, err := run("on"); err != nil || !strings.Contains(out, "No Claude token is kept here") || containersOf(t) == nil {
+		t.Fatalf("on without a token: %s, %v", out, err)
 	}
 	t.Setenv(container.TokenEnv, setupToken)
 	out, err := run("on", "--memory", "4g")
@@ -88,8 +88,8 @@ func TestContainersOnAndOff(t *testing.T) {
 	if _, err := run("on"); err != nil || containersOf(t).Memory != "4g" {
 		t.Errorf("%+v, %v", containersOf(t), err)
 	}
-	if _, err := run("on", "--new-token"); err == nil {
-		t.Error("a new token was wanted, and none asked for")
+	if out, err := run("on", "--new-token"); err != nil || !strings.Contains(out, "No Claude token is kept here") {
+		t.Errorf("a new token without a terminal: %s, %v", out, err)
 	}
 	agreeAgent(t, false, false)
 	if _, err := run("off"); err == nil || containersOf(t).Off {
