@@ -227,6 +227,15 @@ func ContainerAgent(cfg RunnerConfig, p *container.Podman, sp agent.Spawner) age
 		Contain: p.Contain}, sp)
 }
 
+// NeedsNode says whether sessions still need the machine's Node.js on a station whose new sessions run in containers:
+// those of Claude Code that began on the machine and run through ACP. It does when the registry can't be read.
+func NeedsNode(r *agent.Registry) bool {
+	entries, err := r.Load()
+	return err != nil || slices.ContainsFunc(entries, func(e agent.Entry) bool {
+		return e.Container == nil && e.Runner == RunnerACP && agent.ToolOf(e.Agent) == agent.ClaudeCode
+	})
+}
+
 // InstallACP makes sure the ACP adapter is installed (npm, when its version differs) and Node new enough, and builds
 // the ACP runner; it can take minutes, so the station runs it in the background.
 func InstallACP(ctx context.Context, cfg RunnerConfig, r run.Runner, sp agent.Spawner) (agent.Agent, error) {
