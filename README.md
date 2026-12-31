@@ -11,7 +11,7 @@ Underneath, it is a thin layer over Claude Code's own background sessions (`clau
 ## Install
 
 ```sh
-brew install spanwire/tap/spanwire            # Mac; on Debian and Ubuntu: sudo apt install spanwire, from https://apt.spanwire.app
+brew install spanwire/tap/spanwire-cli            # Mac; on Debian and Ubuntu: sudo apt install spanwire, from https://apt.spanwire.app
 spanwire install --url https://spanwire.example.org --start-dir ~/work   # prints a code to approve in Spanwire
 ```
 

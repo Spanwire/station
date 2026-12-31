@@ -82,7 +82,7 @@ echo "deb [signed-by=/etc/apt/keyrings/spanwire.gpg] https://apt.spanwire.app st
 apt-get update
 apt-get install -y spanwire`
 
-const brewScript = `brew install spanwire/tap/spanwire`
+const brewScript = `brew install spanwire/tap/spanwire-cli`
 
 // archiveScript installs the latest release's archive for this system, without root, once its checksum matches. $1 is
 // linux or darwin, $2 amd64 or arm64.

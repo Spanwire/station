@@ -7,6 +7,6 @@
 
 - name: Install the station
   community.general.homebrew_cask:
-    name: spanwire/tap/spanwire
+    name: spanwire/tap/spanwire-cli
     state: "{{ station_package_state }}"
     path: "{{ __station_brew }}/bin"

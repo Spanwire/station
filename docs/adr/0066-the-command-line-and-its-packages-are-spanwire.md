@@ -11,7 +11,7 @@ Spanwire ADR 0078 planned one command line with `spanwire station …` and kept 
 
 ## Decision
 
-"Station" stays the name of the thing in prose. Everything a person types or installs is `spanwire`: the binary, the apt package and the Homebrew cask, the service units (`spanwire`, `spanwire-sessions`), the configuration and state folders, the Go module and the repository (`Spanwire/cli`). The `STATION_*` environment variables are `SPANWIRE_*`; the station's token is `SPANWIRE_STATION_TOKEN`, since `SPANWIRE_TOKEN` is the API token `spanwire acp` reads.
+"Station" stays the name of the thing in prose. Everything a person types or installs is `spanwire`: the binary and the apt package, the Homebrew cask (`spanwire-cli`; the Mac app's is `spanwire-app`), the service units (`spanwire`, `spanwire-sessions`), the configuration and state folders, the Go module and the repository (`Spanwire/cli`). The `STATION_*` environment variables are `SPANWIRE_*`; the station's token is `SPANWIRE_STATION_TOKEN`, since `SPANWIRE_TOKEN` is the API token `spanwire acp` reads.
 
 No backwards compatibility: no `station` alias or link, no `spanwire station …`, no reading of old names.
 

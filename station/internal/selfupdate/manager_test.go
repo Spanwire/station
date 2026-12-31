@@ -43,13 +43,13 @@ func brewed(t *testing.T, kind, name string) (link, prefix string) {
 // The package manager is known from where the program really lies, and from nothing else.
 func TestFindHomebrew(t *testing.T) {
 	for _, kind := range []string{"Cellar", "Caskroom"} {
-		link, prefix := brewed(t, kind, "spanwire")
+		link, prefix := brewed(t, kind, "spanwire-cli")
 		m := Find(context.Background(), link, System{GOOS: "darwin", Runner: run.Exec{}})
 		if m.By != wire.UpdatesHomebrew || m.Why != "" || len(m.steps) != 2 {
 			t.Fatalf("%s: %+v", kind, m)
 		}
 		brew := filepath.Join(prefix, "bin", "brew")
-		if got := m.steps[0].String() + "; " + m.steps[1].String(); got != brew+" update; "+brew+" upgrade spanwire/tap/spanwire" {
+		if got := m.steps[0].String() + "; " + m.steps[1].String(); got != brew+" update; "+brew+" upgrade spanwire/tap/spanwire-cli" {
 			t.Errorf("%s: %s", kind, got)
 		}
 		if env := strings.Join(m.steps[1].Env, " "); !strings.Contains(env, "HOMEBREW_NO_AUTO_UPDATE=1") || !strings.Contains(env, "HOMEBREW_NO_ASK=1") {
@@ -59,7 +59,7 @@ func TestFindHomebrew(t *testing.T) {
 }
 
 func TestFindHomebrewRefuses(t *testing.T) {
-	link, prefix := brewed(t, "Caskroom", "spanwire")
+	link, prefix := brewed(t, "Caskroom", "spanwire-cli")
 	if m := Find(context.Background(), link, System{GOOS: "darwin", Root: true, Runner: run.Exec{}}); m.By != wire.UpdatesNone || !strings.Contains(m.Why, "root") {
 		t.Errorf("as root: %+v", m)
 	}

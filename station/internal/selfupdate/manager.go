@@ -16,7 +16,7 @@ import (
 
 // The station's package, as Homebrew's tap and the apt repository call it.
 const (
-	brewPackage = "spanwire/tap/spanwire"
+	brewPackage = "spanwire/tap/spanwire-cli"
 	debPackage  = "spanwire"
 )
 
@@ -38,7 +38,7 @@ type Manager struct {
 
 // brewPath is a program of Homebrew's package station: its prefix, then the Cellar (a formula) or the Caskroom (a cask,
 // which releases are).
-var brewPath = regexp.MustCompile(`^(/.+)/(?:Cellar|Caskroom)/spanwire/[^/]+/`)
+var brewPath = regexp.MustCompile(`^(/.+)/(?:Cellar|Caskroom)/spanwire-cli/[^/]+/`)
 
 // findTimeout bounds asking dpkg.
 const findTimeout = 10 * time.Second

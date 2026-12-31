@@ -81,7 +81,7 @@ nfpms:
           mode: 0644
 
 homebrew_casks:
-  - name: spanwire
+  - name: spanwire-cli
     ids: [spanwire]
     binaries: [spanwire]
     repository:

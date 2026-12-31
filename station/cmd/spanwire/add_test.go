@@ -289,7 +289,7 @@ func TestAddAsRootAndOnAMacShowsThePackageManager(t *testing.T) {
 			m.program("uname", `[ "$1" = -s ] && echo Darwin || echo arm64`)
 			m.program("launchctl", "exit 0")
 			m.program("brew", "exit 0")
-		}, "brew install spanwire/tap/spanwire"},
+		}, "brew install spanwire/tap/spanwire-cli"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newFarMachine(t)
