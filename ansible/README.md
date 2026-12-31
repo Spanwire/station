@@ -1,4 +1,4 @@
-# spanwire.station
+# spanwire.cli
 
 An Ansible collection with one role, [`station`](roles/station/README.md): it sets up a [Spanwire station](https://docs.spanwire.app/stations/) on Debian, Ubuntu and macOS.
 

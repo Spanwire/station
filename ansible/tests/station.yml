@@ -2,4 +2,4 @@
 - name: Set up a station
   hosts: all
   roles:
-    - role: spanwire.station.station
+    - role: spanwire.cli.station

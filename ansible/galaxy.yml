@@ -1,7 +1,7 @@
 # Installed from Git, not published on Ansible Galaxy (ADR 0049):
 #   ansible-galaxy collection install git+https://github.com/Spanwire/cli.git#/ansible/
 namespace: spanwire
-name: station
+name: cli
 version: 0.1.0
 readme: README.md
 authors:

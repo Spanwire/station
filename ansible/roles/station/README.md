@@ -1,11 +1,11 @@
-# The role `spanwire.station.station`
+# The role `spanwire.cli.station`
 
 Sets up one Spanwire station: the package, its registration, what it may do, and its service. A second run changes nothing.
 
 ```yaml
 - hosts: build_servers
   roles:
-    - role: spanwire.station.station
+    - role: spanwire.cli.station
       vars:
         station_url: https://spanwire.example.org
         station_set_up_key: "{{ vault_station_set_up_key }}" # one key for all machines, from your vault
@@ -59,7 +59,7 @@ If the station is registered at another address than `station_url`, the role sto
 | `station_claude`         | `claude`                               | The Claude Code command of a new station.                                                                                                                                                                                                                                           |
 | `station_path`           | `[]`                                   | Folders ahead of the new station's `PATH`, such as that of a Node.js from a version manager.                                                                                                                                                                                        |
 
-The types and every field are in [`meta/argument_specs.yml`](meta/argument_specs.yml); `ansible-doc -t role spanwire.station.station` shows them.
+The types and every field are in [`meta/argument_specs.yml`](meta/argument_specs.yml); `ansible-doc -t role spanwire.cli.station` shows them.
 
 ## What the station may do
 
