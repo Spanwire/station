@@ -539,7 +539,7 @@ func TestReloadAndRemoveWithWaitingPrompts(t *testing.T) {
 	if err := f.d.Reload(context.Background(), id, nil); !errors.Is(err, agent.ErrRefused) {
 		t.Fatalf("reload: %v", err)
 	}
-	if err := f.d.Remove(context.Background(), id); err != nil {
+	if _, err := f.d.Remove(context.Background(), id, ""); err != nil {
 		t.Fatal(err)
 	}
 	if left := leftOver(dir); len(left) != 0 {

@@ -18,4 +18,4 @@ jobs:
       security-events: write
     uses: Marceltov/engineering-conventions/.github/workflows/codeql.yml@main
     with:
-      languages: '["go", "actions"]'
+      languages: '["go", "actions", "javascript-typescript"]'

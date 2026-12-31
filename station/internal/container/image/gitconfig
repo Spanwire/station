@@ -1,0 +1,11 @@
+# Git in a session's container: the only login it has is the task's repository token the station hands it (ADR 0065).
+[credential]
+	helper = /opt/spanwire/git-token.js
+	useHttpPath = true
+[url "https://github.com/"]
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
+[init]
+	defaultBranch = main
+[advice]
+	detachedHead = false

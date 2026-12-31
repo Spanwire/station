@@ -89,7 +89,7 @@ func TestRecordedHistory(t *testing.T) {
 	waitFor(t, "both turns in the history", func() bool {
 		return inOrder(past(t, f.d, id), append(first, `"text":"again"`, "echo: again")...)
 	})
-	if err := f.d.Remove(context.Background(), id); err != nil {
+	if _, err := f.d.Remove(context.Background(), id, ""); err != nil {
 		t.Fatal(err)
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 {

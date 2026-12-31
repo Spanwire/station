@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Spanwire/station/station/internal/confined"
 )
 
 // Move is the last thing that happened in a conversation, as far as the transcript tells.
@@ -53,7 +54,7 @@ var ErrNoConversation = errors.New("no message of the conversation found in the 
 // A line that is not valid JSON (one Claude Code is still writing) is skipped.
 func ReadTranscript(path string) (Transcript, error) {
 	var t Transcript
-	f, err := os.Open(path)
+	f, err := confined.Open(path)
 	if err != nil {
 		return t, err
 	}

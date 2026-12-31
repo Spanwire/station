@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/Spanwire/station/station/internal/agent"
@@ -18,6 +19,7 @@ import (
 	"github.com/Spanwire/station/station/internal/claude"
 	"github.com/Spanwire/station/station/internal/config"
 	"github.com/Spanwire/station/station/internal/connectors"
+	"github.com/Spanwire/station/station/internal/container"
 	"github.com/Spanwire/station/station/internal/driver"
 	"github.com/Spanwire/station/station/internal/gitcred"
 	"github.com/Spanwire/station/station/internal/hub"
@@ -51,6 +53,11 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	rc.GitEnv = driver.GitEnv(creds)
 	env := rc.Env
 	agents, chosen, reason := driver.Agents(rc, sp)
+	boxes := Podman(cfg, log)
+	if boxes != nil {
+		agents[driver.RunnerContainer] = driver.ContainerAgent(rc, boxes, sp)
+		go func() { _ = boxes.Ready(ctx) }() // builds the image after an update, before a start needs it
+	}
 	if chosen == driver.RunnerStreamJSON {
 		log.Warn("driven sessions run through stream-json", "reason", reason)
 	}
@@ -82,10 +89,10 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		Records:    &record.Store{Dir: filepath.Join(cfg.DataDir, "history"), Log: log},
 		Waiting:    &waiting.Store{Dir: filepath.Join(cfg.DataDir, "waiting"), Log: log},
 		Connectors: connectorsFor(cfg), KeepPlugins: cfg.KeepPlugins,
-		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir),
+		Post: post, Tokens: tokens, Named: named, RelayedAgents: cfg.Approve, Changed: changed, Log: log, AwaitListing: await, RunningAs: runningAs(cfg.ClaudeConfigDir), OnMachine: onMachine(cfg.ClaudeConfigDir),
 		ClaudeVersion: claude.CLI{Runner: run.Exec{}, Command: cfg.Claude, Env: env}.Version,
 		Git:           cfg.Git, Run: run.Exec{}, WorkingCopies: cfg.CopiesLimit(), GitCall: gitCall, TaskFolder: taskFolder, GitCredentials: creds,
-		Answered: claimed,
+		Answered: claimed, Containers: boxes, Contain: cfg.Contains(),
 	})
 	if creds != nil {
 		creds.SetPidOf(d.ProcessPid) // only a session's own process and what it runs get its token
@@ -95,6 +102,15 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 		go installACP(ctx, d, rc, sp, log)
 	}
 	return d
+}
+
+// Podman is what runs the station's sessions in containers (ADR 0065); nil on a station that isn't set up for it.
+func Podman(cfg config.Config, log *slog.Logger) *container.Podman {
+	if cfg.Containers == nil {
+		return nil
+	}
+	return &container.Podman{Command: cfg.Containers.Podman, Memory: cfg.Containers.Memory, DataDir: cfg.DataDir, Run: run.Exec{}, Log: log,
+		Host: container.Host{OS: runtime.GOOS, UID: os.Geteuid()}}
 }
 
 // gitCredentials is where a connected station keeps its sessions' repository tokens and answers their git (protocol
@@ -270,4 +286,12 @@ func installACP(ctx context.Context, d *driver.Driver, rc driver.RunnerConfig, s
 	}
 	log.Info("driven sessions run through the ACP adapter")
 	d.UseRunner(driver.RunnerACP, a, "")
+}
+
+// onMachine says whether Claude Code keeps a conversation of that id in its folder configDir.
+func onMachine(configDir string) func(sessionID string) bool {
+	return func(id string) bool {
+		_, err := os.Stat(claude.FindTranscript(configDir, "", id))
+		return err == nil
+	}
 }

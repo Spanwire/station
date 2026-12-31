@@ -528,3 +528,55 @@ func TestSessionNewForATask(t *testing.T) {
 		t.Fatalf("the task's session works in %+v, want a folder in %s", sessions, filepath.Join(f.root, driver.TaskFolders))
 	}
 }
+
+// removing refuses to remove a session until it is given the value it asked for.
+type removing struct {
+	fakeDriven
+	discard []string
+}
+
+func (r *removing) Remove(_ context.Context, _, discard string) (*wire.RemoveRefused, error) {
+	r.discard = append(r.discard, discard)
+	if discard == "" {
+		return &wire.RemoveRefused{Reason: "2 unpushed commits", DiscardUnpushed: "ab12@spanwire-session-1", Unpushed: 2}, nil
+	}
+	return nil, nil
+}
+
+// A driven session in a container that holds work of its own is kept as `claude rm` keeps one: Spanwire gets what would
+// be lost and the value to confirm it with.
+func TestRemoveDrivenRefusedForItsWork(t *testing.T) {
+	d := &removing{}
+	a := newActions(&runtest.Fake{})
+	a.Driven = d
+	do := func(args string) wire.Result {
+		return a.Do(context.Background(), wire.Command{ID: "1", Action: wire.ActionRemove, Args: json.RawMessage(args)})
+	}
+	r := do(`{"sessionId":"` + drivenID + `"}`)
+	if !r.OK || !sameJSON(string(resultOf(t, r)), `{"removed":false,"reason":"2 unpushed commits","discardUnpushed":"ab12@spanwire-session-1","worktree":null,"unpushed":2,"dirty":0}`) {
+		t.Fatalf("%s", resultJSON(t, r))
+	}
+	// session/delete can't ask, so it says no rather than answer that the session is gone
+	out := decoded(t, a.ACP(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","id":"sw-1","method":"session/delete","params":{"sessionId":"`+drivenID+`"}}`)))
+	if !refusedWith(out, "2 unpushed commits") {
+		t.Fatalf("%v", out)
+	}
+	d.discard = nil
+	if r = do(`{"sessionId":"` + drivenID + `"}`); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if r = do(`{"sessionId":"` + drivenID + `","discardUnpushed":"ab12@spanwire-session-1"}`); !r.OK || !sameJSON(string(resultOf(t, r)), `{"removed":true}`) || len(d.discard) != 2 {
+		t.Fatalf("%s, %v", resultJSON(t, r), d.discard)
+	}
+}
+
+// Where sessions run in containers, none starts with claude --bg on the machine.
+func TestNoBackgroundStartBesideContainers(t *testing.T) {
+	fake := &runtest.Fake{}
+	a := newActions(fake)
+	a.Contain = true
+	r := a.Do(context.Background(), wire.Command{ID: "1", Action: wire.ActionStart, Args: json.RawMessage(`{"prompt":"hi"}`)})
+	if r.OK || !strings.Contains(r.Error, "containers") || len(fake.Calls) != 0 {
+		t.Errorf("%+v, ran %v", r, fake.Calls)
+	}
+}

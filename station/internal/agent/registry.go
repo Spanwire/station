@@ -73,6 +73,9 @@ type Entry struct {
 	FirstRequest string `json:"firstRequest,omitempty"`
 	// Task: the session is a task's, in a folder the station made for it (ADR 0063); a resume keeps it so.
 	Task bool `json:"task,omitempty"`
+	// Container: the session runs in a container of its own (ADR 0065); nil on the machine. Folder then only says which
+	// of the machine's folders it was started for.
+	Container *Container `json:"container,omitempty"`
 }
 
 type registryFile struct {

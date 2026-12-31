@@ -86,12 +86,16 @@ func (d *Driver) split(ctx context.Context, id string) (done bool, err error) {
 	if r.Busy || !ok || !agent.ValidSessionID(now) || now == id || d.Has(now) {
 		return false, nil
 	}
+	if e.Container != nil && d.o.OnMachine != nil && d.o.OnMachine(now) {
+		d.o.Log.Error("driven session: its container names a session of this machine's as the one it goes on as", "session", id, "named", now)
+		return false, nil
+	}
 	if name == "" || name == e.Name {
 		name = nextName(e.Name, now)
 	}
 	next := agent.Entry{SessionID: now, Name: name, Folder: e.Folder, Agent: e.Agent, Runner: e.Runner, Mode: e.Mode, Model: e.Model,
 		Created: d.o.Now().UTC(), Stopped: true, RemoteControl: e.RemoteControl, ContinuesFrom: id, AgentName: e.AgentName, Key: e.Key, AgentReason: e.AgentReason,
-		Selection: e.Selection, Images: e.Images, Origin: e.Origin, Branch: e.Branch, Task: e.Task}
+		Selection: e.Selection, Images: e.Images, Origin: e.Origin, Branch: e.Branch, Task: e.Task, Container: e.Container}
 	if d.o.GitCredentials != nil {
 		if err := d.o.GitCredentials.Inherit(id, now); err != nil {
 			d.o.Log.Error("driven session cleared: keeping its repositories locked", "session", id, "error", err)

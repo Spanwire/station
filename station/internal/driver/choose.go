@@ -15,6 +15,8 @@ import (
 	"github.com/Spanwire/station/station/internal/agent/acprunner"
 	"github.com/Spanwire/station/station/internal/agent/streamjson"
 	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/station/station/internal/container"
 	"github.com/Spanwire/station/station/internal/run"
 	"github.com/Spanwire/station/station/internal/wire"
 )
@@ -216,6 +218,13 @@ func Agents(cfg RunnerConfig, sp agent.Spawner) (agents map[string]agent.Agent, 
 		return agents, RunnerStreamJSON, "stream-json is set in the station's config"
 	}
 	return agents, RunnerInstalling, "the ACP adapter is being checked or installed"
+}
+
+// ContainerAgent is the runner of sessions in p's containers (ADR 0065): the ACP adapter and the Claude Code of their
+// image. Nothing of the machine's configuration reaches them, the app-stop hook and Claude's flags included.
+func ContainerAgent(cfg RunnerConfig, p *container.Podman, sp agent.Spawner) agent.Agent {
+	return acprunner.New(acprunner.Config{Command: []string{"claude-agent-acp"}, Env: []string{config.SessionEnv + "=1"}, AllowBypass: cfg.AllowBypass, Version: cfg.Version,
+		Contain: p.Contain}, sp)
 }
 
 // InstallACP makes sure the ACP adapter is installed (npm, when its version differs) and Node new enough, and builds

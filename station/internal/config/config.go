@@ -70,6 +70,9 @@ type Config struct {
 	// OpenCode, when set, offers OpenCode for driven sessions (ADR 0036), on this machine only, as QwenCode.
 	// The administrator's file (Managed) replaces either, when it names it.
 	OpenCode *OpenCode `json:"openCode,omitempty"`
+	// Containers, when set, runs driven sessions in containers of their own (ADR 0065), on this machine only: no command
+	// from Spanwire sets or changes it (V14).
+	Containers *Containers `json:"containers,omitempty"`
 	// Tasks are the owner's limits on the tasks Spanwire hands this station; nil sets none. The administrator's
 	// file (Managed) replaces them, when it names them.
 	Tasks *Tasks `json:"tasks,omitempty"`
@@ -373,6 +376,9 @@ func (c Config) validateDriven() error {
 			return err
 		}
 	}
+	if err := c.checkContainers(); err != nil {
+		return err
+	}
 	if c.QwenCode != nil {
 		if err := c.QwenCode.Check(); err != nil {
 			return err
@@ -441,7 +447,7 @@ func CheckURL(raw string, allowHTTP bool) error {
 	case "http":
 		host := u.Hostname()
 		ip := net.ParseIP(host)
-		if host == "localhost" || (ip != nil && ip.IsLoopback()) {
+		if loopback(host) {
 			return nil
 		}
 		if !allowHTTP {
@@ -506,8 +512,13 @@ func (c Config) Unencrypted() bool {
 	if err != nil || u.Scheme != "http" {
 		return false
 	}
-	ip := net.ParseIP(u.Hostname())
-	return u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback())
+	return !loopback(u.Hostname())
+}
+
+// loopback says whether host is this machine itself.
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 // Load reads the configuration file and fills defaults.

@@ -14,6 +14,7 @@ import (
 	"github.com/Spanwire/station/station/internal/acp"
 	"github.com/Spanwire/station/station/internal/agent"
 	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/station/station/internal/confined"
 	"github.com/Spanwire/station/station/internal/wire"
 )
 
@@ -31,7 +32,18 @@ type History func(ctx context.Context, sessionID, folder string, before *string,
 // oldest transcript line a page holds, so the next page reads backwards from there and a long transcript costs no
 // more than the page.
 func TranscriptHistory(configDir string) History {
-	return LineHistory(func(sessionID, folder string) string { return claude.FindTranscript(configDir, folder, sessionID) },
+	return transcripts(func(sessionID, folder string) string { return claude.FindTranscript(configDir, folder, sessionID) })
+}
+
+// ContainerHistory is TranscriptHistory of a session in the container c (ADR 0065), whose transcript is in its volume.
+func ContainerHistory(c agent.Container) History {
+	return transcripts(func(sessionID, _ string) string {
+		return claude.TranscriptPath(c.ClaudeDir(), agent.ContainerProject, sessionID)
+	})
+}
+
+func transcripts(path func(sessionID, folder string) string) History {
+	return LineHistory(path,
 		countEntries,
 		func(sessionID string) func([]byte) []wire.HistoryEntry {
 			tr := NewTranslator(sessionID)
@@ -54,7 +66,7 @@ func LineHistory(path func(sessionID, folder string) string, count func([]byte) 
 		if p == "" {
 			return page, nil
 		}
-		f, err := os.Open(p)
+		f, err := confined.Open(p)
 		if errors.Is(err, os.ErrNotExist) {
 			return page, nil // nothing written yet
 		}
@@ -250,7 +262,7 @@ func truncateStrings(v any, cut *bool) any {
 
 // LastLine is a file's last line that isn't empty and the byte offset it starts at; none for a missing or empty file.
 func LastLine(path string) (at int64, line []byte, err error) {
-	f, err := os.Open(path)
+	f, err := confined.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil, nil
 	}

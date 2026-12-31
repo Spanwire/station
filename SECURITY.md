@@ -36,4 +36,4 @@ gh attestation verify station_X.Y.Z_linux_amd64.tar.gz --repo Spanwire/station
 - Dependabot alerts and security updates: a pull request for a fixed version as soon as an advisory is known; patch and minor bumps merge by themselves once CI is green.
 - Secret scanning with push protection: a pushed token is refused.
 - CodeQL code scanning on every pull request and weekly, from the [shared workflow](https://github.com/Marceltov/engineering-conventions/blob/main/.github/workflows/codeql.yml) of Marcel Bruckner's engineering conventions, which leaves out only the tests (`*_test.go`).
-- A daily audit with `govulncheck` of the code on `main` and of the newest release's binary (`.github/workflows/audit.yml`).
+- A daily audit with `govulncheck` of the code on `main` and of the newest release's binary, and with `npm audit` of the packages in the image driven sessions run in (`.github/workflows/audit.yml`).

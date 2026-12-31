@@ -2,7 +2,8 @@ version: 2
 updates:
   - package-ecosystem: gomod
     directory: /station
-    schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
+    schedule:
+      { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
     cooldown: { default-days: 14 }
     commit-message: { prefix: Dependencies }
     labels: [dependencies]
@@ -12,7 +13,8 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: pip # ansible, ansible-core and ansible-lint, which CI checks the collection with
     directory: /ansible/tests
-    schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
+    schedule:
+      { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
     cooldown: { default-days: 14 }
     commit-message: { prefix: Dependencies }
     labels: [dependencies]
@@ -22,7 +24,8 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: docker
     directory: /
-    schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
+    schedule:
+      { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
     cooldown: { default-days: 14 }
     commit-message: { prefix: Dependencies }
     labels: [dependencies]
@@ -30,9 +33,29 @@ updates:
     ignore:
       - dependency-name: node
         update-types: [version-update:semver-major]
+  - package-ecosystem: docker # the image driven sessions run in (ADR 0065)
+    directory: /station/internal/container/image
+    schedule:
+      { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
+    cooldown: { default-days: 14 }
+    commit-message: { prefix: Dependencies }
+    labels: [dependencies]
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+  - package-ecosystem: npm # the ACP adapter in that image; a test wants acprunner.AdapterVersion to be the same
+    directory: /station/internal/container/image
+    schedule:
+      { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
+    cooldown: { default-days: 14 }
+    commit-message: { prefix: Dependencies }
+    labels: [dependencies]
+    open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
+    schedule:
+      { interval: weekly, day: monday, time: "05:00", timezone: Europe/Berlin }
     cooldown: { default-days: 14 }
     commit-message: { prefix: Dependencies }
     labels: [dependencies]

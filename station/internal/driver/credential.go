@@ -35,6 +35,10 @@ func (d *Driver) Credential(a wire.CredentialArgs) error {
 	l := d.live[a.SessionID]
 	d.mu.Unlock()
 	if a.Repository == nil {
+		if l != nil && l.container != nil {
+			defer d.o.Changed()
+			return d.giveToken(l, a.Task, nil)
+		}
 		if l != nil {
 			d.o.GitCredentials.Forget(l.sess.ProcKey(), a.SessionID, a.Task)
 			d.o.Changed()
@@ -50,6 +54,10 @@ func (d *Driver) Credential(a wire.CredentialArgs) error {
 	if !d.carriesTokens(l.kind) {
 		return fmt.Errorf("%w: %s sessions can't carry a repository token", agent.ErrRefused, agent.KindOf(l.kind).Name)
 	}
+	if l.container != nil {
+		defer d.o.Changed()
+		return d.giveToken(l, a.Task, a.Repository)
+	}
 	if err := d.o.GitCredentials.Set(l.sess.ProcKey(), a.SessionID, a.Task, *a.Repository); err != nil {
 		return fmt.Errorf("%w: the repository token: %w", agent.ErrRefused, err)
 	}
@@ -61,6 +69,9 @@ func (d *Driver) Credential(a wire.CredentialArgs) error {
 func (d *Driver) repositoriesOf(id string, l *live) []wire.SessionRepository {
 	if d.o.GitCredentials == nil {
 		return nil
+	}
+	if l.container != nil {
+		return l.containerRepositories(d.o.Now())
 	}
 	return d.o.GitCredentials.Repositories(l.sess.ProcKey(), id)
 }

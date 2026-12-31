@@ -46,6 +46,8 @@ type Actions struct {
 	Log     *slog.Logger // slog.Default() when nil
 	// Driven runs the driven sessions (protocol 4); nil on a station that runs none.
 	Driven Driven
+	// Contain: new sessions run in containers (ADR 0065), so none starts with claude --bg on the machine.
+	Contain bool
 	// Signal and Alive end a terminal session's claude for take_over: syscall.Kill and proc.OS when nil.
 	Signal func(pid int, sig syscall.Signal) error
 	Alive  func(pid int) bool
@@ -74,7 +76,7 @@ type Driven interface {
 	Replay(ctx context.Context, sessionID string, afterSeq int64) (wire.ReplayResult, error)
 	Stop(ctx context.Context, sessionID string) error
 	Reload(ctx context.Context, sessionID string, sel *wire.Selection) error
-	Remove(ctx context.Context, sessionID string) error
+	Remove(ctx context.Context, sessionID, discard string) (*wire.RemoveRefused, error)
 	Settings(ctx context.Context, a wire.SettingsArgs) (wire.StationSettings, error)
 	TakeOver(ctx context.Context, a wire.TakeOverArgs, name, folder string, end func(context.Context) error) (wire.StartResult, error)
 }
@@ -385,6 +387,9 @@ func (a *Actions) start(ctx context.Context, args wire.StartArgs) (wire.StartRes
 		args.Name, args.Agent = name, ReachableFrom(ctx)
 		return a.Driven.Start(ctx, args)
 	}
+	if a.Contain {
+		return wire.StartResult{}, errors.New("refused: new sessions run in containers on this station, and one with claude --bg can't; start a driven session")
+	}
 	var mcp *claude.MCP
 	if args.MCP != nil {
 		mcp = &claude.MCP{URL: args.MCP.URL, Token: args.MCP.Token}
@@ -451,8 +456,12 @@ func (a *Actions) remove(ctx context.Context, args wire.RemoveArgs) (any, error)
 		return nil, fmt.Errorf("%q is not a value `claude rm` reports for --discard-unpushed", args.DiscardUnpushed)
 	}
 	if a.isDriven(args.SessionID) { // its transcript stays, as Claude Code keeps it
-		if err := a.Driven.Remove(ctx, args.SessionID); err != nil {
+		refused, err := a.Driven.Remove(ctx, args.SessionID, args.DiscardUnpushed)
+		if err != nil {
 			return nil, err
+		}
+		if refused != nil { // work in its container that is nowhere else (ADR 0065)
+			return *refused, nil
 		}
 		return wire.RemoveResult{Removed: true}, nil
 	}

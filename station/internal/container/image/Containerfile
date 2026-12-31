@@ -1,0 +1,23 @@
+# The image a driven session's container runs (ADR 0065): Claude Code, its ACP adapter and Git. The station builds it
+# with rootless Podman and tags it with a digest of this folder, so a change here is a new image.
+FROM docker.io/library/node:22-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298
+RUN apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl file git jq less make patch procps python3 unzip xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json /opt/spanwire/
+# npm brings Claude Code for both C libraries; this image has glibc.
+RUN npm ci --prefix /opt/spanwire --omit=dev --no-audit --no-fund --no-update-notifier --loglevel=error \
+ && rm -rf /root/.npm /opt/spanwire/node_modules/@anthropic-ai/claude-agent-sdk-linux-*-musl
+COPY gitconfig /etc/gitconfig
+COPY --chmod=0755 git-token.js prepare.js unsaved.js /opt/spanwire/
+# What a session writes is in its volume, which Podman fills from /session when it is new; everything else is read-only.
+RUN install -d -o node -g node /session /session/project /session/claude /session/home && install -d -o node -g node -m 1777 /session/tmp \
+ && rm -rf /tmp && ln -s /session/tmp /tmp
+USER node
+ENV HOME=/session/home CLAUDE_CONFIG_DIR=/session/claude \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 \
+    NPM_CONFIG_PREFIX=/session/home/.local \
+    PATH=/opt/spanwire/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/session/home/.local/bin
+# Nothing the session installs stands in for the programs the adapter, the token helper and the check of its work run.
+ENTRYPOINT []
+WORKDIR /session/project

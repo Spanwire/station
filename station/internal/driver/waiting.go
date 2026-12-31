@@ -263,9 +263,9 @@ func (d *Driver) dropLeft(id string, answer func(id json.RawMessage) acp.Message
 	if !ok || agent.KindOf(e.Agent).QueuesPrompts {
 		return nil
 	}
-	mu, _ := d.resuming.LoadOrStore(id, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	mu := d.resumeLock(id)
+	mu.Lock()
+	defer mu.Unlock()
 	if e, ok = d.entry(id); !ok {
 		return nil
 	}

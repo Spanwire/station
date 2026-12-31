@@ -71,7 +71,7 @@ func TestASessionCarriesItsTasksToken(t *testing.T) {
 	if err := f.d.Credential(wire.CredentialArgs{SessionID: "00000000-0000-4000-8000-000000000000", Task: "task-1", Repository: repositoryToken("ghu_x")}); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("an unknown session: %v", err)
 	}
-	if err := f.d.Remove(context.Background(), id); err != nil {
+	if _, err := f.d.Remove(context.Background(), id, ""); err != nil {
 		t.Fatal(err)
 	}
 	if locks, _ := os.ReadFile(filepath.Join(dir, "git", "sessions.json")); strings.Contains(string(locks), id) {
