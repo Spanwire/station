@@ -147,6 +147,8 @@ const usage = `spanwire connects this machine's Claude Code sessions to Spanwire
         field of the station's configuration does (and in its place).
         "wakeOnLan": false keeps the machine's network from Spanwire, so that it can't be woken over it, and
         sends no wake-up packet for another machine; it too stands in place of the configuration's.
+        "containers": true runs new driven sessions in containers, as containers on does, false on the machine;
+        Podman must be there. It carries no token: a session in a container still needs one, set with containers on.
         "updates": false keeps Spanwire from asking the station to update itself, as install's --no-updates does.
         Every field may be left out. "folders" are all the folders driven sessions may work in, instead of those
         added here; "openCode" and "qwenCode" (with "apiKey" if wanted, and "allowCommands", "images": true and

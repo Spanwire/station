@@ -183,3 +183,19 @@ func TestManagedStartFolder(t *testing.T) {
 		t.Errorf("no folder: %+v", c)
 	}
 }
+
+// The file switches containers on and off, keeping what the machine set for them.
+func TestManagedContainers(t *testing.T) {
+	on, off := true, false
+	t.Setenv("PATH", t.TempDir())
+	if c := (Config{}).WithManaged(Managed{Containers: &on}); !c.Contains() || c.Containers.Podman != "/usr/bin/podman" {
+		t.Errorf("on: %+v", c.Containers)
+	}
+	own := Config{Containers: &Containers{Podman: "/opt/podman", Memory: "4g"}}
+	if c := own.WithManaged(Managed{Containers: &off}); c.Contains() || c.Containers.Memory != "4g" || own.Containers.Off {
+		t.Errorf("off: %+v", c.Containers)
+	}
+	if c := (Config{}).WithManaged(Managed{Containers: &off}); c.Containers != nil {
+		t.Errorf("off on a station without containers: %+v", c.Containers)
+	}
+}

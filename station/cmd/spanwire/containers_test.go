@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,5 +144,38 @@ func TestContainersStatus(t *testing.T) {
 	if err != nil || !strings.Contains(out, "in containers") || !strings.Contains(out, "podman  ok") || !strings.Contains(out, "token   ok") ||
 		!strings.Contains(out, "boxed") || !strings.Contains(out, "stopped") || strings.Contains(out, "plain") || strings.Contains(out, setupToken) {
 		t.Errorf("%s, %v", out, err)
+	}
+}
+
+// The administrator's file holds: on and off don't go against it, status says what it says, and a station that can't
+// run containers starts no driven session.
+func TestContainersSetByTheFile(t *testing.T) {
+	_, cfg, run := containersFixture(t, goodPodman)
+	on, off := true, false
+	t.Setenv(container.TokenEnv, setupToken)
+	fileSays(t, config.Managed{Containers: &off}, nil)
+	if _, err := run("on"); err == nil || !strings.Contains(err.Error(), "administrator") || containersOf(t) != nil {
+		t.Errorf("on against the file: %v", err)
+	}
+	fileSays(t, config.Managed{Containers: &on}, nil)
+	if _, err := run("off"); err == nil || !strings.Contains(err.Error(), "administrator") {
+		t.Errorf("off against the file: %v", err)
+	}
+	if out, err := run("status"); err != nil || !strings.Contains(out, "in containers") {
+		t.Errorf("status: %s, %v", out, err)
+	}
+	if _, err := run("on"); err != nil { // as the file says: this is how the token gets there
+		t.Errorf("on with the file: %v", err)
+	}
+	if got, err := withManaged(cfg, "work"); err != nil || !got.Contains() {
+		t.Errorf("%+v, %v", got.Containers, err)
+	}
+	cfg.Approve = true
+	if got, err := withManaged(cfg, "work"); err == nil || !got.ManagedFolders || len(got.Roots) != 0 {
+		t.Errorf("a station that can't run containers is not held back: %v", err)
+	}
+	var log bytes.Buffer
+	if logManaged("work", slog.New(slog.NewTextHandler(&log, nil))); !strings.Contains(log.String(), "containers=true") {
+		t.Errorf("log: %s", log.String())
 	}
 }

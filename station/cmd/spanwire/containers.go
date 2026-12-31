@@ -65,11 +65,18 @@ func containersCmd(args []string, in *os.File, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if sub == "status" {
+		if cfg, err = withManaged(cfg, *name); err != nil {
+			fmt.Fprintln(out, "warning:", err)
+		}
+		return containersStatus(cfg, out)
+	}
+	if err := adminContainers(*name, sub == "on"); err != nil {
+		return err
+	}
 	switch sub {
 	case "off":
 		return containersOff(cfg, *name, *cfgPath, out)
-	case "status":
-		return containersStatus(cfg, out)
 	}
 	return containersOn(cfg, *name, *cfgPath, *memory, *newToken, in, out)
 }
