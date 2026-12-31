@@ -231,9 +231,12 @@ func ContainerAgent(cfg RunnerConfig, p *container.Podman, sp agent.Spawner) age
 // those of Claude Code that began on the machine and run through ACP. It does when the registry can't be read.
 func NeedsNode(r *agent.Registry) bool {
 	entries, err := r.Load()
-	return err != nil || slices.ContainsFunc(entries, func(e agent.Entry) bool {
-		return e.Container == nil && e.Runner == RunnerACP && agent.ToolOf(e.Agent) == agent.ClaudeCode
-	})
+	return err != nil || slices.ContainsFunc(entries, onMachineACP)
+}
+
+// onMachineACP is a session of Claude Code that runs on the machine through the ACP adapter.
+func onMachineACP(e agent.Entry) bool {
+	return e.Container == nil && e.Runner == RunnerACP && agent.ToolOf(e.Agent) == agent.ClaudeCode
 }
 
 // InstallACP makes sure the ACP adapter is installed (npm, when its version differs) and Node new enough, and builds
