@@ -446,7 +446,7 @@ func (d *Driver) recoverable(e agent.Entry) bool {
 	_, running := d.live[e.SessionID]
 	d.mu.Unlock()
 	// Claude Code's ACP ones are taken over once the adapter is ready
-	return !running && (e.Container != nil || e.Runner != RunnerACP || agent.ToolOf(e.Agent) != agent.ClaudeCode || !d.installing())
+	return !running && (!onMachineACP(e) || !d.installing())
 }
 
 // reattach attaches to the session's process if the supervisor still holds it, or else resumes the session; a

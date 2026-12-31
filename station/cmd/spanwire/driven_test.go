@@ -8,36 +8,52 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Spanwire/cli/station/internal/agent"
 	"github.com/Spanwire/cli/station/internal/config"
 )
 
 func TestDrivenConfig(t *testing.T) {
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	found := func(name string) (string, error) { return "/usr/bin/" + name, nil }
-	var out bytes.Buffer
 	cfg := config.Config{}
-	if err := drivenConfig(&cfg, []string{root}, true, "", found, &out); err != nil {
+	if err := drivenConfig(&cfg, []string{root}, true, "", found); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.AllowSlashCommands == nil || *cfg.AllowSlashCommands || len(cfg.Roots) != 1 || cfg.Roots[0] != root || cfg.Node != "/usr/bin/node" || out.Len() != 0 {
-		t.Fatalf("cfg %+v, out %q", cfg, out.String())
+	if cfg.AllowSlashCommands == nil || *cfg.AllowSlashCommands || len(cfg.Roots) != 1 || cfg.Roots[0] != root || cfg.Node != "/usr/bin/node" {
+		t.Fatalf("cfg %+v", cfg)
 	}
 }
 
 func TestDrivenConfigWithoutNode(t *testing.T) {
 	missing := func(string) (string, error) { return "", errors.New("not found") }
-	var out bytes.Buffer
 	cfg := config.Config{}
-	if err := drivenConfig(&cfg, nil, false, "node22", missing, &out); err != nil {
+	if err := drivenConfig(&cfg, nil, false, "node22", missing); err != nil || cfg.Node != "" || cfg.AllowSlashCommands != nil {
+		t.Fatalf("err %v, cfg %+v", err, cfg)
+	}
+}
+
+func TestNodeNote(t *testing.T) {
+	note := func(cfg config.Config) string {
+		var out bytes.Buffer
+		nodeNote(cfg, "node22", &out)
+		return out.String()
+	}
+	contained := config.Config{DataDir: t.TempDir(), Containers: &config.Containers{}}
+	if got := note(config.Config{}); !strings.Contains(got, "node22 is not on PATH; driven sessions run Claude Code through stream-json") {
+		t.Fatalf("on the machine: %q", got)
+	}
+	if got := note(contained); got != "" {
+		t.Fatalf("in containers: %q", got)
+	}
+	if got := note(config.Config{Runner: "stream-json"}) + note(config.Config{Node: "/usr/bin/node"}); got != "" {
+		t.Fatalf("nothing to say: %q", got)
+	}
+	r := &agent.Registry{Path: filepath.Join(contained.DataDir, "sessions.json")}
+	if err := r.Put(agent.Entry{SessionID: "s", Runner: "acp"}); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Node != "" || cfg.AllowSlashCommands != nil || !strings.Contains(out.String(), "node22 is not on PATH") {
-		t.Fatalf("cfg %+v, out %q", cfg, out.String())
-	}
-	out.Reset()
-	cfg = config.Config{Runner: "stream-json"}
-	if err := drivenConfig(&cfg, nil, false, "", missing, &out); err != nil || out.Len() != 0 {
-		t.Fatalf("stream-json set: err %v, out %q", err, out.String())
+	if got := note(contained); !strings.Contains(got, "began on this machine can't go on") {
+		t.Fatalf("with a session of the machine: %q", got)
 	}
 }
 
@@ -49,7 +65,7 @@ func TestDrivenConfigRefusesARootThatIsNoFolder(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	for _, r := range []string{file, missing} {
 		cfg := config.Config{}
-		if err := drivenConfig(&cfg, []string{r}, false, "", nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "is not a folder") {
+		if err := drivenConfig(&cfg, []string{r}, false, "", nil); err == nil || !strings.Contains(err.Error(), "is not a folder") {
 			t.Fatalf("%s: %v", r, err)
 		}
 	}

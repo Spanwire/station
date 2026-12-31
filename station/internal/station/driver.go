@@ -82,9 +82,10 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	if held, ok := ap.(*approval.Held); ok && held != nil && f.Path != "" && !f.Managed {
 		outside = outsideFolder(held, f, func(r []string) { d.SetRoots(r) })
 	}
+	registry := &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}
 	d = driver.New(driver.Options{
 		LiveRoots: roots, AddFolder: addCommand(f.Name), ManagedFolders: f.Managed, OutsideFolder: outside,
-		Registry: &agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}, Agents: agents, Runner: chosen, RunnerReason: reason, Models: agentModels(cfg),
+		Registry: registry, Agents: agents, Runner: chosen, RunnerReason: reason, Models: agentModels(cfg),
 		Roots: cfg.Roots, AllowBypass: cfg.AllowBypass, NoSlashCommands: !cfg.SlashCommands(), AllowHTTP: cfg.AllowHTTP, SettingsPath: filepath.Join(cfg.DataDir, "settings.json"), StopIdleAfterMinutes: cfg.StopIdleAfter(), AppStopDir: stopDir, History: streamjson.TranscriptHistory(cfg.ClaudeConfigDir), Histories: map[string]streamjson.History{agent.QwenCode: acprunner.QwenHistory(cfg.Home)}, Spawner: sp,
 		Records:    &record.Store{Dir: filepath.Join(cfg.DataDir, "history"), Log: log},
 		Waiting:    &waiting.Store{Dir: filepath.Join(cfg.DataDir, "waiting"), Log: log},
@@ -99,7 +100,7 @@ func Driver(ctx context.Context, cfg config.Config, version string, client *hub.
 	}
 	if chosen == driver.RunnerInstalling {
 		// npm may take minutes: the station answers commands meanwhile, and new sessions use stream-json
-		go installACP(ctx, d, rc, sp, log)
+		go installACP(ctx, d, rc, sp, !cfg.Contains() || driver.NeedsNode(registry), log)
 	}
 	return d
 }
@@ -274,13 +275,16 @@ func spawner(ctx context.Context, cfg config.Config, log *slog.Logger) agent.Spa
 	return supervisor.OrDirect(socket, log)
 }
 
-// installACP installs the ACP adapter and switches the driver to it, or to stream-json when that fails.
-func installACP(ctx context.Context, d *driver.Driver, rc driver.RunnerConfig, sp agent.Spawner, log *slog.Logger) {
+// installACP installs the ACP adapter and switches the driver to it, or to stream-json when that fails; needed says
+// whether any session runs on this machine through it, else a failure is nothing to warn of.
+func installACP(ctx context.Context, d *driver.Driver, rc driver.RunnerConfig, sp agent.Spawner, needed bool, log *slog.Logger) {
 	prepare, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	a, err := driver.InstallACP(prepare, rc, run.Exec{}, sp)
 	if err != nil {
-		log.Warn("driven sessions run through stream-json", "reason", err.Error())
+		if needed {
+			log.Warn("driven sessions run through stream-json", "reason", err.Error())
+		}
 		d.UseRunner(driver.RunnerStreamJSON, nil, err.Error())
 		return
 	}

@@ -16,6 +16,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,9 +34,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Spanwire/cli/station/internal/agent"
 	"github.com/Spanwire/cli/station/internal/appstop"
 	"github.com/Spanwire/cli/station/internal/claude"
 	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/driver"
 	"github.com/Spanwire/cli/station/internal/hub"
 	"github.com/Spanwire/cli/station/internal/service"
 	"github.com/Spanwire/cli/station/internal/station"
@@ -331,12 +334,13 @@ func install(args []string, out io.Writer) error {
 	if b != wire.Connected {
 		cfg.Boundary = b // a connected station's file stays as it was
 	}
-	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath, out); err != nil {
+	if err := drivenConfig(&cfg, roots, *noSlash, *nodeCmd, exec.LookPath); err != nil {
 		return err
 	}
 	if err := keepBefore(&cfg, *cfgPath, newStart, out); err != nil {
 		return err
 	}
+	nodeNote(cfg, *nodeCmd, out)
 	if err := installAgents(&cfg, *name, agents, out); err != nil {
 		return err
 	}
@@ -648,8 +652,8 @@ func status(args []string, out io.Writer) error {
 }
 
 // drivenConfig sets what driven sessions get from install's flags: slash commands off with noSlash, the roots
-// (absolute, each a folder), and node found on PATH, or a note why sessions run through stream-json.
-func drivenConfig(cfg *config.Config, roots []string, noSlash bool, node string, lookPath func(string) (string, error), out io.Writer) error {
+// (absolute, each a folder), and node found on PATH.
+func drivenConfig(cfg *config.Config, roots []string, noSlash bool, node string, lookPath func(string) (string, error)) error {
 	if noSlash {
 		off := false
 		cfg.AllowSlashCommands = &off
@@ -664,15 +668,26 @@ func drivenConfig(cfg *config.Config, roots []string, noSlash bool, node string,
 		}
 		cfg.Roots = append(cfg.Roots, abs)
 	}
-	if node == "" {
-		node = "node"
-	}
-	if p, err := lookPath(node); err == nil {
+	if p, err := lookPath(cmp.Or(node, "node")); err == nil {
 		cfg.Node = p
-	} else if cfg.Runner != "stream-json" {
-		fmt.Fprintf(out, "note: %s is not on PATH; driven sessions run Claude Code through stream-json until Node.js 22 or newer is installed\n", node)
 	}
 	return nil
+}
+
+// nodeNote says what a station without Node.js on PATH does without it. It comes after the configuration before was
+// kept, which says whether sessions run in containers; then only sessions that began on the machine need it.
+func nodeNote(cfg config.Config, node string, out io.Writer) {
+	if cfg.Node != "" || cfg.Runner == "stream-json" {
+		return
+	}
+	effect := "driven sessions run Claude Code through stream-json"
+	if cfg.Contains() {
+		if !driver.NeedsNode(&agent.Registry{Path: filepath.Join(cfg.DataDir, "sessions.json")}) {
+			return
+		}
+		effect = "the driven sessions that began on this machine can't go on"
+	}
+	fmt.Fprintf(out, "note: %s is not on PATH; %s until Node.js 22 or newer is installed\n", cmp.Or(node, "node"), effect)
 }
 
 // sessionsCmd runs the supervisor of driven sessions on the socket in the station's data folder.
