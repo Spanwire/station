@@ -1,6 +1,6 @@
 module github.com/Spanwire/station/station
 
-go 1.26
+go 1.26.0
 
 toolchain go1.26.12
 
@@ -10,4 +10,4 @@ require (
 	github.com/kardianos/service v1.3.0
 )
 
-require golang.org/x/sys v0.34.0
+require golang.org/x/sys v0.51.0
