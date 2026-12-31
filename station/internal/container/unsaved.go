@@ -88,7 +88,7 @@ func (u unsaved) reason() string {
 			where += fmt.Sprintf(" and %d more", n-3)
 		}
 	}
-	return "This session has " + strings.Join(parts, ", ") + where + ". They exist nowhere else: removing it deletes them for good."
+	return "This session has " + strings.Join(parts, ", ") + where + ". None of it exists anywhere else: removing the session deletes it for good."
 }
 
 func printable(r rune) rune {
