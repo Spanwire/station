@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/acp"
 )
 
 const sid = "6f1c2b9e-0a47-4c3e-9d0b-1f2e3a4b5c6d"

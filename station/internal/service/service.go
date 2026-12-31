@@ -16,10 +16,10 @@ import (
 	"github.com/kardianos/service"
 )
 
-// BaseName is the default instance's service: spanwire-station.service, or the launchd label spanwire-station.
-const BaseName = "spanwire-station"
+// BaseName is the default instance's service: spanwire.service, or the launchd label spanwire.
+const BaseName = "spanwire"
 
-// Name is the service of the instance name: BaseName for the default instance (""), spanwire-station-<name>
+// Name is the service of the instance name: BaseName for the default instance (""), spanwire-<name>
 // for a named one, both as the systemd unit and as the launchd label.
 func Name(instance string) string {
 	if instance == "" {
@@ -28,8 +28,8 @@ func Name(instance string) string {
 	return BaseName + "-" + instance
 }
 
-// SessionsName is the instance's second service, the supervisor of its driven sessions (`station sessions`):
-// spanwire-station-sessions or spanwire-station-sessions-<name>.
+// SessionsName is the instance's second service, the supervisor of its driven sessions (`spanwire sessions`):
+// spanwire-sessions or spanwire-sessions-<name>.
 func SessionsName(instance string) string {
 	if instance == "" {
 		return BaseName + "-sessions"
@@ -40,7 +40,7 @@ func SessionsName(instance string) string {
 // Spec is what the service runs.
 type Spec struct {
 	Sessions   bool   // the supervisor of driven sessions (SessionsName), not the station
-	Executable string // the station binary; its PATH name (e.g. /opt/homebrew/bin/station), so upgrades keep working
+	Executable string // the station binary; its PATH name (e.g. /opt/homebrew/bin/spanwire), so upgrades keep working
 	Instance   string // the instance's name; "" for the default instance
 	ConfigPath string
 	Home       string
@@ -52,7 +52,7 @@ type Spec struct {
 // and an agent installed with sudo would run as root, which has no Claude Code login and no sessions.
 func (s Spec) Check(goos string) error {
 	if goos == "darwin" && s.Root {
-		return errors.New("on macOS, run station install as the user who uses claude, without sudo: the station runs in that user's session")
+		return errors.New("on macOS, run spanwire install as the user who uses claude, without sudo: the station runs in that user's session")
 	}
 	return nil
 }
@@ -65,7 +65,7 @@ func (s Spec) config() *service.Config { return s.configFor(runtime.GOOS) }
 //   - KillMode=process: stopping or restarting the station must not take the Claude Code sessions it started
 //     with it; they belong to Claude Code, not to the station.
 //   - RestartSec=5 instead of the template's 120: a station that crashed is back within seconds.
-//   - Output goes to the journal (journalctl -u spanwire-station).
+//   - Output goes to the journal (journalctl -u spanwire).
 const systemdUnit = `[Unit]
 Description={{Description}}
 ConditionFileIsExecutable={{Path | cmdEscape}}
@@ -296,7 +296,7 @@ func Status(spec Spec) string {
 }
 
 // Executable is the path to register: the name the station was called by, found on PATH and kept as a link
-// (Homebrew's /opt/homebrew/bin/station survives upgrades; the Cellar path behind it does not).
+// (Homebrew's /opt/homebrew/bin/spanwire survives upgrades; the Cellar path behind it does not).
 func Executable() (string, error) {
 	if p, err := exec.LookPath(os.Args[0]); err == nil {
 		if abs, err := filepath.Abs(p); err == nil && !strings.Contains(abs, string(filepath.Separator)+"go-build") {

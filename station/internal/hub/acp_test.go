@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Spanwire's ACP messages come as acp events (protocol 12): each JSON object is handed on, anything else is dropped,

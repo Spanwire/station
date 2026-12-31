@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // An ask answered outside Spanwire — a tool result coming back for its tool use, or Claude Code cancelling the

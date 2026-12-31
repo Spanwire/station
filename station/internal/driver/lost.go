@@ -6,8 +6,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // resourceNotFound is ACP's code for something that isn't there. The Claude adapter answers a prompt with it once the

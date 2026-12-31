@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // URL is Anthropic's usage endpoint for an OAuth sign-in, the one /usage asks.

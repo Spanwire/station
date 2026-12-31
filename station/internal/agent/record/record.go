@@ -13,9 +13,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/streamjson"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/streamjson"
 )
 
 // The kinds of update that make up a conversation.

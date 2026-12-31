@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // finished names sessions and nothing else: no path, no setting (#472).

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
 )
 
 // aCopy is a folder that stands for a copy, for the steps that ask no Git.

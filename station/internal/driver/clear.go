@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // continueCleared goes on after /clear (ADR 0015): Claude Code gives the process a new session when its context is

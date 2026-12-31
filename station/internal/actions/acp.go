@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/driver"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/driver"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // On the hub's wire the station is one ACP agent (protocol 12, Spanwire ADR 0082, ADR 0027): Spanwire's ACP messages

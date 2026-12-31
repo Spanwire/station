@@ -73,7 +73,7 @@ func TestGateGivesUpWithItsContext(t *testing.T) {
 
 // The watch ends the station only once nothing is on its way.
 func TestRunWaitsForTheGate(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "station")
+	path := filepath.Join(t.TempDir(), "spanwire")
 	if err := os.WriteFile(path, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestRunWaitsForTheGate(t *testing.T) {
 
 // A station that can't be ended takes work again.
 func TestRunOpensTheGateWhenTheStopFails(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "station")
+	path := filepath.Join(t.TempDir(), "spanwire")
 	if err := os.WriteFile(path, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestRunOpensTheGateWhenTheStopFails(t *testing.T) {
 }
 
 func TestSince(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "station")
+	path := filepath.Join(t.TempDir(), "spanwire")
 	if Since(path)() {
 		t.Fatal("a program that was never there was replaced")
 	}

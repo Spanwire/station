@@ -6,7 +6,7 @@ Before designing anything, read where Spanwire is heading and what it stands for
 
 ## Commands
 
-- Go is not installed on the coordinator; use the image from the repository root, which must be mounted because the tests read `testdata/wire/`: `docker run --rm -v "$PWD":/src -w /src/station golang:1 go test -race ./...` (and `go vet ./...`, `go build ./cmd/station`).
+- Go is not installed on the coordinator; use the image from the repository root, which must be mounted because the tests read `testdata/wire/`: `docker run --rm -v "$PWD":/src -w /src/station golang:1 go test -race ./...` (and `go vet ./...`, `go build ./cmd/spanwire`).
 - Format: `gofmt -w` through the same image; `npx prettier@3 --write .` for Markdown and YAML.
 - The Ansible role (`ansible/`, ADR 0049): `ansible/tests/run.sh debian:13 worker` tries it in a throwaway container; never run it against a real machine, this one included. `ansible-lint` runs in `ansible/`, with the collection installed.
 

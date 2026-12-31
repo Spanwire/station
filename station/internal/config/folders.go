@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/folders"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/folders"
 )
 
 // The station's folders (roots) are added and removed on its machine, never through Spanwire (ADR 0025): station
@@ -158,7 +158,7 @@ func notHeld(abs, resolved string, roots, approved []string) error {
 			return fmt.Errorf("%s is not one of this station's folders but lies in %s; remove that one instead", abs, c)
 		}
 	}
-	return fmt.Errorf("%s is not one of this station's folders (station folder list shows them)", abs)
+	return fmt.Errorf("%s is not one of this station's folders (spanwire folder list shows them)", abs)
 }
 
 // editRoots changes the roots of the configuration file at path with change, which gets the configuration as it holds
@@ -205,7 +205,7 @@ func editRoots(path, home string, change func(cfg Config) ([]string, error)) ([]
 	return next, agent.WriteFile(path, append(out, '\n'), info.Mode().Perm())
 }
 
-// Installed is a station installed on this machine, as station list shows it: never its token.
+// Installed is a station installed on this machine, as spanwire list shows it: never its token.
 type Installed struct {
 	Name        string   `json:"name"`   // its --name; "" for the default station
 	Config      string   `json:"config"` // its configuration file

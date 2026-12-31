@@ -3,7 +3,7 @@ __station_min_version: "0.23.0"
 
 # Homebrew's folder: /usr/local on an Intel Mac.
 __station_brew: "{{ '/opt/homebrew' if ansible_facts.architecture == 'arm64' else '/usr/local' }}"
-__station_program: "{{ __station_brew ~ '/bin/station' if ansible_facts.os_family == 'Darwin' else '/usr/bin/station' }}"
+__station_program: "{{ __station_brew ~ '/bin/spanwire' if ansible_facts.os_family == 'Darwin' else '/usr/bin/spanwire' }}"
 
 # The user the station runs as, read in tasks/main.yml: id, group id, name, home folder, PATH.
 __station_uid: "{{ __station_whoami.stdout_lines[0] }}"
@@ -12,7 +12,7 @@ __station_user: "{{ __station_whoami.stdout_lines[2] }}"
 __station_home: "{{ __station_whoami.stdout_lines[3] }}"
 __station_root: "{{ __station_uid == '0' }}"
 
-# `station install` keeps its PATH for the service. Ansible's own is short: no ~/.local/bin, no Homebrew.
+# `spanwire install` keeps its PATH for the service. Ansible's own is short: no ~/.local/bin, no Homebrew.
 __station_environment:
   PATH: >-
     {{ (station_path + [__station_home ~ '/.local/bin']
@@ -22,18 +22,18 @@ __station_environment:
 
 __station_name_args: "{{ ['--name', station_name] if station_name | length > 0 else [] }}"
 
-# A new station (not registered here) with a set-up key and no token: `station install` takes the key from its environment and the
+# A new station (not registered here) with a set-up key and no token: `spanwire install` takes the key from its environment and the
 # station's name in Spanwire from --station-name, and gets the station's own token from Spanwire; no token goes in on stdin.
 __station_set_up: >-
   {{ not __station_registered
   and station_set_up_key | default('') | length > 0
   and station_token | default('') | length == 0 }}
 __station_file: "{{ station_name if station_name | length > 0 else 'config' }}.json"
-__station_service: "spanwire-station{{ '-' ~ station_name if station_name | length > 0 else '' }}"
-__station_config: "{{ '/etc' if __station_root else __station_home ~ '/.config' }}/spanwire-station/{{ __station_file }}"
+__station_service: "spanwire{{ '-' ~ station_name if station_name | length > 0 else '' }}"
+__station_config: "{{ '/etc' if __station_root else __station_home ~ '/.config' }}/spanwire/{{ __station_file }}"
 
 # The administrator's file (ADR 0037): only the fields that are set, so the others stay as the station has them.
-__station_managed_dir: "{{ '/private/etc' if ansible_facts.os_family == 'Darwin' else '/etc' }}/spanwire-station-managed"
+__station_managed_dir: "{{ '/private/etc' if ansible_facts.os_family == 'Darwin' else '/etc' }}/spanwire-managed"
 __station_managed: >-
   {{ {}
   | combine({'folders': station_folders} if station_folders is defined else {})

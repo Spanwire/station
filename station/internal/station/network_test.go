@@ -3,8 +3,8 @@ package station
 import (
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Only a connected station whose owner didn't turn it off tells its network and wakes others (ADR 0043).

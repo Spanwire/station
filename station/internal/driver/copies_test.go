@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The machine's owner sets how much Spanwire may choose (ADR 0048).

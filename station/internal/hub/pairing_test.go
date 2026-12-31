@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 func answering(t *testing.T, status int, header map[string]string, body string) *Client {

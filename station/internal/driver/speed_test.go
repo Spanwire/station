@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/acprunner"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/agent/waiting"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/acprunner"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/agent/waiting"
 	"log/slog"
 )
 

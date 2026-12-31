@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 const asleep = "00:00:5e:00:53:02"

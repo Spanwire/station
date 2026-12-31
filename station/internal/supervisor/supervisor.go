@@ -1,4 +1,4 @@
-// Package supervisor holds the processes of driven sessions in a process of its own (`station sessions`, a second
+// Package supervisor holds the processes of driven sessions in a process of its own (`spanwire sessions`, a second
 // service), so a station that restarts or upgrades takes them over again instead of ending them (ADR 0012). The
 // station talks to it over a unix socket only its user may open, newline-delimited JSON:
 //
@@ -25,7 +25,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // request is what a client sends.

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/run"
 )
 
 // OpenCode is how OpenCode runs (ADR 0036): its command and the model server it asks, set on the machine only (V13).
@@ -53,7 +53,7 @@ const OpenCodeProvider = "station"
 
 // OpenCodeKeyEnv holds the model server's key in OpenCode's environment; the configuration names it, so the key is
 // never in the configuration.
-const OpenCodeKeyEnv = "STATION_MODEL_API_KEY"
+const OpenCodeKeyEnv = "SPANWIRE_MODEL_API_KEY"
 
 // OpenCodeCommands are the ordinary commands an OpenCode session in the work mode runs without asking, with any
 // arguments (ADR 0036). Tests, linters, formatters and builds run the project's own code: the list keeps ordinary

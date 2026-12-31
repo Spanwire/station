@@ -3,8 +3,8 @@ package station
 import (
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Only a connected station reads its Claude usage (V13, ADR 0033): a presence-only or local one never touches the sign-in.

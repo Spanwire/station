@@ -6,8 +6,8 @@ package agent
 import (
 	"context"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // StartSpec is a new driven session. Folder is checked against the station's roots already.

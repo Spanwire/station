@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run"
 )
 
 // versionRunner answers `qwen --version` with out, or err.

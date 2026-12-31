@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/approval"
 )
 
 // An app that connects while requests are held and settled gets hello and the sessions first, then each held request

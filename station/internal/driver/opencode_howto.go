@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // openCodeHowTo tells the agent how to work without waiting for its person (#176), and where: in its session's folder,

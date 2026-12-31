@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Run connects to Spanwire with the station's token, sends it a snapshot that carries the driven sessions' runner,

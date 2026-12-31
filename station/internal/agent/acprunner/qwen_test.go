@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // qwenSetup is a runner for Qwen Code (ADR 0035) whose agent is the fake, offering Qwen Code's modes.

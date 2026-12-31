@@ -29,7 +29,7 @@ jobs:
       - name: Build every platform
         run: |
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o "dist/station-${target%/*}-${target#*/}" ./cmd/station
+            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o "dist/spanwire-${target%/*}-${target#*/}" ./cmd/spanwire
           done
   # The local door's signature check is cgo on macOS (Security.framework): only a macOS runner builds and tests it.
   macos-door:
@@ -48,7 +48,7 @@ jobs:
       # Its own partition: no other job runs signed_darwin.go.
       # Every package: the release runs them on macOS too, and must not be the first to.
       - run: CGO_ENABLED=1 go test -race -coverprofile=coverage-macos.out -covermode=atomic -coverpkg=./... ./...
-      - run: sed -i '' 's#^github.com/Spanwire/station/station/#station/#' coverage-macos.out
+      - run: sed -i '' 's#^github.com/Spanwire/cli/station/#station/#' coverage-macos.out
       # For Coverage Upload, through the Actions cache: no artifact (#416). Failed tests leave nothing.
       - uses: actions/cache/save@v6
         with:
@@ -68,9 +68,9 @@ jobs:
           go-version-file: station/go.mod
       # With coverage for Teamscale's Test Gap analysis, of every package a test runs (-coverpkg), not only its own.
       - run: go test -race -coverprofile=coverage.out -covermode=atomic -coverpkg=./... ./...
-      # The profile names files by import path (github.com/Spanwire/station/station/...); Teamscale knows them by
+      # The profile names files by import path (github.com/Spanwire/cli/station/...); Teamscale knows them by
       # their path in the repository (station/...).
-      - run: sed -i 's#^github.com/Spanwire/station/station/#station/#' coverage.out
+      - run: sed -i 's#^github.com/Spanwire/cli/station/#station/#' coverage.out
       # For Coverage Upload, through the Actions cache: no artifact (#416). Failed tests leave nothing.
       - uses: actions/cache/save@v6
         with:
@@ -161,12 +161,12 @@ jobs:
           ls dist/*.tar.gz dist/*.deb dist/*.cdx.json
       - name: The macOS station has Touch ID
         run: |
-          for bin in dist/station_darwin_*/station; do
+          for bin in dist/spanwire_darwin_*/spanwire; do
             otool -L "$bin" | grep -q LocalAuthentication || { echo "$bin: built without cgo, no Touch ID"; exit 1; }
           done
       - name: The macOS station's door knows Spanwire's app (ADR 0057)
         run: |
-          for bin in dist/station_darwin_*/station; do
+          for bin in dist/spanwire_darwin_*/spanwire; do
             for value in Z6DPG9H8FJ app.spanwire.native; do
               grep -aqF "$value" "$bin" || { echo "$bin: $value is not built in, its door lets no app in"; exit 1; }
             done

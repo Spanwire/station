@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/folders"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/folders"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Stay is why a copy, or its build output, stays. Why is one of the wire's codes and Reason a sentence without any name

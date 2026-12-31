@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/acp"
 )
 
 // This machine's stations, read over their local doors (Spanwire #392, ADR 0078, station ADR 0017): their driven sessions show in the

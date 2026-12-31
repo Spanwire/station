@@ -16,14 +16,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/lan"
-	"github.com/Spanwire/station/station/internal/proc"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/snapshot"
-	"github.com/Spanwire/station/station/internal/tmux"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/lan"
+	"github.com/Spanwire/cli/station/internal/proc"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/snapshot"
+	"github.com/Spanwire/cli/station/internal/tmux"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Timeout bounds one action.

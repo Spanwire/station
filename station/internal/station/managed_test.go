@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/config"
 )
 
 // The system's own folders above the administrator's files pass the check, on macOS too (this package's tests run

@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/record"
-	"github.com/Spanwire/station/station/internal/agent/streamjson"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/record"
+	"github.com/Spanwire/cli/station/internal/agent/streamjson"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // History is a page of the session's past, from its agent's transcript or the station's record (ADR 0041).

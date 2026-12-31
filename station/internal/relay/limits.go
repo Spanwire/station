@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unicode/utf16"
 
-	"github.com/Spanwire/station/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/approval"
 )
 
 // The limits Spanwire's agent tools hold their arguments to (Spanwire's backend/domain/fields.ts), counted as the hub

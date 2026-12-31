@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // SetUpRefused is Spanwire refusing a set-up call outright: 401 when the set-up key adds no station (unknown, ran
@@ -43,7 +43,7 @@ func (e *SetUpRefused) Permanent() bool { return true }
 // SetUp asks Spanwire to set up this machine's station with a set-up key (Spanwire/spanwire#483): the answer carries
 // the station's new token. Like the pairing calls it sends the protocol header and the key, and no station token and
 // no boundary; the key goes only in the Authorization header, never into a log, an error or the output. One attempt
-// per call: the retry, Retry-After and time limits are the install's, in cmd/station, as pairing's are.
+// per call: the retry, Retry-After and time limits are the install's, in cmd/spanwire, as pairing's are.
 func (c *Client) SetUp(ctx context.Context, key string, r wire.SetUpRequest) (*wire.SetUpResult, error) {
 	if c.blocked() {
 		return nil, ErrTooOld
@@ -60,7 +60,7 @@ func (c *Client) SetUp(ctx context.Context, key string, r wire.SetUpRequest) (*w
 	}
 	req.Header.Set(wire.ProtocolHeader, strconv.Itoa(wire.Protocol))
 	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("User-Agent", "spanwire-station/"+c.Version)
+	req.Header.Set("User-Agent", "spanwire/"+c.Version)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.httpClient().Do(req)
 	if err != nil {

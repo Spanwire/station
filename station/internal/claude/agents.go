@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run"
 )
 
 // Agent is one entry of `claude agents --json --all`.

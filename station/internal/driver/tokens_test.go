@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The snapshot sums each driven session's tokens over its turns, as the agent reports them in each prompt's answer

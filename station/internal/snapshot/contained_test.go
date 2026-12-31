@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/confined"
-	"github.com/Spanwire/station/station/internal/run/runtest"
-	"github.com/Spanwire/station/station/internal/tmux"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/confined"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/tmux"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 type containedSource struct {

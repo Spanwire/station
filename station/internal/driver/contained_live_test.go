@@ -18,19 +18,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/container"
-	"github.com/Spanwire/station/station/internal/gitcred"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/container"
+	"github.com/Spanwire/cli/station/internal/gitcred"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The live check of sessions in containers (ADR 0065) drives real ones: this user's rootless Podman, the station's image
 // and Claude. It needs a token of `claude setup-token` in a file, costs a few short prompts, and removes what it makes:
 //
 //	CGO_ENABLED=0 go test -c -tags live -o /tmp/live ./internal/driver
-//	STATION_LIVE_TOKEN_FILE=<file> /tmp/live -test.run LiveContained -test.v
+//	SPANWIRE_LIVE_TOKEN_FILE=<file> /tmp/live -test.run LiveContained -test.v
 
 type liveBox struct {
 	f      *fixture
@@ -40,9 +40,9 @@ type liveBox struct {
 
 func setupLiveBox(t *testing.T, opts ...func(*Options)) *liveBox {
 	t.Helper()
-	file := os.Getenv("STATION_LIVE_TOKEN_FILE")
+	file := os.Getenv("SPANWIRE_LIVE_TOKEN_FILE")
 	if file == "" {
-		t.Skip("no STATION_LIVE_TOKEN_FILE")
+		t.Skip("no SPANWIRE_LIVE_TOKEN_FILE")
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {

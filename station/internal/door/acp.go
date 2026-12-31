@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The door's ACP face (local protocol 4, ADR 0030, Spanwire #393): a connection whose first line is a JSON-RPC
@@ -343,7 +343,7 @@ func (s *Server) initialize() any {
 			"sessionCapabilities": map[string]any{"list": map[string]any{}, "resume": map[string]any{}, "close": map[string]any{}},
 		},
 		"authMethods": []any{},
-		"agentInfo":   map[string]any{"name": "spanwire-station", "title": h.Name, "version": h.Version},
+		"agentInfo":   map[string]any{"name": "spanwire", "title": h.Name, "version": h.Version},
 		"_meta": map[string]any{
 			"spanwire.app/protocol": wire.LocalProtocol, "spanwire.app/name": h.Name, "spanwire.app/boundary": h.Boundary,
 			"spanwire.app/tokenPrefix": h.TokenPrefix, "spanwire.app/approve": h.Approve, "spanwire.app/settings": h.Settings,

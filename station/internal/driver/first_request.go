@@ -3,8 +3,8 @@ package driver
 import (
 	"strings"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
 )
 
 // spanwirePrefix starts a prompt Spanwire's own tools send, not the person's: it is no session's first request (#214).

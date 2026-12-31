@@ -4,11 +4,11 @@ Station can start and stop Claude Code sessions on the machines it is installed 
 
 ## Reporting a vulnerability
 
-Report it privately through [**Report a vulnerability**](https://github.com/Spanwire/station/security/advisories/new) on this repository's Security tab, or by email to **security@spanwire.app**. Please do not open a public issue for it.
+Report it privately through [**Report a vulnerability**](https://github.com/Spanwire/cli/security/advisories/new) on this repository's Security tab, or by email to **security@spanwire.app**. Please do not open a public issue for it.
 
 This covers the `station` binary and the packages each release ships: the archives, the `.deb` packages and the Homebrew cask. A vulnerability in Spanwire itself, the hub a station connects to, goes to security@spanwire.app as well.
 
-Helpful in a report: the station's version (`station version`), the system it runs on, how it was installed, and the steps that show the problem.
+Helpful in a report: the station's version (`spanwire version`), the system it runs on, how it was installed, and the steps that show the problem.
 
 You get an answer within seven days. Once a fix is released, the advisory is published and names you, unless you would rather not be named.
 
@@ -23,12 +23,12 @@ Security fixes go into a new release, and only the newest release gets them. The
 
 ## What each release carries
 
-Each [release](https://github.com/Spanwire/station/releases) has an SBOM (CycloneDX) next to every archive, `station_X.Y.Z_<os>_<arch>.tar.gz.cdx.json`: the Go modules in that binary and the Go version it was built with. A `.deb` package holds the same binary as the Linux archive of its architecture. With them you can tell whether a published vulnerability is in the version you run.
+Each [release](https://github.com/Spanwire/cli/releases) has an SBOM (CycloneDX) next to every archive, `spanwire_X.Y.Z_<os>_<arch>.tar.gz.cdx.json`: the Go modules in that binary and the Go version it was built with. A `.deb` package holds the same binary as the Linux archive of its architecture. With them you can tell whether a published vulnerability is in the version you run.
 
 Every file in `checksums.txt` carries a build provenance attestation: how, from which commit and by which workflow it was built. Check a download with the [GitHub CLI](https://cli.github.com/):
 
 ```sh
-gh attestation verify station_X.Y.Z_linux_amd64.tar.gz --repo Spanwire/station
+gh attestation verify spanwire_X.Y.Z_linux_amd64.tar.gz --repo Spanwire/cli
 ```
 
 ## How this repository watches for vulnerabilities

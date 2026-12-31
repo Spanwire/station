@@ -11,11 +11,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/acprunner"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/folders"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/acprunner"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/folders"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 func startTask(d *Driver, folder, task string) (wire.StartResult, error) {

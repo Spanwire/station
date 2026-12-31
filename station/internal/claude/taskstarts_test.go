@@ -51,9 +51,9 @@ func TestTaskScanner(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	appendTo(t, filepath.Join(sub, "agent-a1.jsonl"), line(bashLine, `bin/task start Spanwire/station go`))
+	appendTo(t, filepath.Join(sub, "agent-a1.jsonl"), line(bashLine, `bin/task start Spanwire/cli go`))
 	got, _ = s.Starts(path)
-	if len(got) != 3 || got[2] != (TaskStart{Repo: "Spanwire/station", Slug: "go"}) {
+	if len(got) != 3 || got[2] != (TaskStart{Repo: "Spanwire/cli", Slug: "go"}) {
 		t.Fatalf("with subagent: %+v", got)
 	}
 }

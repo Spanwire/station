@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // BinTask reads the task clones from `bin/task list --json`, a script in the start folder that keeps one clone per task.

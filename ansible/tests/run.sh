@@ -12,7 +12,7 @@ base=${1:-debian:13}
 user=${2:-root}
 as=(-u "$user")
 [ "$user" != become ] || { user=worker && as=(-u root --become --become-user worker); }
-image=spanwire-station-role-test:${base//[:\/]/-}
+image=spanwire-role-test:${base//[:\/]/-}
 work=$(mktemp -d)
 box=
 cleanup() {
@@ -60,15 +60,15 @@ in_box() { docker exec "$box" "$@"; }
 # started <service>: when it last started.
 started() { in_box "${systemctl[@]}" show -p ActiveEnterTimestampMonotonic --value "$1"; }
 
-service=spanwire-station-builder
-sessions=spanwire-station-sessions-builder
+service=spanwire-builder
+sessions=spanwire-sessions-builder
 uid=$(in_box id -u "$user")
-managed=/etc/spanwire-station-managed/$uid/builder.json
+managed=/etc/spanwire-managed/$uid/builder.json
 if [ "$user" = root ]; then
-  config=/etc/spanwire-station/builder.json folder=/srv/work
+  config=/etc/spanwire/builder.json folder=/srv/work
   systemctl=(systemctl)
 else
-  config=/home/$user/.config/spanwire-station/builder.json folder=/home/$user/work
+  config=/home/$user/.config/spanwire/builder.json folder=/home/$user/work
   systemctl=(runuser -u "$user" -- env "XDG_RUNTIME_DIR=/run/user/$uid" systemctl --user)
 fi
 
@@ -89,8 +89,8 @@ play "$work/none.json" && fail "a new station without a token and a folder was n
 grep -q "is registered here yet" "$work/out" || fail "it was refused for another reason"
 in_box test ! -e "$managed" || fail "something was approved without being asked for"
 if [ -n "${STATION:-}" ]; then # the package is there now
-  docker cp -q "$STATION" "$box:/usr/bin/station"
-  in_box chmod 755 /usr/bin/station
+  docker cp -q "$STATION" "$box:/usr/bin/spanwire"
+  in_box chmod 755 /usr/bin/spanwire
   printf '%s\n' "{\"station_url\": \"https://spanwire.invalid\", \"station_name\": \"builder\", \"station_token\": \"$token\",
 \"station_set_up_key\": \"$set_up_key\", \"station_folders\": [\"$folder\"]}" > "$work/both.json"
   play "$work/both.json" && fail "a new station with a token and a set-up key was not refused"
@@ -125,4 +125,4 @@ play "$work/refused.json" && fail "a file the station refuses was not reported"
 grep -q "tasks.hours" "$work/out" || fail "the station's reason is not shown"
 play "$work/set.json" || fail "a run that repairs the file"
 in_box "${systemctl[@]}" is-active --quiet "$service" || fail "the station does not run after the repair"
-echo "$base, station $(in_box station version), ${as[*]}: passed"
+echo "$base, station $(in_box spanwire version), ${as[*]}: passed"

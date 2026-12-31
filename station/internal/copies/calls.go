@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/claude"
 )
 
 // maxCandidates bounds how many folders one command is looked up as.

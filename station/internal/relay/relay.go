@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Spanwire/station/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/approval"
 )
 
 // Agent is a session's agent: its name and its token, which only the station holds.
@@ -21,7 +21,7 @@ type Agent struct {
 	Token     string
 	SessionID string // the session it serves, once the adapter gave the id
 
-	bound func() string // the session's id as the registry has it now: it is bound after `station mcp` connects
+	bound func() string // the session's id as the registry has it now: it is bound after `spanwire mcp` connects
 }
 
 // session is the id of the session a serves, as known at this call.

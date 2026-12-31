@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
-// The approved folders (ADR 0025) are the roots the person approved: at install, with station folder add (Touch ID
+// The approved folders (ADR 0025) are the roots the person approved: at install, with spanwire folder add (Touch ID
 // or a confirmation on a terminal) or with Touch ID in the running station. They live in the station's data folder,
 // apart from the configuration file, so a root written only into the configuration is not used until it is
 // approved. A station that starts without the file takes its configuration's roots as approved once.

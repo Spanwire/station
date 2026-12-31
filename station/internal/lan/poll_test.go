@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 func home() *wire.Network {

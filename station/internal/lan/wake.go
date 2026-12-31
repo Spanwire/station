@@ -8,7 +8,7 @@ import (
 	"net"
 	"net/netip"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Port is where a wake-up packet goes: discard. The network card reads the packet; no program does.

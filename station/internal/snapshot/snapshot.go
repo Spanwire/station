@@ -13,16 +13,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/clones"
-	"github.com/Spanwire/station/station/internal/confined"
-	"github.com/Spanwire/station/station/internal/proc"
-	"github.com/Spanwire/station/station/internal/room"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/state"
-	"github.com/Spanwire/station/station/internal/tmux"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/clones"
+	"github.com/Spanwire/cli/station/internal/confined"
+	"github.com/Spanwire/cli/station/internal/proc"
+	"github.com/Spanwire/cli/station/internal/room"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/state"
+	"github.com/Spanwire/cli/station/internal/tmux"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Builder builds snapshots. It is safe for concurrent use; builds run one at a time.

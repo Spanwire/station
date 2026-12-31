@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/waiting"
-	"github.com/Spanwire/station/station/internal/speed"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/waiting"
+	"github.com/Spanwire/cli/station/internal/speed"
 )
 
 // How many prompts of a session wait at most for an agent that takes one at a time, and how large they are together

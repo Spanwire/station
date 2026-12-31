@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/snapshot"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/snapshot"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // A presence-only or local station measures and sends neither the load nor a wait (ADR 0038).

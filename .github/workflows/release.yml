@@ -3,7 +3,7 @@ name: release
 # pushes the Homebrew cask to Spanwire/homebrew-tap; the apt job adds the .deb packages to Spanwire/apt
 # (https://apt.spanwire.app) and signs it; the publish job makes the release visible last, because Spanwire offers an update
 # as soon as it sees one (#202). Each archive gets an SBOM, and every file in checksums.txt a build provenance attestation
-# (gh attestation verify <file> --repo Spanwire/station). Prereleases (v1.2.3-rc.1) get the GitHub release only.
+# (gh attestation verify <file> --repo Spanwire/cli). Prereleases (v1.2.3-rc.1) get the GitHub release only.
 on:
   push:
     tags: ["v*"]
@@ -66,7 +66,7 @@ jobs:
           git config user.name spanwire-release
           git config user.email noreply@github.com
           git add -A
-          git commit -m "spanwire-station ${GITHUB_REF_NAME#v}"
+          git commit -m "spanwire ${GITHUB_REF_NAME#v}"
           git push
   publish:
     needs: [release, apt]

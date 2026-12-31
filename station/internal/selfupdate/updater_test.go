@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // updater is one for a program the scripts first and second can replace: they find it in $PROGRAM.
 func updater(t *testing.T, first, second string) *Updater {
 	t.Helper()
 	dir := t.TempDir()
-	program := script(t, filepath.Join(dir, "station"), "# old")
+	program := script(t, filepath.Join(dir, "spanwire"), "# old")
 	env := []string{"PROGRAM=" + program, "MARK=" + filepath.Join(dir, "mark")}
 	return &Updater{
 		Manager: Manager{By: wire.UpdatesApt, steps: []run.Cmd{
@@ -40,7 +40,7 @@ func ended(t *testing.T, u *Updater) wire.LastUpdate {
 	return wire.LastUpdate{}
 }
 
-const replaces = `echo "Unpacking spanwire-station (0.2.0)"; echo "# new and longer" > "$PROGRAM"`
+const replaces = `echo "Unpacking spanwire (0.2.0)"; echo "# new and longer" > "$PROGRAM"`
 
 func TestUpdateReplacesTheProgram(t *testing.T) {
 	u := updater(t, "echo Reading package lists", replaces)

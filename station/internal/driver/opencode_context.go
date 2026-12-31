@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/config"
 )
 
 // openCodeOutput is the longest answer OpenCode asks the model for, in tokens: its own default.

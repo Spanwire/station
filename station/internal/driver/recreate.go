@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/run"
 )
 
 // How long reading a folder's checkout and cloning it again may take. Both clones together stay under the 150 s

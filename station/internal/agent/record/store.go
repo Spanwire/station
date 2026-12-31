@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/streamjson"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/streamjson"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // MaxBytes bounds a session's record: what a session/load holds at most in Spanwire (32 MiB). Over it, the oldest

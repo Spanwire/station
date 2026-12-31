@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 const s1 = "8b0c6f2e-4d1a-4c3b-9e7f-2a5d1c0b9e84"

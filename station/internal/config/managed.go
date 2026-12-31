@@ -45,9 +45,9 @@ var managed = managedFiles{base: "/", dir: managedDir(runtime.GOOS), owner: 0}
 // managedDir is the folder of the administrator's files; on macOS /etc is a link, which the check would refuse.
 func managedDir(goos string) string {
 	if goos == "darwin" {
-		return "/private/etc/spanwire-station-managed"
+		return "/private/etc/spanwire-managed"
 	}
-	return "/etc/spanwire-station-managed"
+	return "/etc/spanwire-managed"
 }
 
 // ManagedPath is the administrator's file for the station name of the user uid: <uid>/config.json for the

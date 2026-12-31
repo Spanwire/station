@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Spanwire/station/station/internal/confined"
+	"github.com/Spanwire/cli/station/internal/confined"
 )
 
 // Move is the last thing that happened in a conversation, as far as the transcript tells.

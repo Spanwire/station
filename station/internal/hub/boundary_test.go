@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // seen is one request the fake hub got: what was sent, in the boundary header.

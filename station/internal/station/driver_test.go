@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/driver"
-	"github.com/Spanwire/station/station/internal/hub"
-	"github.com/Spanwire/station/station/internal/supervisor"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/driver"
+	"github.com/Spanwire/cli/station/internal/hub"
+	"github.com/Spanwire/cli/station/internal/supervisor"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // syncBuffer is a log the driver's goroutines may write to while the test reads it.

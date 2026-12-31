@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/relay"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/relay"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
-// Only a station set to approve relays its sessions' Spanwire MCP servers; there each session gets `station mcp`
+// Only a station set to approve relays its sessions' Spanwire MCP servers; there each session gets `spanwire mcp`
 // with its own handle on the station's socket, and never the token (ADR 0024).
 func TestRelayOnlyWhereApproved(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

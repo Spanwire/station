@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
-	"github.com/Spanwire/station/station/internal/connectors"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/connectors"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // withConnectors gives the driver a Claude configuration with two claude.ai connectors, a local server and two

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // halt cancels the session's turn and stops it, when it got where the station doesn't let it go.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
 )
 
 func TestParseVersion(t *testing.T) {

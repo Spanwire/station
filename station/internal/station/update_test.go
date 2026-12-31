@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/renew"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/selfupdate"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/renew"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/selfupdate"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // fakeBrew is a Homebrew prefix with the station's cask in it and a brew that runs script.
@@ -25,7 +25,7 @@ func fakeBrew(t *testing.T, script string) (program string, sys selfupdate.Syste
 	if err != nil {
 		t.Fatal(err)
 	}
-	program = filepath.Join(prefix, "Caskroom", "station", "1.0.0", "station")
+	program = filepath.Join(prefix, "Caskroom", "spanwire-cli", "1.0.0", "spanwire")
 	for path, content := range map[string]string{program: "old", filepath.Join(prefix, "bin", "brew"): "#!/bin/sh\n" + script} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -79,7 +79,7 @@ func TestSelfUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the update ends", func() bool { return st().LastUpdate.State == wire.UpdateDone })
-	if out := st().LastUpdate.Output; !strings.Contains(out, "brew upgrade spanwire/tap/station") || strings.Contains(out, "secret") {
+	if out := st().LastUpdate.Output; !strings.Contains(out, "brew upgrade spanwire/tap/spanwire-cli") || strings.Contains(out, "secret") {
 		t.Fatal(out)
 	}
 	eventually(t, "the station may restart", closed.Load)

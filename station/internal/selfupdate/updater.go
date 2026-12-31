@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/renew"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/snapshot"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/renew"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/snapshot"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // DefaultLimit bounds a whole update: Spanwire waits 10 minutes for the new version, and the restart takes up to two.

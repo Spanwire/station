@@ -9,7 +9,7 @@ on:
       - .github/workflows/ansible.yml
       - .goreleaser.yaml
       - packaging/**
-      - station/cmd/station/**
+      - station/cmd/spanwire/**
       - station/internal/config/**
       - station/internal/service/**
       - "!station/**/*_test.go"
@@ -75,7 +75,7 @@ jobs:
         if: matrix.station == 'checkout'
         working-directory: station
         run: |
-          CGO_ENABLED=0 go build -ldflags '-X main.version=99.0.0' -o "$RUNNER_TEMP/station" ./cmd/station
+          CGO_ENABLED=0 go build -ldflags '-X main.version=99.0.0' -o "$RUNNER_TEMP/station" ./cmd/spanwire
           echo "STATION=$RUNNER_TEMP/station" >> "$GITHUB_ENV"
       - run: ansible/tests/run.sh "$BASE" "$RUN_AS"
         env:

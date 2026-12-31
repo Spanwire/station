@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // Dial is a Spawner over the supervisor's socket.

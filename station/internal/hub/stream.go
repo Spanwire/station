@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Stream opens the command stream and calls onOpen once it is open, then onCommand for each command and onACP for

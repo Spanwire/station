@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
 )
 
 // An idle session reloads: its process restarts and resumes with a fresh token, and it runs again (Spanwire #245).

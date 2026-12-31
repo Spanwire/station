@@ -3,7 +3,7 @@ package config
 import (
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 func TestWakesOnLAN(t *testing.T) {

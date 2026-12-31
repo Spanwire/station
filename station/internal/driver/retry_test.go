@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/agent/fakeagent"
+	"github.com/Spanwire/cli/station/internal/agent/fakeagent"
 )
 
 // retryUpdate is the session_info_update OpenCode sends while it retries a model request (#142): the attempt and the

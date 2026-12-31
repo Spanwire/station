@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/door"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/door"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The door opens in Application Support on macOS, named after the instance, and nowhere elsewhere.

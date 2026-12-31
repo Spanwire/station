@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
 )
 
 var at = time.Date(2026, 12, 5, 9, 20, 0, 0, time.UTC)

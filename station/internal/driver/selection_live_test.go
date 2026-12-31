@@ -16,20 +16,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/agent/acprunner"
-	"github.com/Spanwire/station/station/internal/agent/streamjson"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/connectors"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent/acprunner"
+	"github.com/Spanwire/cli/station/internal/agent/streamjson"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/connectors"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // envLiveDebug, set on the test binary run as the session's Claude Code, makes it the real claude with
 // --debug-file: the adapter starts CLAUDE_CODE_EXECUTABLE with no way to add a flag.
 const (
-	envLiveDebug  = "STATION_LIVE_DEBUG_FILE"
-	envLiveClaude = "STATION_LIVE_CLAUDE"
+	envLiveDebug  = "SPANWIRE_LIVE_DEBUG_FILE"
+	envLiveClaude = "SPANWIRE_LIVE_CLAUDE"
 )
 
 func init() {
@@ -51,16 +51,16 @@ var serverName = regexp.MustCompile(`MCP server "([^"]+)"`)
 // -tags live, never in CI, and touch no station or its sessions:
 //
 //	go test -c -tags live -o /tmp/live ./internal/driver
-//	STATION_LIVE_KEEP=ccp@marceltov,playwright@marceltov /tmp/live -test.run LiveNone -test.v
-//	STATION_LIVE_CONNECTOR="claude.ai Todoist" /tmp/live -test.run LiveList -test.v
+//	SPANWIRE_LIVE_KEEP=ccp@marceltov,playwright@marceltov /tmp/live -test.run LiveNone -test.v
+//	SPANWIRE_LIVE_CONNECTOR="claude.ai Todoist" /tmp/live -test.run LiveList -test.v
 //
-// STATION_LIVE_KEEP are the kept plugins (keepPlugins), comma-separated; STATION_LIVE_CONNECTOR is the one connector
-// of the list; STATION_LIVE_ADAPTER_DIR reuses an adapter install; STATION_LIVE_OUT keeps the debug log there.
+// SPANWIRE_LIVE_KEEP are the kept plugins (keepPlugins), comma-separated; SPANWIRE_LIVE_CONNECTOR is the one connector
+// of the list; SPANWIRE_LIVE_ADAPTER_DIR reuses an adapter install; SPANWIRE_LIVE_OUT keeps the debug log there.
 
 // TestLiveNone: with "none", Claude Code starts only Spanwire's server and the kept plugins' servers, and claude.ai
 // connectors are off.
 func TestLiveNone(t *testing.T) {
-	keep := splitEnv("STATION_LIVE_KEEP")
+	keep := splitEnv("SPANWIRE_LIVE_KEEP")
 	live := startLive(t, &wire.Selection{Choice: wire.SelectNone}, keep)
 	allowed := []string{connectors.SpanwireServer}
 	for _, c := range live.offer.Connectors {
@@ -79,9 +79,9 @@ func TestLiveNone(t *testing.T) {
 // claudeAiMcpEverConnected) still starts when the list names a claude.ai connector: the known limit of ADR 0020,
 // logged, not failed.
 func TestLiveList(t *testing.T) {
-	name := os.Getenv("STATION_LIVE_CONNECTOR")
+	name := os.Getenv("SPANWIRE_LIVE_CONNECTOR")
 	if name == "" {
-		t.Skip("no STATION_LIVE_CONNECTOR")
+		t.Skip("no SPANWIRE_LIVE_CONNECTOR")
 	}
 	sel := &wire.Selection{Connectors: []string{name}}
 	if plugin, _, ok := strings.Cut(strings.TrimPrefix(name, "plugin:"), ":"); ok && strings.HasPrefix(name, "plugin:") {
@@ -162,7 +162,7 @@ func startLive(t *testing.T, sel *wire.Selection, keep []string) liveRun {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	adapter := os.Getenv("STATION_LIVE_ADAPTER_DIR")
+	adapter := os.Getenv("SPANWIRE_LIVE_ADAPTER_DIR")
 	if adapter == "" {
 		adapter = t.TempDir()
 	}
@@ -171,7 +171,7 @@ func startLive(t *testing.T, sel *wire.Selection, keep []string) liveRun {
 		t.Fatal(err)
 	}
 	base, _ := filepath.EvalSymlinks(t.TempDir())
-	if out := os.Getenv("STATION_LIVE_OUT"); out != "" {
+	if out := os.Getenv("SPANWIRE_LIVE_OUT"); out != "" {
 		base = filepath.Join(out, t.Name())
 	}
 	root, debugLog := filepath.Join(base, "work"), filepath.Join(base, "claude-debug.log")

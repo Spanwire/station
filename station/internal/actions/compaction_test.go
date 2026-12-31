@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/claude"
 )
 
 // session/load after a compaction replays what came before it too, in the transcript's order, with the compaction as

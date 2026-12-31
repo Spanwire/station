@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Spanwire/station/station/internal/confined"
+	"github.com/Spanwire/cli/station/internal/confined"
 )
 
 // TaskStart is a `bin/task start <repo> <slug>` the session or one of its subagents ran.

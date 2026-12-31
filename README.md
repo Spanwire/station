@@ -11,21 +11,21 @@ Underneath, it is a thin layer over Claude Code's own background sessions (`clau
 ## Install
 
 ```sh
-brew install spanwire/tap/station            # Mac; on Debian and Ubuntu: sudo apt install spanwire-station, from https://apt.spanwire.app
-station install --url https://spanwire.example.org --start-dir ~/work   # prints a code to approve in Spanwire
+brew install spanwire/tap/spanwire-cli            # Mac; on Debian and Ubuntu: sudo apt install spanwire, from https://apt.spanwire.app
+spanwire install --url https://spanwire.example.org --start-dir ~/work   # prints a code to approve in Spanwire
 ```
 
-A machine with a set-up key from Spanwire sets itself up with nobody at a page: `STATION_SET_UP_KEY=…` (or `--set-up-key -` to paste it on stdin), and no token — Spanwire gives it its own station and token, no code to approve. The station keeps an install secret beside its configuration, so installing again renews the same station; `--station-name` chooses the name it gets in Spanwire. The key is refused next to a token and never goes on the command line: [ADR 0050](docs/adr/0050-install-takes-a-set-up-key.md).
+A machine with a set-up key from Spanwire sets itself up with nobody at a page: `SPANWIRE_SET_UP_KEY=…` (or `--set-up-key -` to paste it on stdin), and no token — Spanwire gives it its own station and token, no code to approve. The station keeps an install secret beside its configuration, so installing again renews the same station; `--station-name` chooses the name it gets in Spanwire. The key is refused next to a token and never goes on the command line: [ADR 0050](docs/adr/0050-install-takes-a-set-up-key.md).
 
-A set-up tool such as Ansible sets a station's folders and its agents on a local model (OpenCode, Qwen Code), without a person to confirm, in a file only root can write: see the end of `station --help` and [ADR 0037](docs/adr/0037-a-set-up-tool-manages-a-station-with-a-file-only-root-writes.md).
+A set-up tool such as Ansible sets a station's folders and its agents on a local model (OpenCode, Qwen Code), without a person to confirm, in a file only root can write: see the end of `spanwire --help` and [ADR 0037](docs/adr/0037-a-set-up-tool-manages-a-station-with-a-file-only-root-writes.md).
 
-On Linux, `station containers on` runs every new driven session in a container of its own, with rootless Podman and none of the machine's files: [ADR 0065](docs/adr/0065-driven-sessions-run-in-containers-of-their-own.md).
+On Linux, `spanwire containers on` runs every new driven session in a container of its own, with rootless Podman and none of the machine's files: [ADR 0065](docs/adr/0065-driven-sessions-run-in-containers-of-their-own.md).
 
-From your own computer, `spanwire station add <ssh host> --start-dir '~/work'` adds a station to another machine over your SSH: it shows what it will run there and asks ([ADR 0051](docs/adr/0051-station-add-installs-a-station-on-another-machine-over-ssh.md)).
+From your own computer, `spanwire add <ssh host> --start-dir '~/work'` adds a station to another machine over your SSH: it shows what it will run there and asks ([ADR 0051](docs/adr/0051-station-add-installs-a-station-on-another-machine-over-ssh.md)).
 
 For many machines there is an Ansible role: [ansible/](ansible/README.md).
 
-How pairing works (and `STATION_TOKEN` for unattended installs), the apt repository, several stations on one machine, updating and removing a station: **https://docs.spanwire.app/stations/**. `station --help` lists every command.
+How pairing works (and `SPANWIRE_STATION_TOKEN` for unattended installs), the apt repository, several stations on one machine, updating and removing a station: **https://docs.spanwire.app/stations/**. `spanwire --help` lists every command.
 
 ## Development
 

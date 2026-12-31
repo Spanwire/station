@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 const gatewayMAC = "00:00:5e:00:53:fe"

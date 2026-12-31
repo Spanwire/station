@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Every is how often the network is read again; a new connection to Spanwire from another address does it at once.

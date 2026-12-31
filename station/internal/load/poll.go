@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Every is how often the load is measured, and KeepFor how long a reading is reported when no newer one could be

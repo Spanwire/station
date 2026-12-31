@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // session is a driven session through the adapter: the process's lines are ACP already.
@@ -177,7 +177,7 @@ func (s *session) initialize(ctx context.Context, version string) error {
 			"elicitation": map[string]any{"form": map[string]any{}},
 			"subagents":   map[string]any{},
 		},
-		"clientInfo": map[string]string{"name": "spanwire-station", "version": version},
+		"clientInfo": map[string]string{"name": "spanwire", "version": version},
 	}, &res)
 	s.mu.Lock()
 	defer s.mu.Unlock()

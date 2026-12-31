@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/agent"
 )
 
 // A station that started before its supervisor answered moves new sessions to it once it does (station#32).

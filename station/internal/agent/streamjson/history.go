@@ -11,11 +11,11 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/confined"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/confined"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // History limits: a page's default and largest number of entries, and the longest text an entry keeps.

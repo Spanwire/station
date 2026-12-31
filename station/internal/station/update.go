@@ -4,9 +4,9 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/selfupdate"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/selfupdate"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // selfUpdate lets Spanwire have the station's package manager update it (ADR 0047), and has the snapshot say with which

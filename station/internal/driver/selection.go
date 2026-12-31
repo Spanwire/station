@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/connectors"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/connectors"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // A driven session's connectors (ADR 0020): the station offers what its Claude Code loads, by name; a session's

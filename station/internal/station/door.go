@@ -9,13 +9,13 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/Spanwire/station/station/internal/approval"
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/door"
-	"github.com/Spanwire/station/station/internal/driver"
-	"github.com/Spanwire/station/station/internal/renew"
-	"github.com/Spanwire/station/station/internal/snapshot"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/door"
+	"github.com/Spanwire/cli/station/internal/driver"
+	"github.com/Spanwire/cli/station/internal/renew"
+	"github.com/Spanwire/cli/station/internal/snapshot"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // DoorPath is where the local door of instance name opens (ADR 0017): on macOS, in the user's Application Support,

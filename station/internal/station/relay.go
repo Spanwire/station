@@ -7,12 +7,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Spanwire/station/station/internal/agent/acprunner"
-	"github.com/Spanwire/station/station/internal/approval"
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/hub"
-	"github.com/Spanwire/station/station/internal/relay"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent/acprunner"
+	"github.com/Spanwire/cli/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/hub"
+	"github.com/Spanwire/cli/station/internal/relay"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // RelayPath is where a station set to approve serves its sessions' Spanwire MCP servers.
@@ -28,7 +28,7 @@ func approvals(cfg config.Config) *approval.Held {
 }
 
 // relayFor, on a station set to approve (ADR 0024), opens the relay and returns the hook that gives a driven session
-// `station mcp` in place of Spanwire's MCP server: the station keeps the token, and the person approves each message
+// `spanwire mcp` in place of Spanwire's MCP server: the station keeps the token, and the person approves each message
 // with ap before it leaves. Nil on any other station.
 func relayFor(ctx context.Context, cfg config.Config, version string, ap approval.Approver, log *slog.Logger) func(string, wire.SessionMCP) (acprunner.Stdio, acprunner.Relayed) {
 	if !cfg.Approve {

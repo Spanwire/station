@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/approval"
-	"github.com/Spanwire/station/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/config"
 )
 
 // folderFix is a configuration file with the start folder as its root, a data folder, and two more folders.
@@ -114,7 +114,7 @@ func TestFollowerNarrowsLiveAndNeverWidens(t *testing.T) {
 	if got := live.get(); !reflect.DeepEqual(got, []string{x.sub}) {
 		t.Fatalf("narrowing %v", got)
 	}
-	_ = config.Approve(x.f.DataDir, x.repo) // what station folder add does, after the person's yes
+	_ = config.Approve(x.f.DataDir, x.repo) // what spanwire folder add does, after the person's yes
 	x.setRoots(t, x.sub, x.repo)
 	w.reload(ctx)
 	if got := live.get(); !reflect.DeepEqual(got, []string{x.sub, x.repo}) {
@@ -127,7 +127,7 @@ func TestFollowerNarrowsLiveAndNeverWidens(t *testing.T) {
 	}
 }
 
-// The running station follows its file: an approved folder (station folder add) reaches it without a restart, and a
+// The running station follows its file: an approved folder (spanwire folder add) reaches it without a restart, and a
 // file that can't be read keeps the folders as they were.
 func TestFollowerFollowsTheFile(t *testing.T) {
 	x := newFolderFix(t)
@@ -160,7 +160,7 @@ func TestFollowerFollowsTheFile(t *testing.T) {
 	}
 }
 
-// An approval taken back (station folder remove of a folder the configuration doesn't name) narrows the running
+// An approval taken back (spanwire folder remove of a folder the configuration doesn't name) narrows the running
 // station at once, without waiting for the next read: only the approved folders' file changed.
 func TestFollowerFollowsTheApprovals(t *testing.T) {
 	x := newFolderFix(t)
@@ -195,7 +195,7 @@ func TestFollowerFollowsTheApprovals(t *testing.T) {
 
 // The command a refusal names says which station.
 func TestAddCommand(t *testing.T) {
-	if addCommand("") != "station folder add" || addCommand("work") != "station folder add --name work" {
+	if addCommand("") != "spanwire folder add" || addCommand("work") != "spanwire folder add --name work" {
 		t.Fatal(addCommand("work"))
 	}
 }

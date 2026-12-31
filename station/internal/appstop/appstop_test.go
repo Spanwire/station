@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/shell"
+	"github.com/Spanwire/cli/station/internal/shell"
 	"time"
 )
 

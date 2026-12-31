@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The station's package, as Homebrew's tap and the apt repository call it.
 const (
-	brewPackage = "spanwire/tap/station"
-	debPackage  = "spanwire-station"
+	brewPackage = "spanwire/tap/spanwire-cli"
+	debPackage  = "spanwire"
 )
 
 // System is the machine a station runs on. Dpkg and AptGet are Debian's own programs when empty.
@@ -38,7 +38,7 @@ type Manager struct {
 
 // brewPath is a program of Homebrew's package station: its prefix, then the Cellar (a formula) or the Caskroom (a cask,
 // which releases are).
-var brewPath = regexp.MustCompile(`^(/.+)/(?:Cellar|Caskroom)/station/[^/]+/`)
+var brewPath = regexp.MustCompile(`^(/.+)/(?:Cellar|Caskroom)/spanwire-cli/[^/]+/`)
 
 // findTimeout bounds asking dpkg.
 const findTimeout = 10 * time.Second

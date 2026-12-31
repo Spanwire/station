@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // compacted is a config dir whose transcript (testdata/compaction.jsonl) was compacted while the agent worked: two

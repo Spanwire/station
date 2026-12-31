@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/run/runtest"
+	"github.com/Spanwire/cli/station/internal/run/runtest"
 )
 
 func TestList(t *testing.T) {

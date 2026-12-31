@@ -44,7 +44,7 @@
 
 - name: Install the station
   ansible.builtin.apt:
-    name: spanwire-station
+    name: spanwire
     state: "{{ station_package_state }}"
     update_cache: true
   become: true

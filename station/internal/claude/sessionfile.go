@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/confined"
-	"github.com/Spanwire/station/station/internal/proc"
+	"github.com/Spanwire/cli/station/internal/confined"
+	"github.com/Spanwire/cli/station/internal/proc"
 )
 
 // SessionFile is ~/.claude/sessions/<pid>.json, which a running Claude Code process keeps up to date.

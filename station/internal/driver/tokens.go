@@ -3,8 +3,8 @@ package driver
 import (
 	"encoding/json"
 
-	"github.com/Spanwire/station/station/internal/acp"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/acp"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // promptUsage is the usage of a prompt's answer, as ACP has it: the tokens of that turn. A field the agent leaves

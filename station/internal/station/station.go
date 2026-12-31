@@ -14,25 +14,25 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/actions"
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/approval"
-	"github.com/Spanwire/station/station/internal/claude"
-	"github.com/Spanwire/station/station/internal/clones"
-	"github.com/Spanwire/station/station/internal/config"
-	"github.com/Spanwire/station/station/internal/driver"
-	"github.com/Spanwire/station/station/internal/hub"
-	"github.com/Spanwire/station/station/internal/lan"
-	"github.com/Spanwire/station/station/internal/load"
-	"github.com/Spanwire/station/station/internal/renew"
-	"github.com/Spanwire/station/station/internal/room"
-	"github.com/Spanwire/station/station/internal/run"
-	"github.com/Spanwire/station/station/internal/selfupdate"
-	"github.com/Spanwire/station/station/internal/snapshot"
-	"github.com/Spanwire/station/station/internal/tmux"
-	"github.com/Spanwire/station/station/internal/usage"
-	"github.com/Spanwire/station/station/internal/watch"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/actions"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/approval"
+	"github.com/Spanwire/cli/station/internal/claude"
+	"github.com/Spanwire/cli/station/internal/clones"
+	"github.com/Spanwire/cli/station/internal/config"
+	"github.com/Spanwire/cli/station/internal/driver"
+	"github.com/Spanwire/cli/station/internal/hub"
+	"github.com/Spanwire/cli/station/internal/lan"
+	"github.com/Spanwire/cli/station/internal/load"
+	"github.com/Spanwire/cli/station/internal/renew"
+	"github.com/Spanwire/cli/station/internal/room"
+	"github.com/Spanwire/cli/station/internal/run"
+	"github.com/Spanwire/cli/station/internal/selfupdate"
+	"github.com/Spanwire/cli/station/internal/snapshot"
+	"github.com/Spanwire/cli/station/internal/tmux"
+	"github.com/Spanwire/cli/station/internal/usage"
+	"github.com/Spanwire/cli/station/internal/watch"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Parts are the station's pieces, built from its configuration.
@@ -186,7 +186,7 @@ func usagePoller(cfg config.Config, version string, changed func(), log *slog.Lo
 	if cfg.Bound() != wire.Connected {
 		return nil
 	}
-	r := usage.Reader{ConfigDir: cfg.ClaudeConfigDir, Default: cfg.DefaultClaudeConfigDir(), OS: runtime.GOOS, Runner: run.Exec{}, UserAgent: "spanwire-station/" + version}
+	r := usage.Reader{ConfigDir: cfg.ClaudeConfigDir, Default: cfg.DefaultClaudeConfigDir(), OS: runtime.GOOS, Runner: run.Exec{}, UserAgent: "spanwire/" + version}
 	return &usage.Poller{Read: r.Read, Log: log, Changed: changed}
 }
 

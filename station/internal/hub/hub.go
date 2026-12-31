@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // Client talks to Spanwire at URL with a station token. The zero values of the durations are the defaults.
@@ -183,7 +183,7 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set(wire.ProtocolHeader, strconv.Itoa(wire.Protocol))
 	req.Header.Set(wire.BoundaryHeader, string(c.boundary()))
-	req.Header.Set("User-Agent", "spanwire-station/"+c.Version)
+	req.Header.Set("User-Agent", "spanwire/"+c.Version)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

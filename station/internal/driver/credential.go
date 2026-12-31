@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Spanwire/station/station/internal/agent"
-	"github.com/Spanwire/station/station/internal/gitcred"
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/agent"
+	"github.com/Spanwire/cli/station/internal/gitcred"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // carriesTokens says whether sessions of the agent of kind id can take a task's repository token (ADR 0059): Claude

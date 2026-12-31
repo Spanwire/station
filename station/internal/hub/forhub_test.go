@@ -3,7 +3,7 @@ package hub
 import (
 	"testing"
 
-	"github.com/Spanwire/station/station/internal/wire"
+	"github.com/Spanwire/cli/station/internal/wire"
 )
 
 // The agent a session works as is for the local door only: the snapshot the hub gets leaves it out (door protocol 3,
