@@ -136,6 +136,9 @@ func (c *Client) Run(ctx context.Context, onOpen func(), onCommand func(wire.Com
 		if ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, ErrUnauthorized) && c.Revoked != nil {
+			c.Revoked()
+		}
 		var wait time.Duration
 		wait, backoff, lastErr = c.next(err, opened, backoff, lastErr)
 		select {

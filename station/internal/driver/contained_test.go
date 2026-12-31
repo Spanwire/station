@@ -282,6 +282,17 @@ func TestContainedRemove(t *testing.T) {
 	}
 }
 
+// A revoked token stops the sessions in containers and keeps their volumes.
+func TestStopContained(t *testing.T) {
+	f, b := setupContained(t, fakeagent.Script{})
+	id := f.start(t, "")
+	f.d.StopContained(context.Background())
+	if s := f.session(t, id); s.Status != "stopped" || f.d.Runs(id) || b.called("rm --force --ignore") != 1 || b.called("volume rm") != 0 {
+		t.Errorf("%s, %v", s.Status, b.calls)
+	}
+	f.d.StopContained(context.Background()) // nothing runs: nothing to do
+}
+
 // After /clear the session goes on as another one in the same container: the two never run at once, and only the last
 // one's removal destroys it.
 func TestContainedClear(t *testing.T) {

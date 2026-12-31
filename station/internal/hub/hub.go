@@ -35,6 +35,9 @@ type Client struct {
 	OnLocal func(local netip.Addr)
 	Log     *slog.Logger
 
+	// Revoked, if set, is called each time Spanwire refuses the token at a connect (401).
+	Revoked func()
+
 	MinBackoff    time.Duration // first wait before reconnecting: 1 s
 	MaxBackoff    time.Duration // longest wait between reconnects: 30 s
 	ProtocolRetry time.Duration // wait after Spanwire said the station is too old (426): 1 h

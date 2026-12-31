@@ -156,6 +156,8 @@ func TestRun_RevokedToken(t *testing.T) {
 	defer srv.Close()
 	logs := &syncBuffer{}
 	c := client(srv.URL, logs)
+	var told atomic.Int32
+	c.Revoked = func() { told.Add(1) }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go c.Run(ctx, nil, func(wire.Command) {}, nil)
@@ -169,6 +171,9 @@ func TestRun_RevokedToken(t *testing.T) {
 	}
 	if c := strings.Count(logs.String(), "unknown or was revoked"); c != 1 {
 		t.Fatalf("logged the 401 %d times:\n%s", c, logs)
+	}
+	if told.Load() < 2 { // every refused connect, so a session resumed meanwhile is stopped too
+		t.Fatalf("told of the revoked token %d times", told.Load())
 	}
 	if err := c.PostSnapshot(ctx, wire.Snapshot{}); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("snapshot: %v", err)

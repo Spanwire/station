@@ -31,11 +31,11 @@ var digestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // no network and no login, since Git runs what a repository's configuration names. A check that fails says so in place
 // of what would be lost: the person decides either way. The value to confirm with changes with the work.
 func (p *Podman) Unsaved(ctx context.Context, c agent.Container) *wire.RemoveRefused {
-	volumes, err := p.podman(ctx, CallTimeout, nil, "volume", "ls", "--quiet", "--filter", "label="+label)
+	volumes, err := p.Volumes(ctx)
 	if err != nil {
 		return unchecked(c, err)
 	}
-	if !slices.Contains(strings.Fields(string(volumes)), c.Name) { // gone already
+	if !slices.Contains(volumes, c.Name) { // gone already
 		return nil
 	}
 	out, err := p.podman(ctx, PrepareTimeout, nil, p.args(c.Name, "--network=none", nil, "/opt/spanwire/unsaved.js")...)
@@ -96,4 +96,13 @@ func printable(r rune) rune {
 		return -1
 	}
 	return r
+}
+
+// Volumes are the names of the session volumes this user's Podman holds.
+func (p *Podman) Volumes(ctx context.Context) ([]string, error) {
+	out, err := p.podman(ctx, CallTimeout, nil, "volume", "ls", "--quiet", "--filter", "label="+label)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(string(out)), nil
 }
