@@ -29,7 +29,7 @@ jobs:
       - name: Build every platform
         run: |
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o "dist/station-${target%/*}-${target#*/}" ./cmd/spanwire
+            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -o "dist/spanwire-${target%/*}-${target#*/}" ./cmd/spanwire
           done
   # The local door's signature check is cgo on macOS (Security.framework): only a macOS runner builds and tests it.
   macos-door:
@@ -161,12 +161,12 @@ jobs:
           ls dist/*.tar.gz dist/*.deb dist/*.cdx.json
       - name: The macOS station has Touch ID
         run: |
-          for bin in dist/station_darwin_*/station; do
+          for bin in dist/spanwire_darwin_*/spanwire; do
             otool -L "$bin" | grep -q LocalAuthentication || { echo "$bin: built without cgo, no Touch ID"; exit 1; }
           done
       - name: The macOS station's door knows Spanwire's app (ADR 0057)
         run: |
-          for bin in dist/station_darwin_*/station; do
+          for bin in dist/spanwire_darwin_*/spanwire; do
             for value in Z6DPG9H8FJ app.spanwire.native; do
               grep -aqF "$value" "$bin" || { echo "$bin: $value is not built in, its door lets no app in"; exit 1; }
             done
