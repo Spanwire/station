@@ -14,6 +14,7 @@ import (
 	"github.com/Spanwire/cli/station/internal/acp"
 	"github.com/Spanwire/cli/station/internal/agent"
 	"github.com/Spanwire/cli/station/internal/appstop"
+	"github.com/Spanwire/cli/station/internal/container"
 	"github.com/Spanwire/cli/station/internal/run"
 	"github.com/Spanwire/cli/station/internal/shell"
 	"github.com/Spanwire/cli/station/internal/wire"
@@ -59,9 +60,16 @@ func (d *Driver) Start(ctx context.Context, a wire.StartArgs) (wire.StartResult,
 		return wire.StartResult{}, err
 	}
 	defer release()
+	if d.o.Contain && a.Spanwire && container.CheckToken(a.ClaudeToken) != nil {
+		return wire.StartResult{}, errNoStarterToken
+	}
 	box, err := d.contain(ctx, folder, a.Task != "")
 	if err != nil {
 		return wire.StartResult{}, err
+	}
+	if box != nil && a.Spanwire {
+		box.UserToken = true
+		d.o.Containers.Keep(box.Name, a.ClaudeToken)
 	}
 	defer func() {
 		if !registered {

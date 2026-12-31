@@ -14,6 +14,8 @@ type Container struct {
 	Data string `json:"data"`
 	// Started is when its process was last started.
 	Started time.Time `json:"started"`
+	// UserToken: the session runs on the Claude token of the person who started it in Spanwire (Spanwire #721).
+	UserToken bool `json:"userToken,omitempty"`
 }
 
 // ContainerProject is the folder a session works in, in its container.

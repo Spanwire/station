@@ -124,6 +124,8 @@ func podmanFor(cfg config.Config) *container.Podman {
 	return p
 }
 
+const noToken = "No Claude token is kept here: sessions started in Spanwire bring their starter's own; those started on this machine need one (containers on --new-token)."
+
 // keepToken keeps the owner's Claude token for the sessions: the one in the environment, the one kept before, or one
 // pasted at the terminal, which doesn't show it.
 func keepToken(dataDir string, again bool, in *os.File, out io.Writer) error {
@@ -134,9 +136,10 @@ func keepToken(dataDir string, again bool, in *os.File, out io.Writer) error {
 		return nil
 	}
 	if info, err := in.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return fmt.Errorf("sessions in containers need a Claude token: run this in a terminal, or set %s", container.TokenEnv)
+		fmt.Fprintln(out, noToken)
+		return nil
 	}
-	fmt.Fprint(out, "Run `claude setup-token` in another terminal and paste its token here (it isn't shown): ")
+	fmt.Fprint(out, "Sessions started in Spanwire run on their starter's token. For sessions started on this machine (spanwire acp), run `claude setup-token` in another terminal and paste its token here (it isn't shown), or press Enter to leave it out: ")
 	ctx := context.Background()
 	if _, err := (run.Exec{}).Run(ctx, run.Cmd{Name: "stty", Args: []string{"-echo"}, Stdin: in}); err != nil {
 		return fmt.Errorf("the terminal would show the token: %w", err)
@@ -146,6 +149,10 @@ func keepToken(dataDir string, again bool, in *os.File, out io.Writer) error {
 	fmt.Fprintln(out)
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(line) == "" {
+		fmt.Fprintln(out, noToken)
+		return nil
 	}
 	return container.WriteToken(dataDir, strings.TrimSpace(line))
 }

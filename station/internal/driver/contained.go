@@ -45,6 +45,8 @@ func (d *Driver) checkContained(ctx context.Context, a wire.StartArgs) error {
 
 var errContainedSelection = fmt.Errorf("%w: a session in a container has none of this machine's connectors and plugins", agent.ErrRefused)
 
+var errNoStarterToken = fmt.Errorf("%w: a session here runs on your own Claude token: add it on your account page in Spanwire", agent.ErrRefused)
+
 var errContainedRemote = fmt.Errorf("%w: Remote Control needs a full Claude login; a session in a container has only a token for the model", agent.ErrRefused)
 
 // contain makes the container a new session runs in, nil on a station whose sessions run on the machine: with a clone of
@@ -284,4 +286,11 @@ func (l *live) containerRepositories(now time.Time) []wire.SessionRepository {
 	}
 	slices.SortFunc(out, func(a, b wire.SessionRepository) int { return strings.Compare(a.Task, b.Task) })
 	return out
+}
+
+// Claude keeps the token Spanwire sent for a session in a container, or forgets it (Spanwire #721).
+func (d *Driver) Claude(sessionID, token string) {
+	if e, ok := d.entry(sessionID); ok && e.Container != nil && e.Container.UserToken && d.o.Containers != nil {
+		d.o.Containers.Keep(e.Container.Name, token)
+	}
 }

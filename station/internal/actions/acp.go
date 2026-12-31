@@ -48,6 +48,29 @@ type acpDriven interface {
 	Flush(ctx context.Context, sessionID string)
 }
 
+// tokenTaker takes the Claude token Spanwire sends with a session's requests; "" forgets it.
+type tokenTaker interface {
+	Claude(sessionID, token string)
+}
+
+// takeToken takes the starter's Claude token out of a message's _meta: what goes on to an agent never holds it.
+func takeToken(raw json.RawMessage) (token string, rest json.RawMessage, m acp.Message, err error) {
+	var whole, params, meta map[string]json.RawMessage
+	rest = raw
+	if json.Unmarshal(raw, &whole) == nil && json.Unmarshal(whole["params"], &params) == nil &&
+		json.Unmarshal(params["_meta"], &meta) == nil && meta[wire.MetaClaudeToken] != nil {
+		_ = json.Unmarshal(meta[wire.MetaClaudeToken], &token) // no string is no token
+		delete(meta, wire.MetaClaudeToken)
+		params["_meta"], _ = json.Marshal(meta)
+		whole["params"], _ = json.Marshal(params)
+		if rest, err = json.Marshal(whole); err != nil {
+			return "", nil, m, err
+		}
+	}
+	m, err = acp.Parse(rest)
+	return token, rest, m, err
+}
+
 // remoteSwitcher switches a driven session's Remote Control, running or stopped (ADR 0034).
 type remoteSwitcher interface {
 	SetRemoteControl(ctx context.Context, p wire.RemoteControlParams) (wire.RemoteControlResult, error)
@@ -76,13 +99,21 @@ func (a *Actions) ACP(ctx context.Context, raw json.RawMessage) []json.RawMessag
 		SessionID string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
+	var token string
+	if token, raw, m, err = takeToken(raw); err != nil {
+		a.log().Warn("ignoring an ACP message from Spanwire", "error", err)
+		return nil
+	}
 	if m.IsNotification() {
 		if err := a.Driven.Send(ctx, p.SessionID, raw); err != nil {
 			a.log().Warn("a notification from Spanwire didn't reach its session", "method", m.Method, "error", err)
 		}
 		return nil
 	}
-	out, err := a.acpRequest(ctx, m, p.SessionID, raw)
+	if d, ok := a.Driven.(tokenTaker); ok && p.SessionID != "" {
+		d.Claude(p.SessionID, token) // before the request, which may resume the session
+	}
+	out, err := a.acpRequest(ctx, m, p.SessionID, token, raw)
 	if err != nil {
 		return refusal(m, err)
 	}
@@ -90,10 +121,10 @@ func (a *Actions) ACP(ctx context.Context, raw json.RawMessage) []json.RawMessag
 }
 
 // acpRequest carries out a request of Spanwire's and returns its answer, or the error it is refused with.
-func (a *Actions) acpRequest(ctx context.Context, m acp.Message, sessionID string, raw json.RawMessage) ([]json.RawMessage, error) {
+func (a *Actions) acpRequest(ctx context.Context, m acp.Message, sessionID, token string, raw json.RawMessage) ([]json.RawMessage, error) {
 	switch m.Method {
 	case MethodNew:
-		return a.sessionNew(ctx, m)
+		return a.sessionNew(ctx, m, token)
 	case MethodLoad:
 		return a.sessionLoad(ctx, m, sessionID)
 	case MethodClose, MethodDelete:
@@ -122,13 +153,14 @@ func (a *Actions) deliver(ctx context.Context, sessionID string, raw json.RawMes
 }
 
 // sessionNew starts a driven session: session/new's folder, Spanwire's MCP server and the start's fields in _meta.
-func (a *Actions) sessionNew(ctx context.Context, m acp.Message) ([]json.RawMessage, error) {
+func (a *Actions) sessionNew(ctx context.Context, m acp.Message, token string) ([]json.RawMessage, error) {
 	var p wire.SessionNewParams
 	if err := json.Unmarshal(m.Params, &p); err != nil {
 		return nil, fmt.Errorf("%w: session/new: %v", agent.ErrRefused, err)
 	}
 	args := wire.StartArgs{DrivenStart: &wire.DrivenStart{Driven: true, Mode: p.Meta.Mode, Model: p.Meta.Model, RemoteControl: p.Meta.RemoteControl,
-		Selection: p.Meta.Selection, Tool: p.Meta.Agent, Task: p.Meta.Task}}
+		Selection: p.Meta.Selection, Tool: p.Meta.Agent, Task: p.Meta.Task, Spanwire: true}}
+	args.ClaudeToken = token
 	if p.Cwd != "" {
 		args.Folder = &p.Cwd
 	}

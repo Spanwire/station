@@ -353,7 +353,7 @@ func (d *Driver) offers(allowBypass bool, defaultMode string) []wire.DrivenAgent
 			continue
 		}
 		a := wire.DrivenAgent{ID: k.ID, Name: k.Name, Modes: offeredModes(k.Modes, allowBypass), DefaultMode: defaultModeOf(k.ID, defaultMode),
-			RemoteControl: k.RemoteControl && !d.o.Contain, Connectors: k.Connectors && !d.o.Contain, RepositoryTokens: d.carriesTokens(k.ID)}
+			RemoteControl: k.RemoteControl && !d.o.Contain, Connectors: k.Connectors && !d.o.Contain, UserToken: d.o.Contain, RepositoryTokens: d.carriesTokens(k.ID)}
 		if k.StationModel {
 			a.Model = wire.Str(d.o.Models[k.ID])
 			if s, ok := d.speeds[agent.ToolOf(k.ID)]; ok {

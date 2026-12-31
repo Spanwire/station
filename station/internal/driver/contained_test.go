@@ -477,3 +477,36 @@ func TestContainedAfterOff(t *testing.T) {
 		t.Errorf("forgotten, with its volume left: %v", err)
 	}
 }
+
+// A session Spanwire starts in a container runs on its starter's token: without one none starts, and after the station
+// lost it, only a request that brings it again resumes the session (Spanwire #721).
+func TestContainedStarterToken(t *testing.T) {
+	f, _ := setupContained(t, fakeagent.Script{})
+	token := "sk-ant-oat01-" + strings.Repeat("s", 40)
+	start := func(given string) (wire.StartResult, error) {
+		return f.d.Start(context.Background(), wire.StartArgs{Name: "x", DrivenStart: &wire.DrivenStart{Driven: true, Spanwire: true, ClaudeToken: given}})
+	}
+	if _, err := start(""); !errors.Is(err, agent.ErrRefused) || !strings.Contains(err.Error(), "account page") {
+		t.Fatalf("without a token: %v", err)
+	}
+	r, err := start(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := f.entryOf(t, r.SessionID); e.Container == nil || !e.Container.UserToken {
+		t.Fatalf("%+v", e.Container)
+	}
+	var proc struct{ Env []string }
+	data, _ := os.ReadFile(f.log + fakeagent.ProcSuffix)
+	if err := json.Unmarshal(data, &proc); err != nil || !slices.Contains(proc.Env, "CLAUDE_CODE_OAUTH_TOKEN="+token) {
+		t.Errorf("%v: it doesn't run on the starter's token", err)
+	}
+	if err := f.d.Stop(context.Background(), r.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	f.d.Claude(r.SessionID, "") // removed on the account page
+	raw, _ := prompt(r.SessionID, "sw-1", "again").Marshal()
+	if err := f.d.Send(context.Background(), r.SessionID, raw); !errors.Is(err, agent.ErrRefused) {
+		t.Errorf("resumed without a token: %v", err)
+	}
+}
