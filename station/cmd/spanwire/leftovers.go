@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,19 +12,6 @@ import (
 	"github.com/Spanwire/cli/station/internal/agent"
 	"github.com/Spanwire/cli/station/internal/config"
 )
-
-// askOnTerminal asks the person at the terminal; no without one, so nothing is destroyed unasked. Tests replace it.
-var askOnTerminal = func(question string) bool {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return false
-	}
-	defer tty.Close()
-	fmt.Fprintf(tty, "%s [y/N] ", question)
-	line, _ := bufio.NewReader(tty).ReadString('\n')
-	answer := strings.ToLower(strings.TrimSpace(line))
-	return answer == "y" || answer == "yes"
-}
 
 // leftVolumes names the volumes the station's sessions leave behind when it is uninstalled, with what each holds that
 // is on no remote, and removes them once the person at the terminal confirmed it. Only those of this station's
@@ -71,7 +56,8 @@ func leftVolumes(ctx context.Context, cfg config.Config, out io.Writer) error {
 	if len(left) == 0 {
 		return nil
 	}
-	if !askOnTerminal("Remove these volumes? What they hold is gone for good.") {
+	// Without a terminal the answer is no: nothing is destroyed unasked.
+	if yes, _ := askOnTerminal("Remove these volumes? What they hold is gone for good."); !yes {
 		names := make([]string, len(left))
 		for i, c := range left {
 			names[i] = c.Name

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -282,16 +281,11 @@ func confirmAgentWith(name, what string) error {
 		}
 		return nil
 	}
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
+	switch yes, terminal := askOnTerminal(fmt.Sprintf("Sessions started through Spanwire may then run %s. Set it up?", what)); {
+	case !terminal:
 		return errors.New("not set up: there is no terminal to confirm on; run spanwire agent in a terminal on this machine")
+	case !yes:
+		return errors.New("not set up")
 	}
-	defer tty.Close()
-	fmt.Fprintf(tty, "Sessions started through Spanwire may then run %s. Set it up? [y/N] ", what)
-	line, _ := bufio.NewReader(tty).ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes":
-		return nil
-	}
-	return errors.New("not set up")
+	return nil
 }

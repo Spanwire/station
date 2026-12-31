@@ -47,7 +47,7 @@ func TestLeftVolumes(t *testing.T) {
 		return n
 	}
 	left := func(yes bool) (string, error) {
-		askOnTerminal = func(string) bool { return yes }
+		askOnTerminal = func(string) (bool, bool) { return yes, true }
 		var out strings.Builder
 		err := leftVolumes(context.Background(), cfg, &out)
 		return out.String(), err

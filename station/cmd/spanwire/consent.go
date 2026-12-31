@@ -55,18 +55,27 @@ func confirmWith(dialog approval.Approver, name, dir string) error {
 // confirmOnTerminal asks on the controlling terminal, never on stdin: what runs the command can't answer for the
 // person by piping a yes.
 func confirmOnTerminal(dir string) error {
+	switch yes, terminal := askOnTerminal(fmt.Sprintf("Sessions started through Spanwire may then work in %s and below it. Add it?", dir)); {
+	case !terminal:
+		return errors.New("not added: there is no terminal to confirm on; run spanwire folder add in a terminal on this machine")
+	case !yes:
+		return errors.New("not added")
+	}
+	return nil
+}
+
+// askOnTerminal asks a yes-or-no question on the controlling terminal; terminal is false when there is none. A
+// variable so tests can answer.
+var askOnTerminal = func(question string) (yes, terminal bool) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return errors.New("not added: there is no terminal to confirm on; run spanwire folder add in a terminal on this machine")
+		return false, false
 	}
 	defer tty.Close()
-	fmt.Fprintf(tty, "Sessions started through Spanwire may then work in %s and below it. Add it? [y/N] ", dir)
+	fmt.Fprintf(tty, "%s [y/N] ", question)
 	line, _ := bufio.NewReader(tty).ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes":
-		return nil
-	}
-	return errors.New("not added")
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes", true
 }
 
 // insideSession reports whether a session the station started runs this command: its environment says so, or one
